@@ -43,6 +43,7 @@ func (e *EmbyService) embyItemsCacheKey(ctx context.Context, kind string, p Item
 		p.ParentID,
 		strings.Join(ids, ","),
 		p.SearchTerm,
+		p.AnyProviderIDEquals,
 		strings.Join(includeTypes, ","),
 		strings.Join(filters, ","),
 		strconv.FormatBool(p.Recursive),

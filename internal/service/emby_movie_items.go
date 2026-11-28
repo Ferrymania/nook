@@ -88,14 +88,15 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 			return nil, err
 		}
 	}
-	seriesGroups := e.seriesGroupsFromMedia(ctx, episodicRows)
+	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
+	seriesGroups := providerIDs.filterSeries(e.seriesGroupsFromMedia(ctx, episodicRows))
 
 	// 真正的电影 -> Movie 项(剔除剧集结构行)。
 	movieQ := apply(e.repo.DB.WithContext(ctx).Model(&model.Media{}))
 	if movieQ == nil {
 		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
 	}
-	movieQ = e.filterMovieItems(ctx, movieQ).
+	movieQ = e.filterMovieItems(ctx, providerIDs.applyToMedia(movieQ)).
 		Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit)
 	var movieRows []model.Media
 	if err := movieQ.Find(&movieRows).Error; err != nil {

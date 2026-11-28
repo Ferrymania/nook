@@ -144,17 +144,18 @@ func (e *EmbyService) SetSubtitleService(subtitle *SubtitleService) *EmbyService
 
 // ItemsParams 是 /Items 与 /Users/{uid}/Items 共用的查询参数。
 type ItemsParams struct {
-	UserID           string
-	ParentID         string
-	IDs              []string
-	SearchTerm       string
-	IncludeItemTypes []string
-	Filters          []string
-	Recursive        bool
-	SortBy           string
-	SortOrder        string
-	Limit            int
-	StartIndex       int
+	UserID              string
+	ParentID            string
+	IDs                 []string
+	SearchTerm          string
+	AnyProviderIDEquals string
+	IncludeItemTypes    []string
+	Filters             []string
+	Recursive           bool
+	SortBy              string
+	SortOrder           string
+	Limit               int
+	StartIndex          int
 	// SeasonIndex 对应客户端的 Season / SeasonIndex 查询参数（季序号，0 为特别篇）。
 	// nil 表示不按季过滤；非 nil 时只返回该季的剧集。客户端普遍用季序号而不是
 	// 虚拟季 ID 请求剧集，缺了它 /Shows/{id}/Episodes?Season=N 会返回整部剧。
@@ -226,6 +227,9 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		return e.PlaylistItems(ctx, id, p)
 	}
 	if p.ParentID == EmbyPlaylistsFolderID || (containsItemType(p.IncludeItemTypes, "Playlist") && !containsSupportedEmbyItemType(p.IncludeItemTypes)) {
+		if p.AnyProviderIDEquals != "" {
+			return emptyItemsEnvelope(p.StartIndex), nil
+		}
 		return e.playlistList(ctx, p)
 	}
 	if len(p.IncludeItemTypes) > 0 && !containsSupportedEmbyItemType(p.IncludeItemTypes) {
@@ -273,13 +277,14 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	}
 
 	if len(p.IDs) > 0 {
+		providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 		items := make([]map[string]any, 0, len(p.IDs))
 		for _, id := range p.IDs {
 			item, err := e.item(ctx, id, p.UserID)
 			if err != nil {
 				return nil, err
 			}
-			if item != nil {
+			if item != nil && providerIDs.matchesItem(item) {
 				items = append(items, item)
 			}
 		}
@@ -287,6 +292,9 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	}
 
 	if containsOnlyFolderItemTypes(p.IncludeItemTypes) {
+		if p.AnyProviderIDEquals != "" {
+			return emptyItemsEnvelope(p.StartIndex), nil
+		}
 		if p.ParentID == "" {
 			return e.Views(ctx, p.UserID)
 		}
@@ -298,7 +306,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
 	}
 
-	if p.ParentID == "" && p.SearchTerm == "" && !p.Recursive && len(p.IncludeItemTypes) == 0 && len(p.Filters) == 0 {
+	if p.ParentID == "" && p.SearchTerm == "" && p.AnyProviderIDEquals == "" && !p.Recursive && len(p.IncludeItemTypes) == 0 && len(p.Filters) == 0 {
 		return e.Views(ctx, p.UserID)
 	}
 
@@ -313,6 +321,9 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	} else if ok {
 		if p.Recursive || containsItemType(p.IncludeItemTypes, "Episode") {
 			return e.episodeItems(ctx, series.Episodes, p)
+		}
+		if p.AnyProviderIDEquals != "" {
+			return emptyItemsEnvelope(p.StartIndex), nil
 		}
 		seasons := e.seasonsForSeries(series)
 		items := make([]map[string]any, 0, len(seasons))

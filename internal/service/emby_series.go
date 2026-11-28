@@ -25,6 +25,8 @@ type embySeriesGroup struct {
 	ReleaseDate        string
 	TMDbID             int
 	BangumiID          int
+	TheTVDBID          string
+	DoubanID           string
 	CreatedAt          time.Time
 	DateLastMediaAdded time.Time
 	Episodes           []model.Media
@@ -88,6 +90,8 @@ func (e *EmbyService) findSeriesGroup(ctx context.Context, id, userID string) (e
 				Year:                series.Year,
 				TMDbID:              series.TMDbID,
 				BangumiID:           series.BangumiID,
+				TheTVDBID:           series.TheTVDBID,
+				DoubanID:            series.DoubanID,
 				CreatedAt:           series.CreatedAt,
 				DateLastMediaAdded:  series.CreatedAt,
 			}, true, nil
@@ -213,6 +217,8 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 				ReleaseDate:         row.ReleaseDate,
 				TMDbID:              row.TMDbID,
 				BangumiID:           row.BangumiID,
+				TheTVDBID:           row.TheTVDBID,
+				DoubanID:            row.DoubanID,
 				CreatedAt:           row.CreatedAt,
 				DateLastMediaAdded:  row.CreatedAt,
 			}
@@ -275,6 +281,14 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 		if row, ok := metadata[seriesMetadataStorageID(groups[i].ID)]; ok {
 			groups[i].PosterURL, groups[i].BackdropURL = row.PosterURL, row.BackdropURL
 			groups[i].Overview, groups[i].Rating, groups[i].Year = row.Overview, row.Rating, row.Year
+			if row.TMDbID > 0 {
+				groups[i].TMDbID = row.TMDbID
+			}
+			if row.BangumiID > 0 {
+				groups[i].BangumiID = row.BangumiID
+			}
+			groups[i].TheTVDBID = firstText(row.TheTVDBID, groups[i].TheTVDBID)
+			groups[i].DoubanID = firstText(row.DoubanID, groups[i].DoubanID)
 		}
 	}
 	return groups

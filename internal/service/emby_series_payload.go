@@ -1,5 +1,9 @@
 package service
 
+func (group embySeriesGroup) providerIDs() map[string]string {
+	return embyProviderIDs(group.TMDbID, group.BangumiID, group.TheTVDBID, group.DoubanID)
+}
+
 func (e *EmbyService) seriesPayload(group embySeriesGroup) map[string]any {
 	e.rememberSeriesGroup(group)
 	imageTags := map[string]string{}
@@ -33,11 +37,8 @@ func (e *EmbyService) seriesPayload(group embySeriesGroup) map[string]any {
 		"ImageTags":          imageTags,
 		"BackdropImageTags":  backdropTags,
 		"People":             []map[string]any{},
-		"ProviderIds": map[string]string{
-			"Tmdb":    intToStr(group.TMDbID),
-			"Bangumi": intToStr(group.BangumiID),
-		},
-		"UserData": emptyUserData(),
+		"ProviderIds":        group.providerIDs(),
+		"UserData":           emptyUserData(),
 	}
 	setEmbyGenres(item, embyMediaGenres(group.Episodes))
 	if group.PosterURL != "" {

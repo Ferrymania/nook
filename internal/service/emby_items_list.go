@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	}
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{})
 	q = e.applyUserMediaVisibility(ctx, q, p.UserID)
+	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
+	q = providerIDs.applyToMedia(q)
 	if p.ParentID != "" {
 		q = q.Where("library_id IN ? OR series_id = ?", e.mergedLibraryIDs(ctx, p.ParentID), p.ParentID)
 	}
@@ -66,9 +69,12 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 		q = e.filterEpisodeItems(ctx, q)
 	}
 
+	collapseVersions := e.shouldCollapseMediaVersions(ctx, p)
 	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, err
+	if providerIDs == nil || !collapseVersions {
+		if err := q.Count(&total).Error; err != nil {
+			return nil, err
+		}
 	}
 	desc := !strings.EqualFold(firstCSVValue(p.SortOrder), "Ascending")
 	order := mediaReleaseOrderSQL(true)
@@ -97,7 +103,11 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 
 	fetchLimit := p.Limit
 	fetchOffset := p.StartIndex
-	if fetchLimit > 0 && e.shouldCollapseMediaVersions(ctx, p) {
+	if collapseVersions && providerIDs != nil {
+		// An exact lookup can match multiple files for the same work. Count
+		// and page the matching items after grouping their versions.
+		fetchOffset, fetchLimit = 0, -1
+	} else if fetchLimit > 0 && collapseVersions {
 		// Duplicates across merged local/cloud libraries collapse into one Emby
 		// item with multiple MediaSources. Fetch a wider window so duplicates do
 		// not consume the whole requested page.
@@ -108,8 +118,11 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	if err := q.Order(order).Offset(fetchOffset).Limit(fetchLimit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	if e.shouldCollapseMediaVersions(ctx, p) {
+	if collapseVersions {
 		rows = e.collapseMediaVersionRows(ctx, rows)
+		if providerIDs != nil {
+			total = int64(len(rows))
+		}
 		rows = pageSlice(rows, p.StartIndex, p.Limit)
 	}
 	items, err := e.payloadsForMedia(ctx, rows, p.UserID)
@@ -150,6 +163,11 @@ func (e *EmbyService) episodeItems(ctx context.Context, rows []model.Media, p It
 	// sort.SliceStable 同样会就地重排：先拷贝一份，避免把 memo 分组里的剧集顺序
 	// 按每次请求的分页/筛选结果固定下来。
 	rows = append([]model.Media(nil), rows...)
+	if providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals); providerIDs != nil {
+		rows = slices.DeleteFunc(rows, func(row model.Media) bool {
+			return !providerIDs.matchesIDs(embyMediaProviderIDs(&row))
+		})
+	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].SeasonNum != rows[j].SeasonNum {
 			return rows[i].SeasonNum < rows[j].SeasonNum
@@ -277,6 +295,7 @@ func (e *EmbyService) seriesItemsForLibrary(ctx context.Context, libraryID strin
 		return nil, err
 	}
 	groups := e.seriesGroupsFromMedia(ctx, rows)
+	groups = parseEmbyProviderIDFilter(p.AnyProviderIDEquals).filterSeries(groups)
 	sortSeriesGroups(groups, p)
 	total := len(groups)
 	pageGroups := pageSlice(groups, p.StartIndex, p.Limit)
