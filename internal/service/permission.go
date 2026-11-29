@@ -32,7 +32,6 @@ func DefaultPermissions(userID string) *model.UserPermission {
 		UserID:                 userID,
 		CanViewDashboard:       true,
 		CanPlayMedia:           true,
-		CanCast:                true,
 		CanExternalPlayer:      true,
 		CanFavorite:            true,
 		CanViewHistory:         true,
@@ -45,7 +44,6 @@ func DefaultPermissions(userID string) *model.UserPermission {
 		CanManageSites:         false,
 		CanUseAIAssistant:      false,
 		CanManageUsers:         false,
-		CanManageFiles:         false,
 		CanManageStrm:          false,
 		CanAccessSettings:      false,
 	}
@@ -57,7 +55,6 @@ func adminGrant(userID string) *model.UserPermission {
 		UserID:                 userID,
 		CanViewDashboard:       true,
 		CanPlayMedia:           true,
-		CanCast:                true,
 		CanExternalPlayer:      true,
 		CanFavorite:            true,
 		CanViewHistory:         true,
@@ -70,7 +67,6 @@ func adminGrant(userID string) *model.UserPermission {
 		CanManageSites:         true,
 		CanUseAIAssistant:      true,
 		CanManageUsers:         true,
-		CanManageFiles:         true,
 		CanManageStrm:          true,
 		CanAccessSettings:      true,
 	}

@@ -76,7 +76,6 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
 export const defaultPermissions: Record<string, boolean> = {
   can_view_dashboard: true,
   can_play_media: true,
-  can_cast: true,
   can_external_player: true,
   can_favorite: true,
   can_view_history: true,
@@ -89,7 +88,6 @@ export const defaultPermissions: Record<string, boolean> = {
   can_manage_sites: false,
   can_use_ai_assistant: false,
   can_manage_users: false,
-  can_manage_files: false,
   can_manage_strm: false,
   can_access_settings: false,
 }
@@ -98,7 +96,6 @@ export const defaultPermissions: Record<string, boolean> = {
 export const permissionDisplayNames: Record<string, string> = {
   can_view_dashboard: '查看仪表盘',
   can_play_media: '播放媒体',
-  can_cast: '投屏',
   can_external_player: '外部播放器',
   can_favorite: '收藏',
   can_view_history: '观看历史',
@@ -111,7 +108,6 @@ export const permissionDisplayNames: Record<string, string> = {
   can_manage_sites: '管理站点',
   can_use_ai_assistant: 'AI 助手',
   can_manage_users: '管理用户',
-  can_manage_files: '管理文件',
   can_manage_strm: '管理 STRM',
   can_access_settings: '访问设置',
 }
@@ -121,7 +117,6 @@ export const permissionCategories = {
   basic: [
     'can_view_dashboard',
     'can_play_media',
-    'can_cast',
     'can_external_player',
     'can_favorite',
     'can_view_history',
@@ -130,7 +125,6 @@ export const permissionCategories = {
     'can_edit_media',
     'can_rescrape',
     'can_capture_frames',
-    'can_manage_files',
     'can_manage_strm',
   ],
   advanced: [

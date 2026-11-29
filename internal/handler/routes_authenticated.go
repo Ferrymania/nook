@@ -19,7 +19,6 @@ func registerAuthenticatedRoutes(api *gin.RouterGroup, cfg *config.Config, svc *
 	registerAuthedMediaRoutes(authed, svc)
 	registerAuthedPlaybackAndProxyRoutes(authed, svc)
 	registerAuthedCollectionRoutes(authed, svc)
-	registerAuthedFileRoutes(authed, svc)
 	registerAuthedRealtimeRoutes(authed, svc)
 	registerAuthedUISurfaceRoutes(authed, svc)
 	registerAuthedSearchRoutes(authed, svc)

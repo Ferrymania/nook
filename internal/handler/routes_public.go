@@ -23,8 +23,7 @@ func registerPublicAuthRoutes(api *gin.RouterGroup, svc *service.Container, log 
 		auth.POST("/login", middleware.RateLimit(authLimiter), loginHandler(svc))
 		auth.POST("/register", middleware.RateLimit(authLimiter), registerHandler(svc))
 		// /auth/refresh 用 RefreshHandler.RefreshToken：它从 body 读
-		// refresh_token 并签发新 access/refresh 对。旧的 refreshHandler
-		// 依赖 AuthRequired 中间件，永远 401，因此弃用。
+		// refresh_token 并签发新 access/refresh 对。
 		//
 		// 刷新端点【不】做 IP 限流：刷新本身就是防止掉登录的机制，且已
 		// 由一次性轮换的 refresh token 强校验。若按 IP 限流，多个用户/

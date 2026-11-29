@@ -51,3 +51,12 @@ func normalizeMediaType(mediaType, title, category string) string {
 		return "movie"
 	}
 }
+
+func containsAnyText(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, strings.ToLower(needle)) {
+			return true
+		}
+	}
+	return false
+}

@@ -44,7 +44,6 @@ type Container struct {
 	NFO          *NFOService
 	APIConfig    *APIConfigService
 	Crypto       *CryptoService
-	FileManager  *FileManagerService
 	Scheduler    *SchedulerService
 	Storage      *StorageService
 	Emby         *EmbyService

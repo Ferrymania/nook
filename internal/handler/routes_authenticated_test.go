@@ -28,6 +28,7 @@ func TestAuthenticatedRouteSurfacesAreRegistered(t *testing.T) {
 
 	for _, want := range []string{
 		"GET /api/me",
+		"POST /api/me/logout",
 		"GET /api/me/pinned-libraries",
 		"PUT /api/me/pinned-libraries",
 		"GET /api/auth/permissions",
@@ -62,6 +63,10 @@ func TestRetiredSystemCompatibilityAPIsAreUnavailable(t *testing.T) {
 		"/api/public/ui-config",
 		"/api/admin/organize/sources",
 		"/api/me/library-tags",
+		"/api/files",
+		"/api/files/folders",
+		"/api/files/rename",
+		"/api/files/transfer",
 	}
 	for _, route := range router.Routes() {
 		for _, path := range retiredPaths {

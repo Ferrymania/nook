@@ -126,7 +126,6 @@ export const appRoutes: AppRoute[] = [
   { path: 'history', element: <WatchHistoryPage /> },
   { path: 'history/stats', element: <WatchStatsPage /> },
   { path: 'poster-wall', element: <PosterWallPage /> },
-  { path: 'files', element: <Navigate to="/strm" replace />, adminOnly: true },
   { path: 'settings', element: <SettingsPage />, adminOnly: true },
   { path: 'emby-mount', element: <EmbyMountPage />, adminOnly: true },
   { path: 'strm', element: <StrmManagePage />, adminOnly: true },

@@ -60,6 +60,7 @@ func TestStrmAdminRoutesAreRegistered(t *testing.T) {
 		"POST /api/admin/strm/paths/:id/sync",
 		"POST /api/admin/strm/paths/:id/cancel",
 		"GET /api/admin/strm/records",
+		"GET /api/admin/strm/local-dirs",
 		"POST /api/admin/strm/local-dirs",
 		"GET /api/admin/strm/downloads",
 		"POST /api/admin/strm/downloads/:id/cancel",
@@ -133,7 +134,7 @@ func TestStrmOutputFolderCreation(t *testing.T) {
 	outside := t.TempDir()
 	router := gin.New()
 	router.POST("/local-dirs", createStrmOutputFolderHandler(&service.Container{
-		FileManager: service.NewFileManagerService(cfg, zap.NewNop(), nil),
+		Strm: service.NewStrmService(cfg, zap.NewNop(), nil, nil),
 	}))
 
 	for _, tc := range []struct {
@@ -145,7 +146,7 @@ func TestStrmOutputFolderCreation(t *testing.T) {
 		{outside, "影视 STRM", http.StatusForbidden},
 		{cfg.App.DataDir, "父目录/子目录", http.StatusBadRequest},
 	} {
-		body, err := json.Marshal(fileFolderReq{Path: tc.path, Name: tc.name})
+		body, err := json.Marshal(strmOutputFolderReq{Path: tc.path, Name: tc.name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,6 +154,15 @@ func TestStrmOutputFolderCreation(t *testing.T) {
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/local-dirs", bytes.NewReader(body)))
 		if w.Code != tc.status {
 			t.Fatalf("creating %q in %q = %d, want %d: %s", tc.name, tc.path, w.Code, tc.status, w.Body)
+		}
+		if w.Code == http.StatusOK {
+			var response struct {
+				Path string `json:"path"`
+			}
+			want := filepath.Join(tc.path, tc.name)
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Path != want {
+				t.Fatalf("create folder response = %q, %v, want %q", response.Path, err, want)
+			}
 		}
 	}
 	created := filepath.Join(cfg.App.DataDir, "影视 STRM")
