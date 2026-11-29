@@ -72,52 +72,6 @@ func listLibrarySeriesHandler(svc *service.Container) gin.HandlerFunc {
 		if sortSpec.Field == "last_played" {
 			history = mediaHistoryMap(c, svc)
 		}
-		// 远程剧集库：远程 Series 映射为系列卡片。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(libID) {
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(libID)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !service.EmbyMountLibraryAllowed(mediaVisibilityForRequest(c, svc), mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			cards, err := svc.EmbyRemote.RemoteSeriesCards(ctx, mount, acct, remoteID)
-			if err != nil {
-				writeInternalOrCanceled(c, err)
-				return
-			}
-			cards = sortRemoteSeriesCards(cards, sortSpec, history)
-			page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-			size, _ := strconv.Atoi(c.DefaultQuery("page_size", "500"))
-			if page < 1 {
-				page = 1
-			}
-			if size <= 0 || size > 1000 {
-				size = 500
-			}
-			start := (page - 1) * size
-			if start > len(cards) {
-				start = len(cards)
-			}
-			end := start + size
-			if end > len(cards) {
-				end = len(cards)
-			}
-			pageItems := cards[start:end]
-			if pageItems == nil {
-				pageItems = []service.SeriesCard{}
-			}
-			c.JSON(http.StatusOK, gin.H{
-				"items":     pageItems,
-				"total":     len(cards),
-				"page":      page,
-				"page_size": size,
-			})
-			return
-		}
 		if lib, err := svc.Repo.Library.FindByID(ctx, libID); err == nil && lib != nil {
 			if !service.LibraryVisibleForUser(c.Request.Context(), svc.Repo, *lib, mediaVisibilityForRequest(c, svc)) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
@@ -172,29 +126,6 @@ func listLibrarySeriesEpisodesHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		ctx := c.Request.Context()
-		// 远程系列 key（伪装系列 ID）：转发远程该系列全部剧集。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(key) {
-			mountID, remoteSeriesID, _ := service.DecodeEmbyRemoteID(key)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !service.EmbyMountLibraryAllowed(mediaVisibilityForRequest(c, svc), mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			items, err := svc.EmbyRemote.RemoteEpisodes(ctx, mount, acct, remoteSeriesID)
-			if err != nil {
-				writeInternalOrCanceled(c, err)
-				return
-			}
-			if items == nil {
-				items = []model.Media{}
-			}
-			c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
-			return
-		}
 		if lib, err := svc.Repo.Library.FindByID(ctx, libID); err == nil && lib != nil {
 			if !service.LibraryVisibleForUser(c.Request.Context(), svc.Repo, *lib, mediaVisibilityForRequest(c, svc)) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
@@ -229,29 +160,6 @@ func listMediaEpisodesHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		ctx := c.Request.Context()
-		// 远程条目：单集→同系列集列表；系列/季/文件夹→子集；电影→自身单条。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !service.EmbyMountLibraryAllowed(mediaVisibilityForRequest(c, svc), mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			items, err := svc.EmbyRemote.RemoteEpisodes(ctx, mount, acct, remoteID)
-			if err != nil {
-				writeInternalOrCanceled(c, err)
-				return
-			}
-			if items == nil {
-				items = []model.Media{}
-			}
-			c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
-			return
-		}
 		items, err := svc.Media.ListMediaEpisodes(ctx, id, mediaVisibilityForRequest(c, svc))
 		if err != nil {
 			writeInternalOrCanceled(c, err)

@@ -115,9 +115,7 @@ func (p *PlaybackService) PlaylistSummaries(ctx context.Context, uid, mediaID st
 	}
 	mediaIDs := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !IsEmbyRemoteID(entry.MediaID) {
-			mediaIDs = append(mediaIDs, entry.MediaID)
-		}
+		mediaIDs = append(mediaIDs, entry.MediaID)
 	}
 	var rows []model.Media
 	if len(mediaIDs) > 0 {
@@ -132,11 +130,6 @@ func (p *PlaybackService) PlaylistSummaries(ctx context.Context, uid, mediaID st
 	}
 	for _, entry := range entries {
 		allowed := visible[entry.MediaID]
-		if p.remote != nil && IsEmbyRemoteID(entry.MediaID) {
-			mountID, _, _ := DecodeEmbyRemoteID(entry.MediaID)
-			mount, _, _ := p.remote.ResolveMount(ctx, mountID)
-			allowed = mount != nil && EmbyMountLibraryAllowed(v, mount)
-		}
 		if allowed {
 			i := positions[entry.PlaylistID]
 			out[i].ItemCount++
@@ -150,24 +143,14 @@ func (p *PlaybackService) PlaylistSummaries(ctx context.Context, uid, mediaID st
 
 // Validate local batches with one media query and one visibility snapshot.
 func (p *PlaybackService) validatePlaylistMediaIDs(ctx context.Context, uid string, ids []string) error {
-	local := []string{}
-	for _, id := range ids {
-		if IsEmbyRemoteID(id) {
-			if _, err := p.playlistMedia(ctx, uid, id); err != nil {
-				return err
-			}
-		} else {
-			local = append(local, id)
-		}
-	}
-	if len(local) == 0 {
+	if len(ids) == 0 {
 		return nil
 	}
 	var rows []model.Media
-	if err := p.repo.DB.WithContext(ctx).Where("id IN ?", local).Find(&rows).Error; err != nil {
+	if err := p.repo.DB.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
 		return err
 	}
-	if len(rows) != len(local) {
+	if len(rows) != len(ids) {
 		return ErrPlaylistMediaUnavailable
 	}
 	visibility := UserDefaultMediaVisibility(ctx, p.repo, uid)
@@ -179,32 +162,6 @@ func (p *PlaybackService) validatePlaylistMediaIDs(ctx context.Context, uid stri
 	return nil
 }
 
-func (p *PlaybackService) playlistMedia(ctx context.Context, uid, id string) (*model.Media, error) {
-	v := UserDefaultMediaVisibility(ctx, p.repo, uid)
-	if p.remote != nil && IsEmbyRemoteID(id) {
-		mountID, remoteID, _ := DecodeEmbyRemoteID(id)
-		mount, acct, err := p.remote.ResolveMount(ctx, mountID)
-		if err != nil || mount == nil || acct == nil || !EmbyMountLibraryAllowed(v, mount) {
-			return nil, ErrPlaylistMediaUnavailable
-		}
-		m, err := p.remote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-		if err != nil {
-			return nil, err
-		}
-		if m == nil || !v.Allows(m) {
-			return nil, ErrPlaylistMediaUnavailable
-		}
-		return m, nil
-	}
-	m, err := p.repo.Media.FindByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if m == nil || !v.Allows(m) {
-		return nil, ErrPlaylistMediaUnavailable
-	}
-	return m, nil
-}
 func (p *PlaybackService) playlistRecord(ctx context.Context, id, uid string, admin, write bool) (*model.Playlist, error) {
 	var pl model.Playlist
 	if err := p.repo.DB.WithContext(ctx).First(&pl, "id = ?", id).Error; err != nil {
@@ -229,12 +186,9 @@ func (p *PlaybackService) GetPlaylistForUser(ctx context.Context, id, uid string
 		return nil, err
 	}
 	out := &PlaylistDetail{Playlist: *pl, Items: []model.Media{}, Entries: []PlaylistEntry{}, CanEdit: pl.UserID == uid || admin}
-	// Local media are loaded in one query; remote items retain their mounted IDs.
 	ids := []string{}
 	for _, row := range rows {
-		if !IsEmbyRemoteID(row.MediaID) {
-			ids = append(ids, row.MediaID)
-		}
+		ids = append(ids, row.MediaID)
 	}
 	var media []model.Media
 	if len(ids) > 0 {
@@ -251,13 +205,6 @@ func (p *PlaybackService) GetPlaylistForUser(ctx context.Context, id, uid string
 	}
 	for _, row := range rows {
 		m, ok := byID[row.MediaID]
-		if !ok && IsEmbyRemoteID(row.MediaID) {
-			remote, err := p.playlistMedia(ctx, uid, row.MediaID)
-			if err == nil && remote != nil {
-				m = *remote
-				ok = true
-			}
-		}
 		if ok {
 			out.Items = append(out.Items, m)
 			out.Entries = append(out.Entries, PlaylistEntry{PlaylistItem: row, Media: m})

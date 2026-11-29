@@ -185,7 +185,7 @@ type PlayerControlsProps = {
   showQuality?: boolean
   /** 当前播放方式的文字描述（直接播放 / HLS 转码 / 客户端直连解码 …）。 */
   playbackModeLabel?: string
-  /** 可切换播放方式时提供；不可切换（直连解码、远程挂载）时不传，面板里显示为状态。 */
+  /** 可切换播放方式时提供；不可切换（客户端直连解码）时不传，面板里显示为状态。 */
   onTogglePlaybackMode?: () => void
   /** VR 全景播放配置；非 null 表示当前处于 VR 模式。 */
   vr360?: Vr360Profile | null

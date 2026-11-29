@@ -73,7 +73,7 @@ export function useLibraryData(
     const { options, positionKey } = getListRequest(seriesMode)
     try {
       if (seriesMode) {
-        const data = await libraryAPI.listSeries(libraryID, page, pageSizeFor(lib), options)
+        const data = await libraryAPI.listSeries(libraryID, page, LIBRARY_PAGE_SIZE, options)
         if (seq !== requestSeqRef.current) return false
         const pageItems = data.items ?? []
         setServerSeriesCards((prev) => [...prev, ...pageItems])
@@ -82,7 +82,7 @@ export function useLibraryData(
         nextPageRef.current = page + 1
         hasMoreRef.current = pageItems.length > 0 && loadedCountRef.current < totalRef.current
       } else {
-        const data = await libraryAPI.listMedia(libraryID, page, pageSizeFor(lib), options)
+        const data = await libraryAPI.listMedia(libraryID, page, LIBRARY_PAGE_SIZE, options)
         if (seq !== requestSeqRef.current) return false
         const pageItems = data.items ?? []
         setItems((prev) => [...prev, ...pageItems])
@@ -161,7 +161,7 @@ export function useLibraryData(
       const seriesMode = isSeriesLibraryType(lib.type)
       modeRef.current = seriesMode ? 'series' : 'media'
       const { options, positionKey } = getListRequest(seriesMode)
-      const pageSize = pageSizeFor(lib)
+      const pageSize = LIBRARY_PAGE_SIZE
       try {
         if (seriesMode) {
           const data = await libraryAPI.listSeries(libraryID, 1, pageSize, options)
@@ -270,9 +270,5 @@ export function useLibraryData(
   }
 }
 
-function pageSizeFor(lib: Library): number {
-  // 首屏保持一屏多一点，后续统一由底部哨兵按页追加。此前沿用旧的
-  // 500/2000 批量值，会让中小型媒体库在第一次请求时就等于全量加载。
-  if (lib.is_remote_emby) return 50
-  return 60
-}
+// Keep the initial request small; the sentinel loads subsequent pages.
+const LIBRARY_PAGE_SIZE = 60

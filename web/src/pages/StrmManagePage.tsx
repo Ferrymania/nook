@@ -97,7 +97,7 @@ export function StrmManagePage() {
   const refresh = useCallback(async () => {
     try {
       const [accts, pths] = await Promise.all([
-        strmAPI.listAccounts().then((rows) => rows.filter((a) => a.provider !== 'emby_remote')),
+        strmAPI.listAccounts(),
         strmAPI.listPaths(),
         loadRecords(),
       ])

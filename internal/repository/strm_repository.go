@@ -35,8 +35,9 @@ func (r *StrmAccountRepository) FindByID(ctx context.Context, id string) (*model
 }
 
 func (r *StrmAccountRepository) List(ctx context.Context) ([]model.StrmAccount, error) {
-	var rows []model.StrmAccount
-	err := r.db.WithContext(ctx).Order("created_at desc").Find(&rows).Error
+	rows := []model.StrmAccount{}
+	err := r.db.WithContext(ctx).Where("provider IN ?", []string{model.StrmProvider115, model.StrmProviderOpenList}).
+		Order("created_at desc").Find(&rows).Error
 	return rows, err
 }
 

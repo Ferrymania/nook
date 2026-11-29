@@ -86,18 +86,13 @@ type mediaPlaybackPolicy struct {
 	DurationSec int64
 }
 
-// Load policies once per page, including the metadata duration fallback. Remote
-// mounted items have no editable local library and use the same defaults.
+// Load policies once per page, including the metadata duration fallback.
 func mediaPlaybackPolicies(ctx context.Context, repo *repository.Container, ids []string) (map[string]mediaPlaybackPolicy, error) {
 	policies := make(map[string]mediaPlaybackPolicy, len(ids))
-	localIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		policies[id] = mediaPlaybackPolicy{MediaID: id, LibraryPlaybackSettings: defaultLibraryPlaybackSettings()}
-		if !IsEmbyRemoteID(id) {
-			localIDs = append(localIDs, id)
-		}
 	}
-	if len(localIDs) == 0 {
+	if len(ids) == 0 {
 		return policies, nil
 	}
 	var rows []mediaPlaybackPolicy
@@ -107,7 +102,7 @@ func mediaPlaybackPolicies(ctx context.Context, repo *repository.Container, ids 
 			COALESCE(l.min_resume_pct, 5) AS min_resume_pct,
 			COALESCE(l.min_resume_duration_seconds, 180) AS min_resume_duration_seconds`).
 		Joins("LEFT JOIN libraries l ON l.id = media.library_id AND l.deleted_at IS NULL").
-		Where("media.id IN ?", localIDs).Scan(&rows).Error
+		Where("media.id IN ?", ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

@@ -125,18 +125,9 @@ func embyPrewarmMediaIDs(out map[string]any) []string {
 // MediaSource's MediaStreams via its Emby index
 // (/Videos/:id/Subtitles/:index/Stream). The index maps to a discovered
 // sideloaded subtitle track next to the video (SRT/ASS/SSA/VTT, local or
-// cloud://), following the same layout appended by mediaStreams. 远程 Emby
-// 条目的字幕直接反向代理远程。
+// cloud://), following the same layout appended by mediaStreams.
 func embySubtitleStreamHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		encodedID := c.Param("id")
-		if accountID, remoteID, ok := service.DecodeEmbyRemoteID(encodedID); ok {
-			if err := svc.Emby.ProxyRemoteSubtitle(c.Request.Context(), c.Writer, c.Request, accountID, remoteID, c.Param("index")); err != nil {
-				embyError(c, http.StatusNotFound, "subtitle not found")
-				return
-			}
-			return
-		}
 		uid := embyEffectiveUserID(c)
 		ctx := c.Request.Context()
 		// The official-format route carries a :format suffix (Stream.ass /
@@ -310,25 +301,11 @@ func embyAppendAPIKey(raw, token string) string {
 }
 
 // embyVideoStreamHandler 是 GET /Videos/{id}/stream 的入口。
-// 远程 Emby 条目（embyremote~ 前缀）走反向代理；本地条目直接代理到
-// /api/stream/{id}（同一个 ServeFile）。
+// 与 /api/stream/{id} 共用文件播放逻辑。
 func embyVideoStreamHandler(svc *service.Container, cloudMode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		encodedID := c.Param("id")
-		if accountID, remoteID, ok := service.DecodeEmbyRemoteID(encodedID); ok {
-			if err := svc.Emby.ProxyRemoteVideoStream(c.Request.Context(), c.Writer, c.Request, accountID, remoteID); err != nil {
-				if errors.Is(err, service.ErrEmbyRemoteNotFound) {
-					c.Status(http.StatusNotFound)
-					return
-				}
-				if !c.Writer.Written() {
-					c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-				}
-			}
-			return
-		}
 		uid := embyUserID(c)
-		item, err := svc.Emby.Item(c.Request.Context(), encodedID, uid)
+		item, err := svc.Emby.Item(c.Request.Context(), c.Param("id"), uid)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -409,11 +386,6 @@ func embyShouldRedirectVideoStreamToSTRM(c *gin.Context, svc *service.Container,
 
 func embyVideoHLSPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 远程 Emby 条目不做本地转码（播放地址已由 PlaybackInfo 指向远程/代理直连）。
-		if service.IsEmbyRemoteID(c.Param("id")) {
-			c.Status(http.StatusNotFound)
-			return
-		}
 		// 只需确认媒体行存在且对当前用户可见；Emby.Item 会构建完整条目载荷，
 		// 转码播放下每个分片请求都跑一遍太浪费。
 		m, err := svc.Repo.Media.FindByID(c.Request.Context(), c.Param("id"))
@@ -438,10 +410,6 @@ func embyVideoHLSPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 
 func embyVideoHLSSegmentHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if service.IsEmbyRemoteID(c.Param("id")) {
-			c.Status(http.StatusNotFound)
-			return
-		}
 		m, err := svc.Repo.Media.FindByID(c.Request.Context(), c.Param("id"))
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) || svc.Stream == nil {
 			c.Status(http.StatusNotFound)

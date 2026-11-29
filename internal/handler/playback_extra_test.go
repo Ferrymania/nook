@@ -14,6 +14,7 @@ import (
 	"github.com/Ferrymania/nook/internal/testutil"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -506,44 +507,5 @@ func TestSubtitleListOnlyProbesEmbeddedTracksForHLS(t *testing.T) {
 	}
 	if resolveCalls != 1 {
 		t.Fatalf("HLS subtitle request resolved cloud media %d times, want 1", resolveCalls)
-	}
-}
-
-func TestHLSPlaylistForRemoteEmbyMediaDisabled(t *testing.T) {
-	router, svc, secret := newPlaybackScopeTestRouter(t)
-	svc.EmbyRemote = &service.EmbyRemoteService{}
-	loginToken := signedTestToken(t, secret)
-
-	req := httptest.NewRequest(http.MethodGet, "http://nas.local/api/hls/embyremote~acct1~item1/index.m3u8", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want %d (409 StatusConflict)", w.Code, http.StatusConflict)
-	}
-}
-
-func TestListSubtitlesForRemoteEmbyMediaReturnsEmptyTracks(t *testing.T) {
-	router, svc, secret := newPlaybackScopeTestRouter(t)
-	svc.EmbyRemote = &service.EmbyRemoteService{}
-	loginToken := signedTestToken(t, secret)
-
-	req := httptest.NewRequest(http.MethodGet, "http://nas.local/api/media/embyremote~acct1~item1/subtitles", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 OK", w.Code)
-	}
-	var payload struct {
-		Tracks []any `json:"tracks"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if payload.Tracks == nil || len(payload.Tracks) != 0 {
-		t.Fatalf("expected empty tracks array, got %v", payload.Tracks)
 	}
 }

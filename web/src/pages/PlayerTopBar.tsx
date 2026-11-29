@@ -16,8 +16,6 @@ type PlayerTopBarProps = {
   /** 标题下的次要信息（集数、版本等）。 */
   subtitle?: string
   directOnly: boolean
-  isDirectStream?: boolean
-  directStreamLabel?: string
   /** 已算好的播放方式文字（如「直连播放 · 115 直链」「115 云 HLS 转码」）；传入时优先展示。 */
   modeLabel?: string
   mode: PlayerMode
@@ -28,37 +26,27 @@ export function PlayerTopBar({
   title,
   subtitle,
   directOnly,
-  isDirectStream,
-  directStreamLabel,
   modeLabel,
   mode,
   onBack,
 }: PlayerTopBarProps) {
-  const derived = isDirectStream
+  const derived = directOnly
     ? {
         icon: <Sparkles size={12} />,
-        label: directStreamLabel || '直连播放',
-        title: directStreamLabel
-          ? `${directStreamLabel}，默认直连播放，不进行转码`
-          : '远程直连播放，不进行转码',
+        label: '客户端直连解码',
+        title: '宿主机不转码，由客户端本地解码直连',
       }
-    : directOnly
+    : mode === 'hls'
       ? {
-          icon: <Sparkles size={12} />,
-          label: '客户端直连解码',
-          title: '宿主机不转码，由客户端本地解码直连',
+          icon: <RefreshCw size={12} />,
+          label: 'HLS 转码',
+          title: '当前为 HLS 转码播放，可在控制栏「设置」里切回直接播放',
         }
-      : mode === 'hls'
-        ? {
-            icon: <RefreshCw size={12} />,
-            label: 'HLS 转码',
-            title: '当前为 HLS 转码播放，可在控制栏「设置」里切回直接播放',
-          }
-        : {
-            icon: <Gauge size={12} />,
-            label: '直接播放',
-            title: '当前直接播放原始文件，可在控制栏「设置」里切到 HLS 转码',
-          }
+      : {
+          icon: <Gauge size={12} />,
+          label: '直接播放',
+          title: '当前直接播放原始文件，可在控制栏「设置」里切到 HLS 转码',
+        }
   const status = modeLabel ? { ...derived, label: modeLabel } : derived
 
   return (

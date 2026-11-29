@@ -16,17 +16,27 @@ import (
 	"github.com/Ferrymania/nook/internal/config"
 )
 
-// newStreamImageProxy 构造一个允许访问指定测试上游的图片代理。
-func newStreamImageProxy(t *testing.T, upstreamURL string) *ImageProxy {
+const testImageOrigin = "http://images.example.test"
+
+func newStreamImageProxy(t *testing.T, upstream *httptest.Server) *ImageProxy {
 	t.Helper()
-	parsed, err := url.Parse(upstreamURL)
+	target, err := url.Parse(upstream.URL)
 	if err != nil {
-		t.Fatalf("parse upstream url: %v", err)
+		t.Fatal(err)
 	}
 	proxy := NewImageProxy(&config.Config{Cache: config.CacheConfig{CacheDir: filepath.Join(t.TempDir(), "cache")}}, zap.NewNop())
-	proxy.SetAllowedRemoteHostsProvider(func() []string { return []string{parsed.Host} })
+	proxy.client = &http.Client{Transport: imageTestTransport(func(req *http.Request) (*http.Response, error) {
+		request := req.Clone(req.Context())
+		request.URL.Scheme = target.Scheme
+		request.URL.Host = target.Host
+		return http.DefaultTransport.RoundTrip(request)
+	})}
 	return proxy
 }
+
+type imageTestTransport func(*http.Request) (*http.Response, error)
+
+func (f imageTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // bigTestJPEG 在合法 JPEG 后面补一串数据，用来验证大图是流式落盘而不是
 // 整张读进内存（剧照/原图常有数兆字节）。
@@ -51,8 +61,8 @@ func TestImageProxyStreamsRemoteImageIntoCacheFile(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	proxy := newStreamImageProxy(t, upstream.URL)
-	raw := upstream.URL + "/poster.jpg"
+	proxy := newStreamImageProxy(t, upstream)
+	raw := testImageOrigin + "/poster.jpg"
 
 	rec := httptest.NewRecorder()
 	if err := proxy.Serve(t.Context(), rec, httptest.NewRequest(http.MethodGet, "/api/img", nil), raw); err != nil {
@@ -106,8 +116,8 @@ func TestImageProxyRejectsNonImageUpstreamWithoutCaching(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	proxy := newStreamImageProxy(t, upstream.URL)
-	raw := upstream.URL + "/poster.jpg"
+	proxy := newStreamImageProxy(t, upstream)
+	raw := testImageOrigin + "/poster.jpg"
 
 	rec := httptest.NewRecorder()
 	if err := proxy.Serve(t.Context(), rec, httptest.NewRequest(http.MethodGet, "/api/img", nil), raw); err != nil {
@@ -142,10 +152,10 @@ func TestImageProxyServesRemoteImageWhenCacheDirUnwritable(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatalf("write blocker: %v", err)
 	}
-	proxy := newStreamImageProxy(t, upstream.URL)
+	proxy := newStreamImageProxy(t, upstream)
 	proxy.cacheDir = filepath.Join(blocker, "cache", "images")
 
-	raw := upstream.URL + "/poster.jpg"
+	raw := testImageOrigin + "/poster.jpg"
 	rec := httptest.NewRecorder()
 	if err := proxy.Serve(t.Context(), rec, httptest.NewRequest(http.MethodGet, "/api/img", nil), raw); err != nil {
 		t.Fatalf("Serve failed: %v", err)
@@ -172,8 +182,8 @@ func TestImageProxyFetchReturnsCachedBytes(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	proxy := newStreamImageProxy(t, upstream.URL)
-	raw := upstream.URL + "/poster.jpg"
+	proxy := newStreamImageProxy(t, upstream)
+	raw := testImageOrigin + "/poster.jpg"
 
 	data, ctype, err := proxy.Fetch(t.Context(), raw)
 	if err != nil {

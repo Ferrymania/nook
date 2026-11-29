@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+
 	"testing"
 	"time"
 
@@ -54,33 +54,6 @@ func TestProxyDirectFollowsRedirectAndCancelsUpstream(t *testing.T) {
 	}
 }
 
-func TestGlobalProxyRewritesRemoteMountPlaybackURLs(t *testing.T) {
-	t.Parallel()
-	repos := directRedirectTestRepo(t)
-	svc := &EmbyRemoteService{repo: repos}
-	mount := &model.EmbyMount{Base: model.Base{ID: "mount"}}
-	cfg := &EmbyRemoteConfig{BaseURL: "https://remote.example", Token: "remote-secret"}
-	for _, value := range []string{"false", "true", "false"} {
-		if err := repos.Setting.Set(t.Context(), PlaybackProxyRemoteSettingKey, value); err != nil {
-			t.Fatal(err)
-		}
-		source := map[string]any{"Id": "source", "MediaStreams": []any{map[string]any{"Type": "Subtitle", "DeliveryUrl": "/Videos/id/Subtitles/1/Stream.srt"}}}
-		svc.rewritePlayURLs(t.Context(), map[string]any{"MediaSources": []any{source}}, mount, cfg, "movie")
-		path := source["DirectStreamUrl"].(string)
-		subtitle := source["MediaStreams"].([]any)[0].(map[string]any)["DeliveryUrl"].(string)
-		if value == "true" {
-			if !strings.HasPrefix(path, "/Videos/") || strings.Contains(subtitle, "remote-secret") || !strings.HasPrefix(subtitle, "/Videos/") {
-				t.Fatalf("proxy leaked remote playback addresses: %v", source)
-			}
-		} else if !strings.HasPrefix(path, "https://remote.example") {
-			t.Fatalf("direct playback = %s", path)
-		}
-	}
-	if mount.ProxyPlay || cfg.ProxyPlay {
-		t.Fatal("global proxy mutated the saved mount settings")
-	}
-}
-
 type uaBoundProxyProvider struct {
 	cloud.Provider
 	url string
@@ -117,38 +90,5 @@ func TestProxyMediaDirectResolvesWithPlayerUA(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK || rec.Body.String() != "original" || rec.Header().Get("Location") != "" {
 		t.Fatalf("proxy response=%d %v %s", rec.Code, rec.Header(), rec.Body.String())
-	}
-}
-
-func TestRemoteVideoProxyPreservesHeadAndRange(t *testing.T) {
-	t.Parallel()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Range") != "bytes=2-4" || r.Header.Get("If-Range") != `"etag"` || r.UserAgent() != "RemotePlayer/1" {
-			t.Errorf("headers lost: %v", r.Header)
-		}
-		w.Header().Set("Content-Length", "3")
-		w.Header().Set("Content-Range", "bytes 2-4/10")
-		w.WriteHeader(http.StatusPartialContent)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write([]byte("234"))
-		}
-	}))
-	defer upstream.Close()
-	svc := &EmbyRemoteService{stream: upstream.Client()}
-	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		req := httptest.NewRequest(method, "/Videos/remote/stream", nil)
-		req.Header.Set("User-Agent", "RemotePlayer/1")
-		req.Header.Set("Range", "bytes=2-4")
-		req.Header.Set("If-Range", `"etag"`)
-		rec := httptest.NewRecorder()
-		if err := svc.proxyVideoStreamOnLine(t.Context(), rec, req, &EmbyRemoteConfig{BaseURL: upstream.URL, Token: "remote-token"}, "movie"); err != nil {
-			t.Fatal(err)
-		}
-		if rec.Code != http.StatusPartialContent || rec.Header().Get("Content-Range") != "bytes 2-4/10" {
-			t.Fatalf("%s response=%d %v", method, rec.Code, rec.Header())
-		}
-		if method == http.MethodHead && rec.Body.Len() != 0 {
-			t.Fatal("HEAD transferred a video body")
-		}
 	}
 }

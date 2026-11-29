@@ -9,7 +9,6 @@ import { fetchLibraries, peekLibraries } from '../utils/libraryCache'
 import { usePinnedLibraries } from '../hooks/usePinnedLibraries'
 import { useLibraryListSort } from '../hooks/useLibraryListSort'
 import { sortLibrariesByField } from '../utils/libraryListSort'
-import { partitionPreviewIDs } from '../utils/remoteEmby'
 import { selectHomeCarouselMedia } from '../utils/homeCarousel'
 import {
   ContinueWatchingSection,
@@ -109,53 +108,45 @@ export function HomePage() {
     if (targets.length === 0) return
     targets.forEach((id) => fetchingPreviewLimitsRef.current.set(id, limit))
 
-    // 本地库一次拉完（同一条窗口查询、缓存键稳定）。远程库单独一批，
-    // 避免一个慢的 Emby 挂载拖住整页预览。
-    const batches = partitionPreviewIDs(targets)
-
-    await Promise.allSettled(
-      batches.map(async (batch) => {
-        let loaded = false
-        try {
-          const rows = await libraryAPI.listPreviews(batch, limit)
-          loaded = true
-          const accepted = rows.filter(
-            (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
-          )
-          accepted.forEach((row) => {
-            fetchedPreviewLimitsRef.current.set(
-              row.id,
-              Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
-            )
-          })
-          setLibraryData((prev) => {
-            const next = { ...prev }
-            for (const row of accepted) {
-              next[row.id] = {
-                cards: row.cards ?? [],
-                items: [],
-                total: row.total ?? 0,
-              }
-            }
-            return accepted.length > 0 ? next : prev
-          })
-        } catch {
-          // 单个批次失败不影响其他批次；导航回来时会重试。
-        } finally {
-          batch.forEach((id) => {
-            if (loaded) {
-              fetchedPreviewLimitsRef.current.set(
-                id,
-                Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
-              )
-            }
-            if (fetchingPreviewLimitsRef.current.get(id) === limit) {
-              fetchingPreviewLimitsRef.current.delete(id)
-            }
-          })
+    let loaded = false
+    try {
+      const rows = await libraryAPI.listPreviews(targets, limit)
+      loaded = true
+      const accepted = rows.filter(
+        (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
+      )
+      accepted.forEach((row) => {
+        fetchedPreviewLimitsRef.current.set(
+          row.id,
+          Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
+        )
+      })
+      setLibraryData((prev) => {
+        const next = { ...prev }
+        for (const row of accepted) {
+          next[row.id] = {
+            cards: row.cards ?? [],
+            items: [],
+            total: row.total ?? 0,
+          }
         }
-      }),
-    )
+        return accepted.length > 0 ? next : prev
+      })
+    } catch {
+      // 导航回来时会重试。
+    } finally {
+      targets.forEach((id) => {
+        if (loaded) {
+          fetchedPreviewLimitsRef.current.set(
+            id,
+            Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
+          )
+        }
+        if (fetchingPreviewLimitsRef.current.get(id) === limit) {
+          fetchingPreviewLimitsRef.current.delete(id)
+        }
+      })
+    }
   }, [])
 
   // 3. 首屏只预取轮播所需的预览；入口卡片进入视口后自行按批加载。

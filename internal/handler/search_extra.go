@@ -7,7 +7,6 @@ package handler
 import (
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -28,14 +27,6 @@ func searchUnifiedHandler(svc *service.Container) gin.HandlerFunc {
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
-		}
-		if svc.EmbyRemote != nil && strings.TrimSpace(q) != "" {
-			if remoteItems, _ := svc.EmbyRemote.RemoteSearchMedia(ctx, q, limit, visibility); len(remoteItems) > 0 {
-				items = append(items, remoteItems...)
-				if len(items) > limit {
-					items = items[:limit]
-				}
-			}
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 	}
@@ -58,14 +49,6 @@ func searchAdvancedHandler(svc *service.Container) gin.HandlerFunc {
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
-		}
-		if svc.EmbyRemote != nil && strings.TrimSpace(q) != "" {
-			if remoteItems, _ := svc.EmbyRemote.RemoteSearchMedia(ctx, q, limit, visibility); len(remoteItems) > 0 {
-				items = append(items, remoteItems...)
-				if len(items) > limit {
-					items = items[:limit]
-				}
-			}
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"items": items,

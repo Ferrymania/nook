@@ -30,7 +30,7 @@ func embyNextUpHandler(svc *service.Container) gin.HandlerFunc {
 		seriesID := firstQueryValue(c, "SeriesId", "seriesId", "seriesid")
 		if seriesID == "" {
 			if parentID := firstQueryValue(c, "ParentId", "parentId", "parentid"); parentID != "" {
-				if strings.HasPrefix(parentID, "msgo-series-") || service.IsEmbyRemoteID(parentID) {
+				if strings.HasPrefix(parentID, "msgo-series-") {
 					seriesID = parentID
 				}
 			}

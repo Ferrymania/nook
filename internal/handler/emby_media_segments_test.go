@@ -206,11 +206,6 @@ func TestEmbyMediaSegmentsReturnsEmptyInsteadOfNotFound(t *testing.T) {
 	if payload.Items == nil || len(payload.Items) != 0 || payload.TotalRecordCount != 0 {
 		t.Fatalf("unknown item payload = %#v", payload)
 	}
-	// 远程 Emby 条目同理（本地没有可查询的外部 ID 关联）。
-	payload = embySegmentsRequest(t, router, secret, "/MediaSegments/embyremote~acct1~item1")
-	if len(payload.Items) != 0 {
-		t.Fatalf("remote emby item payload = %#v, want empty", payload.Items)
-	}
 	if got := atomic.LoadInt32(calls); got != 0 {
 		t.Fatalf("provider calls = %d, want 0 for unresolvable items", got)
 	}

@@ -118,14 +118,3 @@ func contentRatingPolicyFromContext(ctx context.Context) model.ContentRatingPoli
 	p, _ := ctx.Value(contentRatingContextKey{}).(model.ContentRatingPolicy)
 	return p
 }
-func remoteRatingAllowed(ctx context.Context, item map[string]any) bool {
-	p := contentRatingPolicyFromContext(ctx)
-	if !p.Restricted() || item == nil {
-		return true
-	}
-	switch remoteItemString(item, "Type") {
-	case "CollectionFolder", "Folder", "UserView", "Person", "Genre":
-		return true
-	}
-	return p.AllowsContentRating(model.ContentRatingLevel(firstNonEmptyStr(remoteItemString(item, "OfficialRating"), remoteItemString(item, "SeriesOfficialRating")), ""))
-}

@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -19,30 +22,27 @@ func TestEmbyItemImageRouteResolvesTMDbPersonID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/t/p/w300/actor.jpg" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(imageData)
-	}))
-	defer imageServer.Close()
-
 	cfg := &config.Config{
 		Cache:   config.CacheConfig{CacheDir: t.TempDir()},
-		Secrets: config.SecretsConfig{TMDbImageProxy: imageServer.URL + "/t/p"},
+		Secrets: config.SecretsConfig{TMDbImageProxy: "https://images.example.test/t/p"},
 	}
 	tmdb := service.NewTMDbProvider(cfg, zap.NewNop(), nil)
 	emby := service.NewEmbyService(cfg, zap.NewNop(), nil).SetTMDbProvider(tmdb)
 	proxy := service.NewImageProxy(cfg, zap.NewNop())
-	imageURL, _ := url.Parse(imageServer.URL)
-	proxy.SetAllowedRemoteHostsProvider(func() []string { return []string{imageURL.Host} })
 	svc := &service.Container{Emby: emby, ImageProxy: proxy}
 
 	raw, err := emby.PersonImageURL(t.Context(), "person~tmdb~101", "Primary", "tmdb:/actor.jpg?p2")
-	if err != nil || raw != imageServer.URL+"/t/p/w300/actor.jpg" {
+	if err != nil || raw != "https://images.example.test/t/p/w300/actor.jpg" {
 		t.Fatalf("resolved raw=%q err=%v", raw, err)
+	}
+
+	cacheDir := filepath.Join(cfg.Cache.CacheDir, "images", "originals")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cacheDir, fmt.Sprintf("%x", sha256.Sum256([]byte(raw))))
+	if err := os.WriteFile(path, imageData, 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	w := httptest.NewRecorder()

@@ -19,7 +19,7 @@ func DecodeEmbyPlaylistID(id string) (string, bool) {
 	return id, ok && id != ""
 }
 func (e *EmbyService) playlistService() *PlaybackService {
-	return NewPlaybackService(e.log, e.repo).SetEmbyRemote(e.remote)
+	return NewPlaybackService(e.log, e.repo)
 }
 func (e *EmbyService) playlistAdmin(ctx context.Context, uid string) bool {
 	u, err := e.repo.User.FindByID(ctx, uid)

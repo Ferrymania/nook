@@ -1,16 +1,12 @@
 import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import {
-  ArrowDown,
-  ArrowUp,
   ChevronRight,
   Cloud,
   Folder,
   HardDrive,
   Loader2,
-  Plus,
   Save,
-  Trash2,
   X,
 } from 'lucide-react'
 
@@ -24,12 +20,6 @@ import { Strm115AuthPanel } from './strm-dialogs/Strm115AuthPanel'
 import { OpenListAuthFields } from './strm-dialogs/OpenListAuthFields'
 import { openListAuthConfig, openListAuthError } from '../utils/openListAuth'
 import { LocalDirBrowserDialog } from '../components/LocalDirBrowserDialog'
-import {
-  defaultEmbyRemoteLines,
-  encodeEmbyRemoteConfigLines,
-  normalizeEmbyRemoteLines,
-  type EmbyRemoteLine,
-} from '../utils/embyRemoteLines'
 import { appendRemoteTail, lastPathSegment, localOutputBase, remoteTailNameOf } from '../utils/strmPaths'
 
 // ─── 弹框外壳 ────────────────────────────────────────────────────────────────
@@ -93,7 +83,6 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 
 const inputCls = 'input-base w-full'
 
-const SECRET_PLACEHOLDER = '已配置，留空则不修改'
 
 function accountDialogDefaults(existing: StrmAccount | null) {
   const preview = existing?.config_preview
@@ -102,13 +91,7 @@ function accountDialogDefaults(existing: StrmAccount | null) {
     name: existing?.name ?? '',
     enabled: existing?.enabled ?? true,
     server: preview?.server ?? '',
-    username: preview?.username ?? '',
-    password: '',
     token: '',
-    proxyPlay: existing?.proxy_play ?? false,
-    embyLines: defaultEmbyRemoteLines(existing?.provider === 'emby_remote' ? existing?.emby_lines : undefined),
-    hasPassword: Boolean(preview?.has_password),
-    hasToken: Boolean(preview?.has_token || preview?.has_api_key),
   }
 }
 
@@ -132,14 +115,8 @@ export function StrmAccountDialog({
   const [provider, setProvider] = useState<StrmProvider>(defaults.provider)
   const [name, setName] = useState(defaults.name)
   const [enabled, setEnabled] = useState(defaults.enabled)
-  const [embyLines, setEmbyLines] = useState<EmbyRemoteLine[]>(defaults.embyLines)
   const [server, setServer] = useState(defaults.server)
-  const [username, setUsername] = useState(defaults.username)
-  const [password, setPassword] = useState(defaults.password)
   const [token, setToken] = useState(defaults.token)
-  const [proxyPlay, setProxyPlay] = useState(defaults.proxyPlay)
-  const [hasPassword, setHasPassword] = useState(defaults.hasPassword)
-  const [hasToken, setHasToken] = useState(defaults.hasToken)
   const [saving, setSaving] = useState(false)
   const [stagingDir, setStagingDir] = useState({
     id: existing?.config_preview?.cloud_download_staging_id ?? '',
@@ -161,16 +138,6 @@ export function StrmAccountDialog({
         }
       case 'openlist':
         return openListAuthConfig(openListAuth)
-      case 'emby_remote': {
-        const lineConfig = encodeEmbyRemoteConfigLines(embyLines)
-        return {
-          ...lineConfig,
-          ...(username ? { username } : {}),
-          ...(password ? { password } : {}),
-          ...(token ? { token } : {}),
-          proxy_play: proxyPlay ? 'true' : 'false',
-        }
-      }
       default:
         return {}
     }
@@ -180,8 +147,6 @@ export function StrmAccountDialog({
     switch (provider) {
       case 'openlist':
         return !openListAuthError(openListAuth)
-      case 'emby_remote':
-        return normalizeEmbyRemoteLines(embyLines).length > 0 && (token !== '' || password !== '')
       default:
         return false
     }
@@ -254,7 +219,7 @@ export function StrmAccountDialog({
           </div>
         )}
 
-        <Field label={provider === 'emby_remote' ? '账号名称' : '账号备注'}>
+        <Field label="账号备注">
           <input
             name="strm-account-label"
             autoComplete="off"
@@ -306,169 +271,12 @@ export function StrmAccountDialog({
           </Field>
         )}
 
-        {provider === 'emby_remote' && (
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-sm font-medium text-ink-100">接入线路</p>
-                <p className="text-xs text-sand-500">可配置内网、外网等多条线路，连接失败时按顺序自动切换</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEmbyLines((prev) => [...prev, { name: `线路 ${prev.length + 1}`, url: '' }])}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-semibold text-ink-100 hover:bg-gray-50"
-              >
-                <Plus size={12} />
-                添加线路
-              </button>
-            </div>
-            {embyLines.map((line, index) => (
-              <div key={`emby-line-${index}`} className="space-y-2 rounded-2xl border border-sand-200 bg-gray-50/70 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wide text-sand-500">
-                    线路 {index + 1}
-                    {existing?.emby_active_line === index ? ' · 当前优先' : index === 0 ? ' · 默认优先' : ''}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmbyLines((prev) => {
-                          const target = index - 1
-                          if (target < 0) return prev
-                          const next = [...prev]
-                          const [moved] = next.splice(index, 1)
-                          next.splice(target, 0, moved)
-                          return next
-                        })
-                      }}
-                      disabled={index === 0}
-                      className="rounded-lg border border-gray-200 p-1 text-ink-100 hover:bg-white disabled:opacity-30"
-                    >
-                      <ArrowUp size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmbyLines((prev) => {
-                          const target = index + 1
-                          if (target >= prev.length) return prev
-                          const next = [...prev]
-                          const [moved] = next.splice(index, 1)
-                          next.splice(target, 0, moved)
-                          return next
-                        })
-                      }}
-                      disabled={index === embyLines.length - 1}
-                      className="rounded-lg border border-gray-200 p-1 text-ink-100 hover:bg-white disabled:opacity-30"
-                    >
-                      <ArrowDown size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEmbyLines((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)))}
-                      disabled={embyLines.length <= 1}
-                      className="rounded-lg border border-gray-200 p-1 text-red-500 hover:bg-red-50 disabled:opacity-30"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-                <input
-                  className={inputCls}
-                  value={line.name}
-                  placeholder="线路名称，如：内网 / 外网 / IPv6"
-                  onChange={(e) =>
-                    setEmbyLines((prev) => prev.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
-                  }
-                />
-                <input
-                  className={inputCls}
-                  value={line.url}
-                  placeholder="http://192.168.1.10:8096 或 https://emby.example.com"
-                  onChange={(e) =>
-                    setEmbyLines((prev) => prev.map((item, i) => (i === index ? { ...item, url: e.target.value } : item)))
-                  }
-                />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {provider === 'emby_remote' && (
-          <div key={provider} className="grid grid-cols-2 gap-3">
-            <Field label="用户名">
-              <input
-                id={`strm-${provider}-username`}
-                name={`strm-${provider}-username`}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className={inputCls}
-                placeholder={`${STRM_PROVIDER_LABELS[provider]} 用户名`}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </Field>
-            <Field label="密码">
-              <input
-                id={`strm-${provider}-password`}
-                name={`strm-${provider}-password`}
-                autoComplete="new-password"
-                className={inputCls}
-                type="password"
-                value={password}
-                placeholder={existing && hasPassword ? SECRET_PLACEHOLDER : `${STRM_PROVIDER_LABELS[provider]} 密码`}
-                onChange={(e) => {
-                  setPassword(e.target.value)
-                  if (e.target.value) setHasPassword(false)
-                }}
-              />
-            </Field>
-          </div>
-        )}
-
-        {provider === 'emby_remote' && (
-          <Field label="API Key（可选）" hint="留空则用下方用户名/密码自动认证获取">
-            <input
-              name="strm-emby-api-key"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              className={inputCls}
-              value={token}
-              placeholder={existing && hasToken ? SECRET_PLACEHOLDER : '留空自动认证'}
-              onChange={(e) => {
-                setToken(e.target.value)
-                if (e.target.value) setHasToken(false)
-              }}
-            />
-          </Field>
-        )}
-
         {provider === 'openlist' && (
           <OpenListAuthFields
             token={token}
             onTokenChange={setToken}
             hasToken={openListAuth.hasToken}
           />
-        )}
-
-        {provider === 'emby_remote' && (
-          <label className="flex cursor-pointer items-start gap-2 text-sm text-ink-100">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-primary-400"
-              checked={proxyPlay}
-              onChange={(e) => setProxyPlay(e.target.checked)}
-            />
-            <span>
-              <span className="font-semibold text-ink-600">播放流量经过本服务器代理</span>
-              <span className="block text-xs text-sand-500">
-                关闭（推荐）：播放时客户端直连远程 Emby，本服务器不参与流量中转
-              </span>
-            </span>
-          </label>
         )}
 
         {existing && provider !== 'cloud115' && (

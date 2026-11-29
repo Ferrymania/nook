@@ -27,9 +27,8 @@ var timeNow = time.Now
 
 // Provider types recognised by the registry.
 const (
-	Type115        = "cloud115"    // 115 网盘
-	TypeOpenList   = "openlist"    // OpenList / AList-compatible bridge
-	TypeEmbyRemote = "emby_remote" // 远程 Emby 服务器（API 网关挂载）
+	Type115      = "cloud115" // 115 网盘
+	TypeOpenList = "openlist" // OpenList / AList-compatible bridge
 )
 
 // ErrUnsupported is returned for an unknown provider type.
@@ -115,8 +114,6 @@ func New(typ string, cfg map[string]any, client *http.Client) (Provider, error) 
 			return nil, err
 		}
 		return provider, nil
-	case TypeEmbyRemote:
-		return newEmby(cfg, client), nil
 	default:
 		return nil, ErrUnsupported
 	}
@@ -124,7 +121,7 @@ func New(typ string, cfg map[string]any, client *http.Client) (Provider, error) 
 
 // IsCloudType reports whether typ is a cloud-disk provider.
 func IsCloudType(typ string) bool {
-	return typ == Type115 || typ == TypeOpenList || typ == TypeEmbyRemote
+	return typ == Type115 || typ == TypeOpenList
 }
 
 // str coerces a config value to a trimmed string.

@@ -159,10 +159,7 @@ func mediaVersionLibraryKey(m model.Media) string {
 	return libKey
 }
 
-func mediaVersionGroupKey(m model.Media) string { // 远程 Emby 挂载条目保持独立，不与其它远程条目或本地条目折叠合并。
-	if IsEmbyRemoteID(m.ID) {
-		return fmt.Sprintf("embyremote:%s", m.ID)
-	}
+func mediaVersionGroupKey(m model.Media) string {
 
 	libKey := mediaVersionLibraryKey(m)
 	specialKind := mediaSpecialKind(m.Path)

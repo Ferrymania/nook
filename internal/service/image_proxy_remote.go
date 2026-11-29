@@ -14,13 +14,7 @@ import (
 var errImageProxyRequestSetup = errors.New("image proxy request setup failed")
 var errImageProxyNonImageContent = errors.New("upstream returned non-image content")
 
-// errImageProxyUnauthorized 表示上游以 401/403 拒绝了回源凭据。它与普通失败
-// 分开，是为了让调用方对挂载 Emby 做一次重认证再重试，而不是直接下发占位图。
-var errImageProxyUnauthorized = errors.New("upstream rejected image credentials")
-
-// prefetchCardResizeOptions 对应前端 ARTWORK.posterCard（见 web/src/api/client.ts）：
-// 卡片是海报墙最常请求的档位，刮削阶段预生成它能让首个列表请求直接命中缓存。
-// 若前端调整该预设，这里只是白生成一份用不到的档位（约几十 KB），不影响正确性。
+// Match the poster card dimensions used by the web client.
 var prefetchCardResizeOptions = imageResizeOptions{MaxWidth: 480, MaxHeight: 600, Quality: 80}
 
 func (p *ImageProxy) PrefetchRemote(ctx context.Context, raw string) error {
@@ -118,17 +112,7 @@ func (p *ImageProxy) serveRemoteImage(ctx context.Context, w http.ResponseWriter
 		return err
 	}
 	host := strings.ToLower(u.Host)
-	// 已配置的远程 Emby 挂载：把尺寸直接转发给远端生成缩略图，缓存键也用
-	// 带尺寸的地址，这样不同尺寸各自缓存互不覆盖。
-	fetchURL := p.upstreamImageFetchURL(raw, opts)
-	// 尺寸被转发给挂载的远端时，上游返回的就是客户端要的最终尺寸成品，归入
-	// 成品池长期保留；其他上游返回的是原图，只是生成各种尺寸的原料，归入
-	// 原图池（小配额 + 短保留）。
-	pool := imageOriginalCacheSubdir
-	if fetchURL != raw {
-		pool = imageRenditionCacheSubdir
-	}
-	key, cachePath, failPath := p.remoteImageCachePathsInPool(fetchURL, pool)
+	key, cachePath, failPath := p.remoteImageCachePathsForValidated(raw)
 	forceRefresh := r.URL.Query().Get("refresh") != ""
 	p.removeUnusableImageCache(cachePath, failPath)
 	if !forceRefresh && p.serveCachedImage(w, r, key, cachePath, opts) {
@@ -136,7 +120,7 @@ func (p *ImageProxy) serveRemoteImage(ctx context.Context, w http.ResponseWriter
 	}
 	// No negative caching: a previously failed fetch is retried on every
 	// subsequent request, so the image recovers as soon as upstream does.
-	result, err := p.fetchAndCacheRemoteImageShared(ctx, fetchURL, host, cachePath, failPath)
+	result, err := p.fetchAndCacheRemoteImageShared(ctx, raw, host, cachePath, failPath)
 	if err != nil {
 		if forceRefresh && p.serveCachedImage(w, r, key, cachePath, opts) {
 			return nil
@@ -194,21 +178,6 @@ func (p *ImageProxy) fetchAndCacheRemoteImage(ctx context.Context, raw, host, ca
 	if errors.Is(lastErr, errImageProxyRequestSetup) {
 		return remoteImageFetchResult{}, lastErr
 	}
-	// 已挂载的远程 Emby 认 X-Emby-Token 请求头，但轮换前生成的图片 URL 里还留着
-	// 旧 api_key。上游拒绝时重新登录拥有该主机的账号一次再重试，而不是一直下发
-	// 占位图、等人工去改账号配置。
-	if errors.Is(lastErr, errImageProxyUnauthorized) {
-		token, refreshErr := p.refreshRemoteEmbyTokenForHost(ctx, host)
-		if refreshErr != nil {
-			logImageFetchError(p.log, "imageproxy: remote emby re-auth failed", host, "reauth", refreshErr)
-		} else if token != "" {
-			retried, retryErr := p.fetchRemoteImageAcrossClients(ctx, raw, host, cachePath, failPath)
-			if retryErr == nil {
-				return retried, nil
-			}
-			lastErr = retryErr
-		}
-	}
 	if p.canUseExternalImageFallback() && isDoubanImageHost(host) {
 		data, ctype, _, err := fetchRemoteImageWithCurl(ctx, raw, host)
 		if err == nil {
@@ -226,11 +195,10 @@ func (p *ImageProxy) fetchAndCacheRemoteImage(ctx context.Context, raw, host, ca
 }
 
 // fetchRemoteImageAcrossClients 按直连/代理顺序依次尝试，返回首个成功结果。
-// 请求构造失败立即中止（重试无意义）；401/403 会继续尝试另一个客户端，并把
-// errImageProxyUnauthorized 作为最终错误交给调用方去刷新挂载 token。
+// 请求构造失败时直接返回，其他错误会尝试下一个客户端。
 func (p *ImageProxy) fetchRemoteImageAcrossClients(ctx context.Context, raw, host, cachePath, failPath string) (remoteImageFetchResult, error) {
 	var lastErr error
-	for _, candidate := range p.remoteImageFetchClients(host) {
+	for _, candidate := range p.remoteImageFetchClients() {
 		result, err := p.fetchRemoteImageOnce(ctx, raw, host, candidate, cachePath, failPath)
 		if err == nil {
 			return result, nil

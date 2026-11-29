@@ -4,7 +4,7 @@
   <img src="web/public/brand/logo-192.png" width="80" height="80" alt="Nook Logo" />
 </p>
 
-A self-hosted media center for NAS and home theaters, bringing local media, cloud STRM files, and remote Emby libraries together.
+A self-hosted media center for NAS and home theaters, bringing local media and cloud STRM files together.
 
 [Documentation (中文)](https://github.com/Ferrymania/nook/wiki) · [Releases](https://github.com/Ferrymania/nook/releases) · [Issues](https://github.com/Ferrymania/nook/issues) · [中文](README.md)
 
@@ -16,7 +16,7 @@ A self-hosted media center for NAS and home theaters, bringing local media, clou
 | Metadata and organization | TMDb, Bangumi, NFO, manual matching, and download-folder organization |
 | Playback | Web player, HLS transcoding, subtitles, danmaku, continue watching, and favorites |
 | Third-party clients | Emby/Jellyfin client compatibility using your Nook account |
-| Cloud and remote media | OpenList (Token authentication), 115, WebDAV, STRM sync, and remote Emby mounts |
+| Cloud storage and STRM | OpenList (Token authentication), 115, WebDAV, and STRM sync |
 | Administration | User permissions, per-user playback settings, task queues, logs, and settings |
 
 ## Quick Start

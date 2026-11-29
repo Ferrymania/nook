@@ -84,9 +84,8 @@ func (e *EmbyService) withMediaGenres(ctx context.Context, userID string, items 
 	missing := map[int]string{}
 	virtual := false
 	for i, item := range items {
-		id, _ := item["Id"].(string)
 		kind, _ := item["Type"].(string)
-		if IsEmbyRemoteID(id) || (kind != "Movie" && kind != "Episode") {
+		if kind != "Movie" && kind != "Episode" {
 			continue
 		}
 		genres := embyPayloadGenres(item)

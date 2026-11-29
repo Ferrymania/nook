@@ -23,14 +23,6 @@ import (
 
 func findMediaForPlaybackEndpoint(c *gin.Context, svc *service.Container, id string) (*model.Media, error) {
 	ctx := c.Request.Context()
-	if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-		mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-		mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-		if mount == nil || acct == nil {
-			return nil, nil
-		}
-		return svc.EmbyRemote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-	}
 	return svc.Repo.Media.FindByID(ctx, id)
 }
 
@@ -46,10 +38,6 @@ func playbackInfoHandler(svc *service.Container) gin.HandlerFunc {
 		}
 		token := externalPlaybackToken(c, svc, m.ID, m.DurationSec)
 		hlsURL := "/api/hls/" + m.ID + "/index.m3u8?token=" + url.QueryEscape(token)
-		if service.IsEmbyRemoteID(m.ID) {
-			// 远程 Emby 挂载没有本地文件，不能提供转码地址。STRM 默认直连，直连失败时可走 HLS。
-			hlsURL = ""
-		}
 		c.JSON(http.StatusOK, gin.H{
 			"media":      m,
 			"stream_url": "/api/stream/" + m.ID + "?token=" + url.QueryEscape(token),

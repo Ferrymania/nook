@@ -103,7 +103,7 @@ check(
   }) === 'ignore',
 )
 
-// 起播看门狗的期限：没有可退线路（远程 Emby / 直连解码）时必须容忍慢启动，
+// 起播看门狗的期限：没有可退线路（客户端直连解码）时必须容忍慢启动，
 // 否则上游冷启动的 8–11 秒会被误报成「编码不兼容」。
 check('local direct stall waits 6s', directStallTimeoutMs({ canFallback: true }) === DIRECT_STALL_TIMEOUT_MS)
 check(
@@ -119,19 +119,19 @@ check(
   directStallTimeoutMs({ isStrm: true, canFallback: false }) === DIRECT_STALL_TIMEOUT_NO_FALLBACK_MS,
 )
 
-const stallCopy = directPlayFailureCopy('remote-emby', 'stall')
+const stallCopy = directPlayFailureCopy('stall')
 check('stall copy blames the upstream, not the codec', !stallCopy.banner.includes('不支持'))
 check('stall copy keeps the failure prefix', stallCopy.banner.startsWith('直接播放失败'))
-const decodeCopy = directPlayFailureCopy('remote-emby', 'error')
-check('decode copy still mentions unsupported codec', decodeCopy.banner.includes('不支持'))
+const decodeCopy = directPlayFailureCopy('error')
+check('decode copy still mentions unsupported codec', decodeCopy.banner.includes('支持该编码/封装的播放器'))
 check(
   'copy defaults to the decode wording',
-  directPlayFailureCopy('remote-emby').banner === decodeCopy.banner,
+  directPlayFailureCopy().banner === decodeCopy.banner,
 )
 check(
   'direct-only copy names the client-decode mode',
-  directPlayFailureCopy('direct-only', 'stall').banner.includes('客户端直连解码') &&
-    directPlayFailureCopy('direct-only', 'error').banner.includes('客户端直连解码'),
+  directPlayFailureCopy('stall').banner.includes('客户端直连解码') &&
+    directPlayFailureCopy('error').banner.includes('客户端直连解码'),
 )
 check('stall toast is not the external-player advice', stallCopy.toast !== decodeCopy.toast)
 

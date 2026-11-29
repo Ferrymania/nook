@@ -26,7 +26,6 @@ import type { HistoryItem } from '../api/playback'
 import type { Library, Media } from '../types'
 import type { SeriesCard } from '../utils/groupSeries'
 import { seriesCardLink } from '../utils/groupSeries'
-import { isRemoteEmbyID } from '../utils/remoteEmby'
 import { getLibraryArtworks } from './librariesPageModel'
 import { formatEpisodeNumber } from '../utils/episodeNumber'
 
@@ -572,7 +571,7 @@ export function ContinueWatchingSection({ history, onHistoryChanged }: { history
         {history.slice(0, 12).map((h) => {
           const media: Media = h.media ?? ({
             id: h.media_id,
-            title: isRemoteEmbyID(h.media_id) ? '远程媒体' : '媒体',
+            title: '媒体',
             poster_url: '',
             updated_at: h.watched_at,
           } as Media)

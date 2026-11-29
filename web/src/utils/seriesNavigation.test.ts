@@ -22,8 +22,5 @@ check('favourites carry stable media ID too', favourite.searchParams.get('media_
 const movie = { id: 'movie', library_id: 'movies', title: '电影', path: '/media/movies/movie.mkv' } as Media
 check('movie links remain media detail links', seriesCardLink({ key: 'movie', rep: movie, count: 1 }) === '/media/movie')
 
-const remote = { ...episode, id: 'embyremote~mount~show' }
-const remoteCard: SeriesCard = { key: remote.id, rep: remote, count: 24, is_series: true }
-check('remote series retains the remote key', new URL(seriesCardLink(remoteCard), 'http://localhost').searchParams.get('series') === remote.id)
 
 console.log('seriesNavigation tests passed')

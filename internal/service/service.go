@@ -47,7 +47,6 @@ type Container struct {
 	Scheduler    *SchedulerService
 	Storage      *StorageService
 	Emby         *EmbyService
-	EmbyRemote   *EmbyRemoteService
 	Backup       *BackupService
 	Permissions  *PermissionService
 	ReleaseCheck *ReleaseCheckService
@@ -115,11 +114,6 @@ func (c *Container) Boot() {
 
 	// 启动调度器定时任务
 	c.Scheduler.Start(c.stopCtx)
-
-	// 清理已删账号的残留挂载；媒体库挂载由用户显式管理。
-	if c.EmbyRemote != nil {
-		c.EmbyRemote.CleanupOrphanMounts(c.stopCtx)
-	}
 
 	// STRM 元数据下载/上传队列与定时同步巡检
 	if c.Strm != nil {

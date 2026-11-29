@@ -161,11 +161,11 @@ func TestSharedSeriesArtworkHonorsDisabledStillsAndConcurrentWrites(t *testing.T
 		_, _ = w.Write(testJPEG)
 	}))
 	defer upstream.Close()
-	s.images.SetAllowedRemoteHostsProvider(func() []string { return []string{"127.0.0.1"} })
+	s.images = newStreamImageProxy(t, upstream)
 	m := createArtworkTestEpisode(t, s, lib, "Show", 1, 1)
 	if err := s.repo.DB.Model(&m).Updates(map[string]any{
-		"episode_still_url": upstream.URL + "/still.jpg",
-		"poster_url":        upstream.URL + "/still.jpg", "backdrop_url": upstream.URL + "/still.jpg",
+		"episode_still_url": testImageOrigin + "/still.jpg",
+		"poster_url":        testImageOrigin + "/still.jpg", "backdrop_url": testImageOrigin + "/still.jpg",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -197,11 +197,11 @@ func TestSharedSeriesArtworkRemoteSourceIsFetchedAndStoredOnce(t *testing.T) {
 		_, _ = w.Write(testJPEG)
 	}))
 	defer upstream.Close()
-	s.images.SetAllowedRemoteHostsProvider(func() []string { return []string{"127.0.0.1"} })
+	s.images = newStreamImageProxy(t, upstream)
 	var shared string
 	for i := 1; i <= 4; i++ {
 		m := createArtworkTestEpisode(t, s, lib, "Show", 1, i)
-		if err := s.repo.DB.Model(&m).Updates(map[string]any{"poster_url": upstream.URL + "/art.jpg", "backdrop_url": upstream.URL + "/art.jpg"}).Error; err != nil {
+		if err := s.repo.DB.Model(&m).Updates(map[string]any{"poster_url": testImageOrigin + "/art.jpg", "backdrop_url": testImageOrigin + "/art.jpg"}).Error; err != nil {
 			t.Fatal(err)
 		}
 		s.writeScrapedMetadataFiles(t.Context(), &m, &lib, skipEpisodeArtworkOptions(false))

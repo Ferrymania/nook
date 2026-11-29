@@ -214,7 +214,7 @@ func embyPayloadReleaseSortTime(item map[string]any) time.Time {
 	if v, ok := item["PremiereDate"].(time.Time); ok {
 		return v
 	}
-	if v, ok := parseEmbyRemoteDate(remoteItemString(item, "PremiereDate")); ok {
+	if v, ok := parseEmbyPayloadDate(anyString(item["PremiereDate"])); ok {
 		return v
 	}
 	if year, ok := item["ProductionYear"].(int); ok && year > 0 {
@@ -354,4 +354,24 @@ func embyMediaPathLooksEpisodic(path string) bool {
 		}
 	}
 	return false
+}
+
+func parseEmbyPayloadDate(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.9999999Z",
+		"2006-01-02T15:04:05.9999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }

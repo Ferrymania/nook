@@ -3,8 +3,7 @@
 //	GET /playback/:id/segments
 //
 // 单独开一个接口而不是塞进 /media/:id/playback，有两个原因：一是抓取外部数据
-// 可能要几秒，不能拖慢决定能否起播的那个请求；二是片段与播放来源（本地 / 云盘 /
-// 远程 Emby）无关，独立出来对所有媒体一致。
+// 可能要几秒，不能拖慢决定能否起播的那个请求；二是片段与播放来源（本地 / 云盘）无关。
 package handler
 
 import (
@@ -29,8 +28,7 @@ func playbackSegmentsHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "media not found"})
 			return
 		}
-		// 远程 Emby 挂载的条目是上游库的投影，本地没有可查询的外部 ID 关联。
-		if svc.Segments != nil && !service.IsEmbyRemoteID(m.ID) {
+		if svc.Segments != nil {
 			rows, listErr := svc.Segments.ListForPlayback(c.Request.Context(), m)
 			if listErr != nil && svc.Log != nil {
 				svc.Log.Debug("list media segments failed",

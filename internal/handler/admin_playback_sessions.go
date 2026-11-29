@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -82,8 +81,6 @@ func adminPlaybackSessionsHandler(svc *service.Container) gin.HandlerFunc {
 			seriesNames[s.ID] = s.Title
 		}
 		// Remote metadata is optional; an unavailable mount must not hide a live session.
-		remoteCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-		defer cancel()
 		for _, sess := range sessions {
 			row := adminPlaybackSession{
 				ID: sess.ID, UserID: sess.UserID, Username: names[sess.UserID],
@@ -106,15 +103,6 @@ func adminPlaybackSessionsHandler(svc *service.Container) gin.HandlerFunc {
 				}
 				if row.DurationMs <= 0 {
 					row.DurationMs = int64(m.DurationSec) * 1000
-				}
-			} else if svc.Emby != nil && service.IsEmbyRemoteID(sess.ItemID) {
-				if item, err := svc.Emby.Item(remoteCtx, sess.ItemID, sess.UserID); err == nil && item != nil {
-					if title, ok := item["Name"].(string); ok && title != "" {
-						row.Title = title
-					}
-					row.SeriesName, _ = item["SeriesName"].(string)
-					row.SeasonNum = playbackItemNumber(item["ParentIndexNumber"])
-					row.EpisodeNum = playbackItemNumber(item["IndexNumber"])
 				}
 			}
 			out = append(out, row)

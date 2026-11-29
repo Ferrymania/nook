@@ -457,12 +457,6 @@ func HasStrmAccountCredential(acct *model.StrmAccount) bool {
 	case model.StrmProviderOpenList:
 		var cfg map[string]string
 		return json.Unmarshal([]byte(acct.Config), &cfg) == nil && strings.TrimSpace(cfg["token"]) != ""
-	case model.StrmProviderEmbyRemote:
-		// 远程 Emby：接入线路 + (自动认证凭据 或 手动 api_key) 即视为已配置。
-		hasURL := strings.Contains(acct.Config, `"url"`) || strings.Contains(acct.Config, `"urls"`)
-		return hasURL &&
-			(strings.Contains(acct.Config, `"token"`) || strings.Contains(acct.Config, `"api_key"`) ||
-				(strings.Contains(acct.Config, `"username"`) && strings.Contains(acct.Config, `"password"`)))
 	default:
 		return strings.Contains(acct.Config, `"password"`) || strings.Contains(acct.Config, `"token"`)
 	}
@@ -504,7 +498,7 @@ func (s *StrmService) CreateStrmAccount(ctx context.Context, name, provider stri
 // UpdateStrmAccount 更新账号；config 为空表示保留原凭据。
 func (s *StrmService) UpdateStrmAccount(ctx context.Context, id, name string, enabled *bool, config map[string]string) (*model.StrmAccount, error) {
 	acct, err := s.repo.StrmAccount.FindByID(ctx, id)
-	if err != nil || acct == nil {
+	if err != nil || acct == nil || !cloud.IsCloudType(acct.Provider) {
 		return nil, errNotFoundOr(err, "网盘账号不存在")
 	}
 	if strings.TrimSpace(name) != "" {
@@ -555,18 +549,13 @@ func (s *StrmService) DeleteStrmAccount(ctx context.Context, id string) error {
 	delete(s.provider115Cache, id)
 	delete(s.account115Monitors, id)
 	s.providerMu.Unlock()
-	// 级联清理远程 Emby 挂载：否则留下孤儿挂载，挂载计数/列表仍会显示。
-	// 账号已删，挂载清理失败只记日志，不让删除请求报错。
-	if _, err := s.repo.EmbyMount.DeleteByAccountID(ctx, id); err != nil && s.log != nil {
-		s.log.Warn("delete emby mounts for account failed", zap.String("account", id), zap.Error(err))
-	}
 	return nil
 }
 
 // TestStrmAccount 连通性测试（Ping），结果写回账号。
 func (s *StrmService) TestStrmAccount(ctx context.Context, id string) *model.StrmAccount {
 	acct, err := s.repo.StrmAccount.FindByID(ctx, id)
-	if err != nil || acct == nil {
+	if err != nil || acct == nil || !cloud.IsCloudType(acct.Provider) {
 		return nil
 	}
 	now := time.Now()
@@ -1123,8 +1112,6 @@ func providerLabel(provider string) string {
 		return "OpenList"
 	case model.StrmProviderLocal:
 		return "本地目录"
-	case model.StrmProviderEmbyRemote:
-		return "Emby 远程挂载"
 	default:
 		return provider
 	}
@@ -1132,10 +1119,9 @@ func providerLabel(provider string) string {
 
 // StrmProviderLabels 提供给方的展示标签。
 var StrmProviderLabels = map[string]string{
-	model.StrmProvider115:        "115 网盘",
-	model.StrmProviderOpenList:   "OpenList",
-	model.StrmProviderLocal:      "本地目录",
-	model.StrmProviderEmbyRemote: "Emby 远程挂载",
+	model.StrmProvider115:      "115 网盘",
+	model.StrmProviderOpenList: "OpenList",
+	model.StrmProviderLocal:    "本地目录",
 }
 
 const defaultStrmUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Nook-Strm/1.0"

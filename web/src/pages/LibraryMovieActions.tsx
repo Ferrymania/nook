@@ -4,7 +4,6 @@ import { MoreHorizontal } from 'lucide-react'
 
 import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from '../components/mediaManagementActions'
 import type { Media } from '../types'
-import { isRemoteEmbyID } from '../utils/remoteEmby'
 
 type LibraryMovieActionsProps = {
   media: Media
@@ -102,10 +101,6 @@ export function LibraryMovieActions({
     items[next]?.focus()
   }
 
-  // 远程 Emby 条目为只读视图：刮削/探测/NFO/删除不适用。
-  if (isRemoteEmbyID(media.id)) {
-    return null
-  }
 
   const handlers: Record<MediaManagementActionKey, (media: Media) => void> = {
     scrape: onSmartScrape, match: onManualScrape, metadata: onMetadataEdit,

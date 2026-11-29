@@ -108,20 +108,6 @@ func LibraryIDAllowed(visibility MediaVisibility, libraryID string) bool {
 	return false
 }
 
-// EmbyMountLibraryID is the web/Emby library id for a mounted remote view.
-func EmbyMountLibraryID(mount *model.EmbyMount) string {
-	if mount == nil {
-		return ""
-	}
-	return EncodeEmbyRemoteID(mount.ID, mount.RemoteViewID)
-}
-
-// EmbyMountLibraryAllowed reports whether a mounted Emby library is allowed for
-// the given visibility policy.
-func EmbyMountLibraryAllowed(visibility MediaVisibility, mount *model.EmbyMount) bool {
-	return LibraryIDAllowed(visibility, EmbyMountLibraryID(mount))
-}
-
 // LibraryVisibleForUser applies library access permissions to a library card/folder.
 func LibraryVisibleForUser(_ context.Context, _ *repository.Container, lib model.Library, visibility MediaVisibility) bool {
 	return LibraryIDAllowed(visibility, lib.ID)

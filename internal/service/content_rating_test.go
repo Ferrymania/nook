@@ -268,7 +268,7 @@ func TestContentRatingEmbyCacheSeparatesInflightPreferenceChanges(t *testing.T) 
 			ctx = newCtx
 		}
 		body, err := e.Items(ctx, params)
-		if err != nil || remoteItemInt(body, "TotalRecordCount") != test.count {
+		if err != nil || embyTestPayloadInt(body, "TotalRecordCount") != test.count {
 			t.Fatalf("restricted=%v response=%v error=%v", test.restricted, body, err)
 		}
 	}
@@ -295,8 +295,21 @@ func TestContentRatingVirtualSeriesCacheDoesNotLoseOtherUsersEpisodes(t *testing
 			want = 1
 		}
 		body, err := e.Item(WithContentRatingPolicy(t.Context(), policy), id, "viewer")
-		if err != nil || body == nil || remoteItemInt(body, "RecursiveItemCount") != want {
+		if err != nil || body == nil || embyTestPayloadInt(body, "RecursiveItemCount") != want {
 			t.Fatalf("restricted=%v body=%v err=%v", restricted, body, err)
 		}
+	}
+}
+
+func embyTestPayloadInt(item map[string]any, key string) int {
+	switch value := item[key].(type) {
+	case int:
+		return value
+	case int64:
+		return int(value)
+	case float64:
+		return int(value)
+	default:
+		return 0
 	}
 }

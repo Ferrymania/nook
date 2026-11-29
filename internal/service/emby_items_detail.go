@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+
 	"time"
 
 	"go.uber.org/zap"
@@ -40,25 +40,6 @@ func (e *EmbyService) item(ctx context.Context, mediaID, userID string) (map[str
 	}
 	if id, ok := DecodeEmbyPlaylistID(mediaID); ok {
 		return e.playlistItem(ctx, id, userID)
-	}
-	// 远程 Emby 条目：不查本地库，直接向远程转发（保持远程最新元数据）。
-	if e.remote != nil && IsEmbyRemoteID(mediaID) {
-		mountID, remoteID, _ := DecodeEmbyRemoteID(mediaID)
-		mount, acct, _ := e.remote.ResolveMount(ctx, mountID)
-		if mount == nil || acct == nil {
-			return nil, nil
-		}
-		if !EmbyMountLibraryAllowed(e.mediaVisibility(ctx, userID), mount) {
-			return nil, nil
-		}
-		out, err := e.remote.RemoteItem(ctx, mount, acct, remoteID)
-		if err != nil || out == nil {
-			return out, err
-		}
-		if err := e.mergeRemoteUserData(ctx, userID, out); err != nil {
-			return nil, err
-		}
-		return out, nil
 	}
 	if lib, err := e.repo.Library.FindByID(ctx, mediaID); err != nil {
 		return nil, err
@@ -138,7 +119,7 @@ func (e *EmbyService) item(ctx context.Context, mediaID, userID string) (map[str
 	return item, nil
 }
 
-// LatestItems 最近添加，全库或指定库。远程媒体库(parentID 带前缀)走远程并缓存。
+// LatestItems 最近添加，全库或指定库。
 func (e *EmbyService) LatestItems(ctx context.Context, userID, parentID string, limit int) ([]map[string]any, error) {
 	items, err := e.latestItems(ctx, userID, parentID, limit)
 	if err != nil {
@@ -238,24 +219,6 @@ func (e *EmbyService) cachedLatestItemsWithStale(ctx context.Context, cacheKey s
 
 func (e *EmbyService) loadLatestItems(ctx context.Context, userID, parentID string, limit int) (embyLatestCacheValue, error) {
 	ctx = WithContentRatingPolicy(ctx, e.mediaVisibility(ctx, userID).ContentRatingPolicy)
-	if e.remote != nil && IsEmbyRemoteID(parentID) {
-		mountID, remoteParent, _ := DecodeEmbyRemoteID(parentID)
-		mount, acct, _ := e.remote.ResolveMount(ctx, mountID)
-		if mount == nil || acct == nil || !EmbyMountLibraryAllowed(e.mediaVisibility(ctx, userID), mount) {
-			return embyLatestCacheValue{Items: []map[string]any{}}, nil
-		}
-		out, err := e.remote.RemoteLatestForDisplay(ctx, mount, acct, remoteParent, limit)
-		if err != nil {
-			return embyLatestCacheValue{}, err
-		}
-		if out == nil {
-			out = []map[string]any{}
-		}
-		if err := e.mergeRemoteUserData(ctx, userID, out); err != nil {
-			return embyLatestCacheValue{}, err
-		}
-		return embyLatestCacheValue{Items: out}, nil
-	}
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("deleted_at IS NULL")
 	q = e.applyUserMediaVisibility(ctx, q, userID)
 	if parentID != "" {
@@ -347,8 +310,7 @@ func (e *EmbyService) ResumeItems(ctx context.Context, userID, parentID string, 
 	return e.withUserDataEnvelope(ctx, userID, out)
 }
 
-// favoriteItems returns favourited media for Emby clients, including mounted
-// remote items stored only in the local favourites table.
+// favoriteItems returns favourited media for Emby clients.
 func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	if p.Limit <= 0 || p.Limit > 500 {
 		p.Limit = 50
@@ -374,9 +336,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 
 	localIDs := make([]string, 0, len(favs))
 	for _, fav := range favs {
-		if !IsEmbyRemoteID(fav.MediaID) {
-			localIDs = append(localIDs, fav.MediaID)
-		}
+		localIDs = append(localIDs, fav.MediaID)
 	}
 	byID := map[string]*model.Media{}
 	if len(localIDs) > 0 {
@@ -394,7 +354,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 	items := make([]map[string]any, 0, len(favs))
 	for _, fav := range favs {
 		if m, ok := byID[fav.MediaID]; ok {
-			if !favoriteMatchesParent(ctx, e, p.ParentID, fav.MediaID, m.LibraryID, m.SeriesID, nil) {
+			if !favoriteMatchesParent(ctx, e, p.ParentID, m.LibraryID, m.SeriesID) {
 				continue
 			}
 			if p.SearchTerm != "" {
@@ -407,37 +367,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 			items = append(items, e.itemPayload(ctx, m, true, 0, false))
 			continue
 		}
-		if e.remote == nil || !IsEmbyRemoteID(fav.MediaID) {
-			continue
-		}
-		mountID, remoteID, _ := DecodeEmbyRemoteID(fav.MediaID)
-		mount, acct, err := e.remote.ResolveMount(ctx, mountID)
-		if err != nil || mount == nil || acct == nil {
-			continue
-		}
-		item, err := e.remote.RemoteItem(ctx, mount, acct, remoteID)
-		if err != nil || item == nil || !providerIDs.matchesItem(item) {
-			continue
-		}
-		if !favoriteMatchesParent(ctx, e, p.ParentID, fav.MediaID, "", "", item) {
-			continue
-		}
-		if p.SearchTerm != "" {
-			needle := strings.ToLower(p.SearchTerm)
-			name, _ := item["Name"].(string)
-			orig, _ := item["OriginalTitle"].(string)
-			if !strings.Contains(strings.ToLower(name), needle) &&
-				!strings.Contains(strings.ToLower(orig), needle) {
-				continue
-			}
-		}
-		userData, _ := item["UserData"].(map[string]any)
-		if userData == nil {
-			userData = map[string]any{}
-			item["UserData"] = userData
-		}
-		userData["IsFavorite"] = true
-		items = append(items, item)
+
 	}
 
 	if len(p.IncludeItemTypes) > 0 {
@@ -455,7 +385,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 	return map[string]any{"Items": items[p.StartIndex:end], "TotalRecordCount": total, "StartIndex": p.StartIndex}, nil
 }
 
-func favoriteMatchesParent(ctx context.Context, e *EmbyService, parentID, mediaID, libraryID, seriesID string, remoteItem map[string]any) bool {
+func favoriteMatchesParent(ctx context.Context, e *EmbyService, parentID, libraryID, seriesID string) bool {
 	if parentID == "" {
 		return true
 	}
@@ -470,20 +400,7 @@ func favoriteMatchesParent(ctx context.Context, e *EmbyService, parentID, mediaI
 		}
 		return false
 	}
-	if remoteItem == nil {
-		return false
-	}
-	itemParent, _ := remoteItem["ParentId"].(string)
-	itemSeries, _ := remoteItem["SeriesId"].(string)
-	if itemParent == parentID || itemSeries == parentID || mediaID == parentID {
-		return true
-	}
-	if !IsEmbyRemoteID(parentID) {
-		return false
-	}
-	wantMountID, _, _ := DecodeEmbyRemoteID(parentID)
-	gotMountID, _, _ := DecodeEmbyRemoteID(mediaID)
-	return wantMountID != "" && gotMountID == wantMountID
+	return false
 }
 
 // resumeMatchesParent 判断续播条目是否属于 ParentId / SeriesId 作用域。
@@ -510,7 +427,7 @@ func resumeMatchesParent(ctx context.Context, e *EmbyService, parentID, libraryI
 	return false
 }
 
-// resumableItems 返回未完成播放进度的媒体（包含本地媒体与挂载的远程媒体），支持分页。
+// resumableItems 返回未完成播放进度的媒体，支持分页。
 func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	if p.Limit <= 0 || p.Limit > 100 {
 		p.Limit = 50
@@ -523,11 +440,10 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	}
 
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
-	// 历史记录限行：此前无上限全量加载，远程条目多时既拖慢 SQL 也放大
-	// 下面的远程详情请求量。
 	var hist []model.PlaybackHistory
 	if err := e.repo.DB.WithContext(ctx).
 		Where("user_id = ? AND completed = ? AND position_ms > 0", p.UserID, false).
+		Where("media_id IN (?)", e.repo.DB.Model(&model.Media{}).Select("id")).
 		Order("watched_at desc").Limit(200).Find(&hist).Error; err != nil {
 		return nil, err
 	}
@@ -544,12 +460,8 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	}
 
 	mediaIDs := make([]string, 0, len(hist))
-	localIDs := make([]string, 0, len(hist))
 	for _, h := range hist {
 		mediaIDs = append(mediaIDs, h.MediaID)
-		if !IsEmbyRemoteID(h.MediaID) {
-			localIDs = append(localIDs, h.MediaID)
-		}
 	}
 	favSet := map[string]bool{}
 	if len(mediaIDs) > 0 {
@@ -564,9 +476,9 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 		}
 	}
 	byID := map[string]*model.Media{}
-	if len(localIDs) > 0 {
+	if len(mediaIDs) > 0 {
 		var medias []model.Media
-		q := e.repo.DB.WithContext(ctx).Where("id IN ?", localIDs)
+		q := e.repo.DB.WithContext(ctx).Where("id IN ?", mediaIDs)
 		q = providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID))
 		if err := q.Find(&medias).Error; err != nil {
 			return nil, err
@@ -576,155 +488,15 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 		}
 	}
 
-	// 分页前置：凑满 StartIndex+Limit 条即停，不再为「总数」逐条发远程
-	// 详情 GET（此前每条远程记录一次串行 GET，远程慢时请求挂起数分钟）。
-	// 总数用候选行数（本地过滤后 + 远程候选），对继续观看行的翻页语义
-	// 足够准确。
-	needed := p.StartIndex + p.Limit
-	if providerIDs != nil {
-		needed = len(hist)
-	}
-	slots := make([]resumeSlot, 0, len(hist))
-	localTotal, remoteTotal := 0, 0
+	items := make([]map[string]any, 0, len(hist))
 	for _, h := range hist {
-		if m, ok := byID[h.MediaID]; ok {
-			if p.ParentID != "" && !resumeMatchesParent(ctx, e, p.ParentID, m.LibraryID, m.SeriesID, m) {
-				continue
-			}
-			localTotal++
-			slots = append(slots, resumeSlot{item: e.itemPayload(ctx, mediaWithHistoryDuration(m, h.DurationMs), favSet[h.MediaID], h.PositionMs, false)})
+		m := byID[h.MediaID]
+		if m == nil || !resumeMatchesParent(ctx, e, p.ParentID, m.LibraryID, m.SeriesID, m) {
 			continue
 		}
-		if e.remote == nil || !IsEmbyRemoteID(h.MediaID) {
-			continue
-		}
-		remoteTotal++
-		slots = append(slots, resumeSlot{fetch: &resumeRemoteFetch{hist: h}})
+		items = append(items, e.itemPayload(ctx, mediaWithHistoryDuration(m, h.DurationMs), favSet[h.MediaID], h.PositionMs, false))
 	}
-	for {
-		filled := 0
-		pending := make([]*resumeRemoteFetch, 0)
-		for i := range slots {
-			if slots[i].item != nil {
-				filled++
-				if filled >= needed {
-					break
-				}
-				continue
-			}
-			f := slots[i].fetch
-			if f == nil || f.done {
-				continue
-			}
-			if f.mount == nil {
-				mountID, remoteID, _ := DecodeEmbyRemoteID(f.hist.MediaID)
-				mount, acct, err := e.remote.ResolveMount(ctx, mountID)
-				if err != nil || mount == nil || acct == nil {
-					f.done = true
-					continue
-				}
-				f.mount, f.acct, f.remoteID = mount, acct, remoteID
-			}
-			pending = append(pending, f)
-			if filled+len(pending) >= needed {
-				break
-			}
-		}
-		if len(pending) == 0 {
-			break
-		}
-		e.fillResumeRemotes(ctx, pending)
-		for i := range slots {
-			f := slots[i].fetch
-			if f == nil || !pendingContains(pending, f) {
-				continue
-			}
-			f.done = true
-			item := f.item
-			f.item = nil
-			if item == nil || !providerIDs.matchesItem(item) {
-				continue
-			}
-			if p.ParentID != "" {
-				parentID, _ := item["ParentId"].(string)
-				seriesID, _ := item["SeriesId"].(string)
-				mountID, _, _ := DecodeEmbyRemoteID(f.hist.MediaID)
-				if parentID != p.ParentID && seriesID != p.ParentID && mountID != p.ParentID {
-					continue
-				}
-			}
-			item["UserData"] = applyNookUserData(item["UserData"], &f.hist, favSet[f.hist.MediaID])
-			slots[i].item = item
-		}
-	}
-	items := make([]map[string]any, 0, p.Limit)
-	for i := range slots {
-		if slots[i].item == nil {
-			continue
-		}
-		items = append(items, slots[i].item)
-	}
-
-	total := int64(localTotal + remoteTotal)
-	if providerIDs != nil {
-		total = int64(len(items))
-	}
-	if p.StartIndex >= len(items) {
-		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": total, "StartIndex": p.StartIndex}, nil
-	}
-	end := minInt(p.StartIndex+p.Limit, len(items))
-	return map[string]any{"Items": items[p.StartIndex:end], "TotalRecordCount": total, "StartIndex": p.StartIndex}, nil
-}
-
-type resumeSlot struct {
-	item  map[string]any
-	fetch *resumeRemoteFetch
-}
-
-type resumeRemoteFetch struct {
-	hist     model.PlaybackHistory
-	mount    *model.EmbyMount
-	acct     *model.StrmAccount
-	remoteID string
-	item     map[string]any
-	done     bool
-}
-
-func pendingContains(rows []*resumeRemoteFetch, target *resumeRemoteFetch) bool {
-	for _, row := range rows {
-		if row == target {
-			return true
-		}
-	}
-	return false
-}
-
-// fillResumeRemotes 并行补齐继续观看里的远程条目。同一页以前是串行 GET，
-// 远程一慢就把整个 Resume 拖到数秒。结果按原播放历史顺序回填。
-func (e *EmbyService) fillResumeRemotes(ctx context.Context, rows []*resumeRemoteFetch) {
-	if e == nil || e.remote == nil || len(rows) == 0 {
-		return
-	}
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	for i := range rows {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-sem }()
-			item, err := e.remote.RemoteItem(ctx, rows[i].mount, rows[i].acct, rows[i].remoteID)
-			if err != nil || item == nil {
-				return
-			}
-			rows[i].item = item
-		}(i)
-	}
-	wg.Wait()
+	return map[string]any{"Items": pageSlice(items, p.StartIndex, p.Limit), "TotalRecordCount": int64(len(items)), "StartIndex": p.StartIndex}, nil
 }
 
 func (e *EmbyService) itemPayload(ctx context.Context, m *model.Media, fav bool, posMs int64, includePeople bool) map[string]any {
