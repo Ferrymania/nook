@@ -148,8 +148,8 @@ func TestPrefetchCardVariantWarmsResizeCache(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	proxy := newStreamImageProxy(t, upstream.URL)
-	raw := upstream.URL + "/poster.png"
+	proxy := newStreamImageProxy(t, upstream)
+	raw := testImageOrigin + "/poster.png"
 
 	if err := proxy.PrefetchCardVariant(t.Context(), raw); err != nil {
 		t.Fatalf("PrefetchCardVariant failed: %v", err)
@@ -170,8 +170,8 @@ func TestPrefetchCardVariantWarmsResizeCache(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer bad.Close()
-	failing := newStreamImageProxy(t, bad.URL)
-	if err := failing.PrefetchCardVariant(t.Context(), bad.URL+"/poster.png"); err == nil {
+	failing := newStreamImageProxy(t, bad)
+	if err := failing.PrefetchCardVariant(t.Context(), testImageOrigin+"/poster.png"); err == nil {
 		t.Fatal("expected an error for an unreachable candidate image")
 	}
 }
@@ -187,8 +187,8 @@ func TestPrefetchCardVariantSurvivesUnresizableImage(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	proxy := newStreamImageProxy(t, upstream.URL)
-	if err := proxy.PrefetchCardVariant(t.Context(), upstream.URL+"/cover.jpg"); err != nil {
+	proxy := newStreamImageProxy(t, upstream)
+	if err := proxy.PrefetchCardVariant(t.Context(), testImageOrigin+"/cover.jpg"); err != nil {
 		t.Fatalf("PrefetchCardVariant failed: %v", err)
 	}
 }

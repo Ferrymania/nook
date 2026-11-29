@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/Ferrymania/nook/internal/config"
-	"github.com/Ferrymania/nook/internal/model"
 )
 
 func TestMediaDetailUsesSavedVideoMetadataWithoutProbing(t *testing.T) {
@@ -90,28 +88,5 @@ func TestMediaVideoFrameRatesRejectInvalidValues(t *testing.T) {
 	}
 	if rate := positiveFrameRate("24000/1001"); math.Abs(rate-23.976) > .001 {
 		t.Fatalf("fractional frame rate = %f", rate)
-	}
-}
-
-func TestRemoteMediaDetailPreservesOfficialVideoMetadata(t *testing.T) {
-	t.Parallel()
-
-	r := &EmbyRemoteService{}
-	for _, sourceOnly := range []bool{false, true} {
-		stream := map[string]any{"Type": "Video", "AverageFrameRate": 23.976, "ExtendedVideoType": "DolbyVision", "ExtendedVideoSubType": "DoviProfile81"}
-		item := map[string]any{"Id": "movie", "Name": "Movie"}
-		if sourceOnly {
-			item["MediaSources"] = []any{map[string]any{"MediaStreams": []any{stream}}}
-		} else {
-			item["MediaStreams"] = []any{stream}
-		}
-		media := r.MapRemoteItemToMedia(t.Context(), nil, &model.StrmAccount{Base: model.Base{ID: "acct"}}, &EmbyRemoteConfig{}, item)
-		video := media.VideoMetadata
-		if video == nil || video.FrameRate != 23.976 || video.ExtendedVideoType != "DolbyVision" || video.ExtendedVideoSubType != "DoviProfile81" {
-			t.Fatalf("remote video metadata missing (sourceOnly=%v): %#v", sourceOnly, video)
-		}
-		if _, err := json.Marshal(media); err != nil {
-			t.Fatal(err)
-		}
 	}
 }

@@ -55,11 +55,6 @@ type strmAccountView struct {
 	Username      string `json:"username,omitempty"`
 	// ConfigPreview 非敏感配置字段，供编辑表单回显。
 	ConfigPreview service.StrmAccountConfigPreview `json:"config_preview,omitempty"`
-	// ProxyPlay 仅远程 Emby 挂载账号返回：播放流量是否经过 Nook 代理（编辑回显用）。
-	ProxyPlay *bool `json:"proxy_play,omitempty"`
-	// EmbyLines 仅远程 Emby 挂载账号返回：多线路配置（不含凭据）。
-	EmbyLines      []service.EmbyRemoteLine `json:"emby_lines,omitempty"`
-	EmbyActiveLine int                      `json:"emby_active_line,omitempty"`
 }
 
 func strmAccountViews(svc *service.Container, accounts []model.StrmAccount) []strmAccountView {
@@ -74,15 +69,6 @@ func strmAccountViews(svc *service.Container, accounts []model.StrmAccount) []st
 		}
 		if svc != nil && svc.Strm != nil {
 			view.ConfigPreview = svc.Strm.StrmAccountConfigPreviewOf(&a)
-		}
-		if a.Provider == model.StrmProviderEmbyRemote && svc != nil && svc.EmbyRemote != nil {
-			if proxyPlay, err := svc.EmbyRemote.ProxyPlayOf(&a); err == nil {
-				view.ProxyPlay = &proxyPlay
-			}
-			if lines, activeLine, err := svc.EmbyRemote.LinesOf(&a); err == nil {
-				view.EmbyLines = lines
-				view.EmbyActiveLine = activeLine
-			}
 		}
 		out = append(out, view)
 	}
@@ -158,37 +144,7 @@ func deleteStrmAccountHandler(svc *service.Container) gin.HandlerFunc {
 func testStrmAccountHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-		acct, err := svc.Repo.StrmAccount.FindByID(c.Request.Context(), id)
-		if err != nil || acct == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "网盘账号不存在"})
-			return
-		}
-		now := time.Now()
-		if acct.Provider == model.StrmProviderEmbyRemote && svc.EmbyRemote != nil {
-			result := ""
-			ok := false
-			if err := svc.EmbyRemote.TestConnection(c.Request.Context(), acct); err != nil {
-				result = err.Error()
-			} else {
-				result = "ok"
-				ok = true
-			}
-			acct.LastTestAt = &now
-			acct.LastTestResult = result
-			acct.LastTestOK = ok
-			if err := svc.Repo.StrmAccount.UpdateTestResult(c.Request.Context(), acct.ID, now, result, ok); err != nil {
-				// 写库失败时仍返回本地测试结果；不要回退到整行 Update，
-				// 那会覆盖 TestConnection 期间可能刷新的账号配置。
-				c.JSON(http.StatusOK, strmAccountViews(svc, []model.StrmAccount{*acct})[0])
-				return
-			}
-			if fresh, err := svc.Repo.StrmAccount.FindByID(c.Request.Context(), acct.ID); err == nil && fresh != nil {
-				acct = fresh
-			}
-			c.JSON(http.StatusOK, strmAccountViews(svc, []model.StrmAccount{*acct})[0])
-			return
-		}
-		acct = svc.Strm.TestStrmAccount(c.Request.Context(), id)
+		acct := svc.Strm.TestStrmAccount(c.Request.Context(), id)
 		if acct == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "网盘账号不存在"})
 			return

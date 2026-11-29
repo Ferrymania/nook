@@ -11,10 +11,9 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/helper"
 	"github.com/Ferrymania/nook/internal/model"
-	"github.com/Ferrymania/nook/internal/repository"
+
 	"github.com/Ferrymania/nook/internal/service/cloud"
 	"github.com/Ferrymania/nook/internal/service/cloud115"
 )
@@ -23,17 +22,11 @@ func TestStoredAccountCredentialsRejectPlaintext(t *testing.T) {
 	t.Parallel()
 	cipher := NewCryptoService("test-secret", zap.NewNop())
 	svc := &StrmService{crypto: cipher}
-	remote := &EmbyRemoteService{crypto: cipher}
 	for _, key := range StrmAccountSecretKeys {
 		t.Run(key, func(t *testing.T) {
-			account := &model.StrmAccount{Config: mustJSON(map[string]string{"url": "https://emby.example.com", key: "plaintext-fixture"})}
+			account := &model.StrmAccount{Config: mustJSON(map[string]string{"url": "https://list.example.com", key: "plaintext-fixture"})}
 			if _, err := svc.strmAccountConfig(account); !errors.Is(err, helper.ErrSecretNotEncrypted) {
 				t.Fatalf("stored %s must be rejected: %v", key, err)
-			}
-			if key == "password" || key == "api_key" || key == "token" {
-				if _, err := remote.configOf(account); !errors.Is(err, helper.ErrSecretNotEncrypted) {
-					t.Fatalf("remote Emby stored %s must be rejected: %v", key, err)
-				}
 			}
 		})
 	}
@@ -141,11 +134,7 @@ func TestOpenListTokenValidationAndPreview(t *testing.T) {
 			t.Error("missing Token counted as configured")
 		}
 	}
-	emby := &model.StrmAccount{Provider: model.StrmProviderEmbyRemote, Config: legacy}
-	embyPreview := svc.StrmAccountConfigPreviewOf(emby)
-	if embyPreview.Username != "legacy" || !embyPreview.HasPassword {
-		t.Error("Emby username/password preview changed")
-	}
+
 }
 
 func TestUpdateOpenListTokenPreservesSavedToken(t *testing.T) {
@@ -351,117 +340,6 @@ func (p *refreshOnPing115Provider) Resolve(context.Context, string) (*cloud.Dire
 	return nil, nil
 }
 
-func TestDeleteStrmAccountCascadesEmbyMounts(t *testing.T) {
-	ctx := context.Background()
-	db := newServiceTestDB(t, &model.StrmAccount{}, &model.EmbyMount{}, &model.StrmSyncPath{})
-	repos := repository.New(db)
-	svc := NewStrmService(nil, zap.NewNop(), repos, nil)
-
-	createEmbyAcct := func(id, name string) *model.StrmAccount {
-		acct := &model.StrmAccount{
-			Base:     model.Base{ID: id},
-			Name:     name,
-			Provider: model.StrmProviderEmbyRemote,
-			Enabled:  true,
-		}
-		if err := repos.StrmAccount.Create(ctx, acct); err != nil {
-			t.Fatalf("create account %s: %v", id, err)
-		}
-		return acct
-	}
-	createMounts := func(accountID string, viewIDs ...string) {
-		for _, vid := range viewIDs {
-			m := &model.EmbyMount{
-				AccountID:      accountID,
-				RemoteViewID:   vid,
-				RemoteViewName: "库-" + vid,
-				Enabled:        true,
-			}
-			if err := repos.EmbyMount.Create(ctx, m); err != nil {
-				t.Fatalf("create mount %s: %v", vid, err)
-			}
-		}
-	}
-
-	gone := createEmbyAcct("acct-gone", "要删除的账号")
-	createMounts(gone.ID, "view-1", "view-2", "view-3")
-	keep := createEmbyAcct("acct-keep", "保留的账号")
-	createMounts(keep.ID, "view-a")
-
-	if err := svc.DeleteStrmAccount(ctx, gone.ID); err != nil {
-		t.Fatalf("DeleteStrmAccount failed: %v", err)
-	}
-
-	remaining, err := repos.StrmAccount.FindByID(ctx, gone.ID)
-	if err != nil {
-		t.Fatalf("find account: %v", err)
-	}
-	if remaining != nil {
-		t.Fatalf("account %s should be deleted", gone.ID)
-	}
-	goneMounts, err := repos.EmbyMount.ListByAccountID(ctx, gone.ID)
-	if err != nil {
-		t.Fatalf("list mounts: %v", err)
-	}
-	if len(goneMounts) != 0 {
-		t.Fatalf("deleted account still has %d mounts (orphans)", len(goneMounts))
-	}
-	keepMounts, err := repos.EmbyMount.ListByAccountID(ctx, keep.ID)
-	if err != nil {
-		t.Fatalf("list mounts: %v", err)
-	}
-	if len(keepMounts) != 1 || keepMounts[0].RemoteViewID != "view-a" {
-		t.Fatalf("keep account mounts = %#v, want 1 (view-a)", keepMounts)
-	}
-}
-
-func TestCleanupOrphanMountsRemovesStaleRows(t *testing.T) {
-	ctx := context.Background()
-	db := newServiceTestDB(t, &model.StrmAccount{}, &model.EmbyMount{})
-	repos := repository.New(db)
-	svc := NewEmbyRemoteService(&config.Config{}, zap.NewNop(), repos, nil)
-
-	acct := &model.StrmAccount{
-		Base:     model.Base{ID: "acct-1"},
-		Name:     "emby",
-		Provider: model.StrmProviderEmbyRemote,
-		Enabled:  true,
-	}
-	if err := repos.StrmAccount.Create(ctx, acct); err != nil {
-		t.Fatalf("create account: %v", err)
-	}
-	for i, vid := range []string{"v1", "v2", "v-orphan-1", "v-orphan-2"} {
-		m := &model.EmbyMount{
-			Base:         model.Base{ID: "mount-" + vid},
-			AccountID:    acct.ID,
-			RemoteViewID: vid,
-			Enabled:      true,
-		}
-		if i >= 2 {
-			// 模拟历史残留：挂载归属不存在的账号
-			m.AccountID = "no-such-account"
-		}
-		if err := repos.EmbyMount.Create(ctx, m); err != nil {
-			t.Fatalf("create mount %s: %v", vid, err)
-		}
-	}
-
-	svc.CleanupOrphanMounts(ctx)
-
-	left, err := repos.EmbyMount.List(ctx)
-	if err != nil {
-		t.Fatalf("list mounts: %v", err)
-	}
-	if len(left) != 2 {
-		t.Fatalf("mounts after cleanup = %d, want 2 (orphans removed)", len(left))
-	}
-	for _, m := range left {
-		if m.AccountID != acct.ID {
-			t.Fatalf("mount %s still orphan (account %s)", m.ID, m.AccountID)
-		}
-	}
-}
-
 func mustJSON(v any) string {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -529,5 +407,34 @@ func TestRefreshOpenListUsernamePreservesRemarkAndCredentials(t *testing.T) {
 	cfg, err = svc.strmAccountConfig(fresh)
 	if err != nil || cfg["token"] != "new-token" || cfg["user_name"] != "新用户" || fresh.Name != "新备注" {
 		t.Fatal("stale user-info lookup overwrote concurrent account update")
+	}
+}
+
+func TestSTRMAccountsExcludeRetiredEmbyProvider(t *testing.T) {
+	svc := testStrmService(t)
+	ctx := t.Context()
+	legacy := &model.StrmAccount{Provider: "emby_remote", Name: "Existing mount account", Enabled: true}
+	active := &model.StrmAccount{Provider: model.StrmProvider115, Name: "115 account", Enabled: true}
+	for _, account := range []*model.StrmAccount{legacy, active} {
+		if err := svc.repo.StrmAccount.Create(ctx, account); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts, err := svc.ListAccounts(ctx)
+	if err != nil || len(accounts) != 1 || accounts[0].ID != active.ID {
+		t.Fatalf("accounts = %#v, err = %v", accounts, err)
+	}
+	if _, err := svc.CreateStrmAccount(ctx, "Mount", legacy.Provider, nil); err == nil {
+		t.Fatal("retired provider can still be added")
+	}
+	if _, err := svc.UpdateStrmAccount(ctx, legacy.ID, "Renamed", nil, nil); err == nil {
+		t.Fatal("retired account can still be updated")
+	}
+	if svc.TestStrmAccount(ctx, legacy.ID) != nil {
+		t.Fatal("retired account can still be tested")
+	}
+	stored, err := svc.repo.StrmAccount.FindByID(ctx, legacy.ID)
+	if err != nil || stored == nil || stored.Name != legacy.Name {
+		t.Fatalf("existing account was changed: %#v, %v", stored, err)
 	}
 }

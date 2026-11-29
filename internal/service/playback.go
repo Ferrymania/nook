@@ -21,22 +21,13 @@ import (
 
 // PlaybackService bundles history / favourite / playlist business logic.
 type PlaybackService struct {
-	log    *zap.Logger
-	repo   *repository.Container
-	remote *EmbyRemoteService
+	log  *zap.Logger
+	repo *repository.Container
 }
 
 // NewPlaybackService is the constructor.
 func NewPlaybackService(log *zap.Logger, repo *repository.Container) *PlaybackService {
 	return &PlaybackService{log: log, repo: repo}
-}
-
-// SetEmbyRemote wires the remote Emby service for hydrating mounted remote items.
-func (p *PlaybackService) SetEmbyRemote(remote *EmbyRemoteService) *PlaybackService {
-	if p != nil {
-		p.remote = remote
-	}
-	return p
 }
 
 // ─── History ────────────────────────────────────────────────────────────────
@@ -102,10 +93,6 @@ func playbackProgressCompleted(position, duration int64, percent int) bool {
 }
 
 func libraryPlayedThresholdPct(ctx context.Context, repo *repository.Container, mediaID string) (int, error) {
-	// Mounted remote libraries are read-only and use the default threshold.
-	if IsEmbyRemoteID(mediaID) {
-		return model.DefaultPlayedThresholdPct, nil
-	}
 	var percent int
 	libraryID := repo.DB.Model(&model.Media{}).Select("library_id").Where("id = ?", mediaID)
 	if err := repo.DB.WithContext(ctx).Model(&model.Library{}).Select("played_threshold_pct").
@@ -156,14 +143,6 @@ func (p *PlaybackService) resolvePlaybackDuration(ctx context.Context, userID, m
 	if m, _ := p.repo.Media.FindByID(ctx, mediaID); m != nil && m.DurationSec > 0 {
 		return int64(m.DurationSec) * 1000
 	}
-	if p.remote != nil && IsEmbyRemoteID(mediaID) {
-		mountID, remoteID, _ := DecodeEmbyRemoteID(mediaID)
-		if mount, acct, _ := p.remote.ResolveMount(ctx, mountID); mount != nil && acct != nil {
-			if rm, err := p.remote.RemoteMediaDetail(ctx, mount, acct, remoteID); err == nil && rm != nil && rm.DurationSec > 0 {
-				return int64(rm.DurationSec) * 1000
-			}
-		}
-	}
 	return duration
 }
 
@@ -184,7 +163,7 @@ func (p *PlaybackService) RecentHistory(ctx context.Context, userID string, limi
 	// valid cards off the page. Remote availability is checked during hydration.
 	localIDs := p.repo.DB.Model(&model.Media{}).Select("id")
 	if err := p.repo.DB.WithContext(ctx).Where("user_id = ?", userID).
-		Where("media_id IN (?) OR media_id LIKE ?", localIDs, EmbyRemoteIDPrefix+"%").
+		Where("media_id IN (?)", localIDs).
 		Order("watched_at desc, id asc").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -222,16 +201,6 @@ func (p *PlaybackService) RecentHistory(ctx context.Context, userID string, limi
 			items = append(items, historyItem(rows[i], &media))
 			continue
 		}
-		if p.remote != nil && IsEmbyRemoteID(rows[i].MediaID) {
-			mountID, remoteID, _ := DecodeEmbyRemoteID(rows[i].MediaID)
-			if mount, acct, _ := p.remote.ResolveMount(ctx, mountID); mount != nil && acct != nil {
-				if rm, err := p.remote.RemoteMediaDetail(ctx, mount, acct, remoteID); err == nil && rm != nil {
-					media := *rm
-					items = append(items, historyItem(rows[i], &media))
-					continue
-				}
-			}
-		}
 		// Missing metadata is not a playable card. Preserve the history itself,
 		// including when a remote server is only temporarily unavailable.
 	}
@@ -255,7 +224,7 @@ func (p *PlaybackService) ToggleFavourite(ctx context.Context, userID, mediaID s
 
 // SetFavourite sets favourite state for a media item.
 func (p *PlaybackService) SetFavourite(ctx context.Context, userID, mediaID string, favorite bool) error {
-	return SyncUserFavorite(ctx, p.repo, p.remote, userID, mediaID, favorite)
+	return SyncUserFavorite(ctx, p.repo, userID, mediaID, favorite)
 }
 
 // ListFavourites returns every favourited media for a user.
@@ -273,9 +242,7 @@ func (p *PlaybackService) ListFavourites(ctx context.Context, userID string) ([]
 
 	localIDs := make([]string, 0, len(favs))
 	for _, fav := range favs {
-		if !IsEmbyRemoteID(fav.MediaID) {
-			localIDs = append(localIDs, fav.MediaID)
-		}
+		localIDs = append(localIDs, fav.MediaID)
 	}
 	mediaByID := map[string]model.Media{}
 	if len(localIDs) > 0 {
@@ -294,35 +261,17 @@ func (p *PlaybackService) ListFavourites(ctx context.Context, userID string) ([]
 			out = append(out, media)
 			continue
 		}
-		if p.remote != nil && IsEmbyRemoteID(fav.MediaID) {
-			mountID, remoteID, _ := DecodeEmbyRemoteID(fav.MediaID)
-			mount, acct, _ := p.remote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				continue
-			}
-			remoteMedia, err := p.remote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-			if err != nil || remoteMedia == nil {
-				continue
-			}
-			out = append(out, *remoteMedia)
-		}
 	}
 	return out, nil
 }
 
-// ListFavouriteIDs returns the user's favourite media IDs without hydrating
-// remote Emby items. Heart-icon state only needs the IDs; fetching each remote
-// detail on every library open adds a few hundred milliseconds.
+// ListFavouriteIDs returns favourite IDs for media that still exists.
 func (p *PlaybackService) ListFavouriteIDs(ctx context.Context, userID string) ([]string, error) {
-	favs, err := p.repo.Favorite.ListByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(favs))
-	for _, fav := range favs {
-		if fav.MediaID != "" {
-			ids = append(ids, fav.MediaID)
-		}
-	}
-	return ids, nil
+
+	ids := []string{}
+	media := p.repo.DB.WithContext(ctx).Model(&model.Media{}).Select("id")
+	err := p.repo.DB.WithContext(ctx).Model(&model.Favorite{}).
+		Where("user_id = ? AND media_id IN (?)", userID, media).
+		Order("created_at DESC").Pluck("media_id", &ids).Error
+	return ids, err
 }

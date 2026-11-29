@@ -2,7 +2,6 @@ import { EpisodeArtworkToggle } from '../components/EpisodeArtworkToggle'
 import { MediaManagementPanel } from '../components/MediaManagementPanel'
 import { MediaSegmentQueryButton } from '../components/MediaSegmentQueryButton'
 import type { Media } from '../types'
-import { isRemoteEmbyID } from '../utils/remoteEmby'
 
 type MediaDetailAdminPanelProps = {
   media: Media
@@ -27,9 +26,6 @@ export function MediaDetailAdminPanel({
   onExportNFO,
   onDelete,
 }: MediaDetailAdminPanelProps) {
-  if (isRemoteEmbyID(media.id)) {
-    return null
-  }
 
   return (
     <MediaManagementPanel

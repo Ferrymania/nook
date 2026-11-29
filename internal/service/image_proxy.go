@@ -13,13 +13,12 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
 	"runtime"
-	"strings"
+
 	"sync"
 	"syscall"
 	"time"
@@ -59,23 +58,6 @@ type ImageProxy struct {
 	libRootsMu     sync.Mutex
 	libRootsCache  []string
 	libRootsAt     time.Time
-
-	// allowedRemoteHostsFn returns hostnames or IPs of explicitly configured
-	// upstream services (e.g. remote Emby mounts) that should bypass SSRF private IP checks.
-	allowedRemoteHostsFn func() []string
-	allowedHostsMu       sync.Mutex
-	allowedHostsCache    map[string]bool
-	allowedHostsAt       time.Time
-
-	// remoteEmbyTokenFn / refreshRemoteEmbyTokenFn let the proxy carry a fresh
-	// credential for configured remote-Emby mounts. Image URLs are minted from
-	// whatever token the account had when the payload was built, so a URL can
-	// outlive its api_key; these hooks re-supply the current one and force a
-	// re-login when the mount rejects it.
-	remoteEmbyTokenFn        func(ctx context.Context, host string) (string, bool)
-	refreshRemoteEmbyTokenFn func(ctx context.Context, host string) (string, error)
-	remoteEmbyTokenMu        sync.Mutex
-	remoteEmbyTokenCache     map[string]remoteEmbyImageToken
 }
 
 const (
@@ -85,8 +67,7 @@ const (
 
 	// imageOriginalCacheSubdir 存放上游原图（生成各种尺寸的原料，可再生）。
 	imageOriginalCacheSubdir = "originals"
-	// imageRenditionCacheSubdir 存放挂载 Emby 直接按尺寸产出的成品图：它们
-	// 已经是客户端要的最终尺寸，和派生缩略图一样属于长期保留的热路径缓存。
+	// The cache cleaner also expires existing entries in the retired rendition cache.
 	imageRenditionCacheSubdir = "renditions"
 )
 
@@ -111,16 +92,12 @@ func NewImageProxy(cfg *config.Config, log *zap.Logger) *ImageProxy {
 		// 仅 URL 解析层的 isPrivateHost 可被十进制/十六进制 IP、解析到
 		// 私网的域名与 DNS rebinding 绕过；在拨号层对最终连接 IP 做二次
 		// 校验（含重定向后的每条连接）堵住该旁路。
-		// 用户明确配置的远程挂载源（如内网 Emby）豁免该私网限制。
 		dialer := &net.Dialer{
 			Timeout: 15 * time.Second,
 			Control: func(_, address string, _ syscall.RawConn) error {
 				host, _, err := net.SplitHostPort(address)
 				if err != nil {
 					return err
-				}
-				if proxy.isAllowedRemoteHost(host) {
-					return nil
 				}
 				ip := net.ParseIP(host)
 				if ip == nil {
@@ -173,47 +150,6 @@ func (p *ImageProxy) libraryRoots() []string {
 	p.libRootsCache = p.libraryRootsFn()
 	p.libRootsAt = time.Now()
 	return p.libRootsCache
-}
-
-// SetAllowedRemoteHostsProvider injects a callback that returns hostnames or IPs
-// of explicitly configured remote services (e.g. remote Emby mounts). Requests to
-// these hosts bypass SSRF private-IP restrictions.
-func (p *ImageProxy) SetAllowedRemoteHostsProvider(fn func() []string) {
-	p.allowedRemoteHostsFn = fn
-}
-
-func (p *ImageProxy) isAllowedRemoteHost(host string) bool {
-	if p == nil || p.allowedRemoteHostsFn == nil {
-		return false
-	}
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return false
-	}
-	// Strip port if present
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = strings.ToLower(strings.TrimSpace(h))
-	}
-
-	p.allowedHostsMu.Lock()
-	defer p.allowedHostsMu.Unlock()
-	if p.allowedHostsCache == nil || time.Since(p.allowedHostsAt) >= 30*time.Second {
-		rawList := p.allowedRemoteHostsFn()
-		cache := make(map[string]bool, len(rawList))
-		for _, item := range rawList {
-			item = strings.ToLower(strings.TrimSpace(item))
-			if item == "" {
-				continue
-			}
-			if h, _, err := net.SplitHostPort(item); err == nil {
-				item = strings.ToLower(strings.TrimSpace(h))
-			}
-			cache[item] = true
-		}
-		p.allowedHostsCache = cache
-		p.allowedHostsAt = time.Now()
-	}
-	return p.allowedHostsCache[host]
 }
 
 // imageResizeConcurrency keeps decode/resize concurrency within the number

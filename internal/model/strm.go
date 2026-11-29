@@ -9,10 +9,9 @@ import "time"
 
 // Strm 提供方类型。cloud.Local 常量保持一致。
 const (
-	StrmProvider115        = "cloud115"    // 115 网盘（Cookie + 二维码登录）
-	StrmProviderOpenList   = "openlist"    // OpenList / AList 兼容桥接
-	StrmProviderLocal      = "local"       // 本地目录（无账号）
-	StrmProviderEmbyRemote = "emby_remote" // 远程 Emby 服务器（API 网关聚合挂载，不走 STRM 同步）
+	StrmProvider115      = "cloud115" // 115 网盘（Cookie + 二维码登录）
+	StrmProviderOpenList = "openlist" // OpenList / AList 兼容桥接
+	StrmProviderLocal    = "local"    // 本地目录（无账号）
 )
 
 // StrmAccount 是一个网盘账号（STRM 同步数据源凭据）。

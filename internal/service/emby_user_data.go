@@ -20,7 +20,7 @@ func (e *EmbyService) withMediaUserData(ctx context.Context, userID string, item
 	for _, item := range items {
 		id, _ := item["Id"].(string)
 		kind, _ := item["Type"].(string)
-		if id == "" || IsEmbyRemoteID(id) || (kind != "Movie" && kind != "Episode" && kind != "Video") || wanted[id] {
+		if id == "" || (kind != "Movie" && kind != "Episode" && kind != "Video") || wanted[id] {
 			continue
 		}
 		wanted[id] = true
@@ -69,7 +69,7 @@ func historyWithPayloadDuration(history *model.PlaybackHistory, item map[string]
 		return history
 	}
 	copy := *history
-	copy.DurationMs = remoteItemInt64(item, "RunTimeTicks") / 10_000
+	copy.DurationMs = embyPayloadRunTimeTicks(item) / 10_000
 	return &copy
 }
 
@@ -82,9 +82,9 @@ func (e *EmbyService) withUserData(ctx context.Context, userID string, items []m
 }
 
 // SetFavorite 把 mediaID 标为 userID 的收藏。只写入 Nook 本地 favourites 表，
-// 按 user_id 隔离；挂载远程 Emby 共用账号，不能再透传收藏以免串用户。
+// 按 user_id 隔离。
 func (e *EmbyService) SetFavorite(ctx context.Context, userID, mediaID string, favorite bool) error {
-	if err := SyncUserFavorite(ctx, e.repo, e.remote, userID, mediaID, favorite); err != nil {
+	if err := SyncUserFavorite(ctx, e.repo, userID, mediaID, favorite); err != nil {
 		return err
 	}
 	e.invalidateEmbyItemsCache(ctx)
@@ -92,7 +92,6 @@ func (e *EmbyService) SetFavorite(ctx context.Context, userID, mediaID string, f
 }
 
 // MarkPlayed 把 mediaID 标为已看（写一个 100% 进度的 history 行）。
-// 远程挂载条目同样只落本地 PlaybackHistory，按 Nook 用户隔离。
 func (e *EmbyService) MarkPlayed(ctx context.Context, userID, mediaID string, played bool) error {
 	if !played {
 		err := e.repo.DB.WithContext(ctx).
@@ -103,20 +102,15 @@ func (e *EmbyService) MarkPlayed(ctx context.Context, userID, mediaID string, pl
 		}
 		return err
 	}
-	dur := int64(0)
-	if IsEmbyRemoteID(mediaID) {
-		dur = remoteItemDurationMs(ctx, e, mediaID)
-	} else {
-		m, err := e.repo.Media.FindByID(ctx, mediaID)
-		if err != nil || m == nil {
-			return errors.New("media not found")
-		}
-		dur = int64(m.DurationSec) * 1000
+	m, err := e.repo.Media.FindByID(ctx, mediaID)
+	if err != nil || m == nil {
+		return errors.New("media not found")
 	}
+	dur := int64(m.DurationSec) * 1000
 	if dur <= 0 {
 		dur = 1
 	}
-	err := e.repo.History.Upsert(ctx, &model.PlaybackHistory{
+	err = e.repo.History.Upsert(ctx, &model.PlaybackHistory{
 		UserID:     userID,
 		MediaID:    mediaID,
 		PositionMs: dur,
@@ -128,36 +122,6 @@ func (e *EmbyService) MarkPlayed(ctx context.Context, userID, mediaID string, pl
 		e.invalidateEmbyItemsCache(ctx)
 	}
 	return err
-}
-
-func remoteItemDurationMs(ctx context.Context, e *EmbyService, mediaID string) int64 {
-	if e == nil || e.remote == nil || !IsEmbyRemoteID(mediaID) {
-		return 0
-	}
-	mountID, remoteID, _ := DecodeEmbyRemoteID(mediaID)
-	mount, acct, err := e.remote.ResolveMount(ctx, mountID)
-	if err != nil || mount == nil || acct == nil {
-		return 0
-	}
-	item, err := e.remote.RemoteItem(ctx, mount, acct, remoteID)
-	if err != nil || item == nil {
-		return 0
-	}
-	switch ticks := item["RunTimeTicks"].(type) {
-	case float64:
-		if ticks > 0 {
-			return int64(ticks) / 10_000
-		}
-	case int64:
-		if ticks > 0 {
-			return ticks / 10_000
-		}
-	case int:
-		if ticks > 0 {
-			return int64(ticks) / 10_000
-		}
-	}
-	return 0
 }
 
 // RecordProgress 记录播放进度（来自 Emby 客户端的 /Sessions/Playing/Progress）。
@@ -176,23 +140,6 @@ func (e *EmbyService) RecordProgressWithSession(ctx context.Context, userID, med
 		// runtimeTicks 缺失时回退到 media.DurationSec
 		if m, _ := e.repo.Media.FindByID(ctx, mediaID); m != nil {
 			dur = int64(m.DurationSec) * 1000
-		} else if IsEmbyRemoteID(mediaID) {
-			// 远程挂载条目：尝试从既有历史记录或远程详情补齐时长
-			var oldHist model.PlaybackHistory
-			if err := e.repo.DB.WithContext(ctx).Where("user_id = ? AND media_id = ?", userID, mediaID).First(&oldHist).Error; err == nil && oldHist.DurationMs > 0 {
-				dur = oldHist.DurationMs
-			} else if e.remote != nil {
-				mountID, remoteID, _ := DecodeEmbyRemoteID(mediaID)
-				if mount, acct, _ := e.remote.ResolveMount(ctx, mountID); mount != nil && acct != nil {
-					if item, _ := e.remote.RemoteItem(ctx, mount, acct, remoteID); item != nil {
-						if ticks, ok := item["RunTimeTicks"].(float64); ok && ticks > 0 {
-							dur = int64(ticks) / 10_000
-						} else if ticks, ok := item["RunTimeTicks"].(int64); ok && ticks > 0 {
-							dur = ticks / 10_000
-						}
-					}
-				}
-			}
 		}
 	}
 	playSessionID = strings.TrimSpace(playSessionID)
@@ -238,92 +185,6 @@ func embyPlaySessionStartedAtMs(playSessionID string) int64 {
 		return 0
 	}
 	return value
-}
-
-// mergeRemoteUserData overlays the current Nook user's locally recorded
-// playback and favourite state onto remote Emby payloads. Remote mounts share
-// one upstream Emby account, so upstream UserData must never leak across Nook users.
-func (e *EmbyService) mergeRemoteUserData(ctx context.Context, userID string, payload any) error {
-	if strings.TrimSpace(userID) == "" || payload == nil {
-		return nil
-	}
-	items := remoteItemMaps(payload)
-	ids := make([]string, 0, len(items))
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		id, _ := item["Id"].(string)
-		if !IsEmbyRemoteID(id) {
-			continue
-		}
-		if _, ok := seen[id]; !ok {
-			ids = append(ids, id)
-			seen[id] = struct{}{}
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	var histories []model.PlaybackHistory
-	if err := e.repo.DB.WithContext(ctx).Where("user_id = ? AND media_id IN ?", userID, ids).Find(&histories).Error; err != nil {
-		return err
-	}
-	byMediaID := make(map[string]*model.PlaybackHistory, len(histories))
-	for i := range histories {
-		byMediaID[histories[i].MediaID] = &histories[i]
-	}
-	var favs []model.Favorite
-	if err := e.repo.DB.WithContext(ctx).Where("user_id = ? AND media_id IN ?", userID, ids).Find(&favs).Error; err != nil {
-		return err
-	}
-	favSet := make(map[string]bool, len(favs))
-	for _, fav := range favs {
-		favSet[fav.MediaID] = true
-	}
-	for _, item := range items {
-		id, _ := item["Id"].(string)
-		if !IsEmbyRemoteID(id) {
-			continue
-		}
-		history := historyWithPayloadDuration(byMediaID[id], item)
-		item["UserData"] = applyNookUserData(item["UserData"], defaultLibraryPlaybackSettings().resumeHistory(history), favSet[id])
-	}
-	return nil
-}
-
-func remoteItemMaps(payload any) []map[string]any {
-	items := make([]map[string]any, 0)
-	var visit func(any)
-	visit = func(value any) {
-		switch typed := value.(type) {
-		case map[string]any:
-			if _, ok := typed["Id"].(string); ok {
-				items = append(items, typed)
-			}
-			if nested, ok := typed["Items"]; ok {
-				visit(nested)
-			}
-		case []any:
-			for _, value := range typed {
-				visit(value)
-			}
-		case []map[string]any:
-			for _, value := range typed {
-				visit(value)
-			}
-		}
-	}
-	visit(payload)
-	return items
-}
-
-func mergedRemoteUserData(raw any, history *model.PlaybackHistory) map[string]any {
-	favorite := false
-	if existing, ok := raw.(map[string]any); ok {
-		if v, ok := existing["IsFavorite"].(bool); ok {
-			favorite = v
-		}
-	}
-	return applyNookUserData(raw, history, favorite)
 }
 
 // applyNookUserData rebuilds UserData using Nook-local per-user state. Shared
@@ -406,4 +267,22 @@ func intToStr(v int) string {
 		return ""
 	}
 	return strconv.Itoa(v)
+}
+
+func embyPayloadRunTimeTicks(item map[string]any) int64 {
+	if item == nil {
+		return 0
+	}
+	switch v := item["RunTimeTicks"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case string:
+		n, _ := strconv.ParseInt(v, 10, 64)
+		return n
+	}
+	return 0
 }

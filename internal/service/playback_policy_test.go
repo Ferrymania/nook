@@ -166,7 +166,7 @@ func TestRecentHistoryHidesMissingMediaAndPreservesRecords(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Media.ID != valid.ID {
 		t.Fatalf("recent=%+v err=%v", items, err)
 	}
-	remoteID := EncodeEmbyRemoteID("unavailable", "movie")
+	remoteID := "embyremote~unavailable~movie"
 	if err := e.repo.History.Upsert(ctx, &model.PlaybackHistory{UserID: "viewer", MediaID: remoteID, PositionMs: 90_000, DurationMs: 600_000, WatchedAt: now}); err != nil {
 		t.Fatal(err)
 	}

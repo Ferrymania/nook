@@ -3,7 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
+
 	"strconv"
 	"testing"
 	"time"
@@ -190,7 +190,6 @@ func TestEmbyGenreFallbackVirtualSeriesAndSharedPayloads(t *testing.T) {
 	assertEmbyGenres(t, item, "剧情")
 	shared := []map[string]any{
 		{"Id": rows[1].ID, "Type": "Episode", "SeriesId": item["SeriesId"], "Genres": []any{}},
-		{"Id": EncodeEmbyRemoteID("mount", "remote"), "Type": "Episode", "GenreItems": []any{map[string]any{"Name": "远端", "Id": 123}}},
 	}
 	before, _ := json.Marshal(shared)
 	out, err := svc.withMediaGenres(t.Context(), "", shared)
@@ -198,21 +197,8 @@ func TestEmbyGenreFallbackVirtualSeriesAndSharedPayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertEmbyGenres(t, out[0], "剧情")
-	if !reflect.DeepEqual(out[1], shared[1]) {
-		t.Fatal("remote genre IDs were replaced")
-	}
 	after, _ := json.Marshal(shared)
 	if string(before) != string(after) {
 		t.Fatal("shared cache payload was mutated")
-	}
-}
-
-func TestRemoteSeriesFallbackRetainsGenreItems(t *testing.T) {
-	t.Parallel()
-
-	entries := []any{map[string]any{"Name": "剧情", "Id": 123}}
-	item := remoteSeriesPayloadFromEpisode(nil, map[string]any{"SeriesName": "远端剧", "GenreItems": entries}, "remote-series")
-	if !reflect.DeepEqual(item["GenreItems"], entries) {
-		t.Fatal("remote series fallback dropped official genre items")
 	}
 }

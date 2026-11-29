@@ -18,7 +18,7 @@ type remoteImageFetchClient struct {
 	client *http.Client
 }
 
-func (p *ImageProxy) remoteImageFetchClients(host string) []remoteImageFetchClient {
+func (p *ImageProxy) remoteImageFetchClients() []remoteImageFetchClient {
 	client := p.client
 	if client == nil {
 		client = NewExternalHTTPClient(30 * time.Second)
@@ -36,13 +36,6 @@ func (p *ImageProxy) remoteImageFetchClients(host string) []remoteImageFetchClie
 	}
 	directCandidate := remoteImageFetchClient{name: "direct", client: direct}
 	defaultCandidate := remoteImageFetchClient{name: "default", client: client}
-	// Hosts the user configured themselves — remote Emby mounts and their image
-	// endpoints — are reached over the LAN or a dedicated line. Routing those
-	// through the OS/env proxy first costs a failed attempt before every single
-	// image, so try the direct client first for them.
-	if p.isAllowedRemoteHost(host) {
-		return []remoteImageFetchClient{directCandidate, defaultCandidate}
-	}
 	return []remoteImageFetchClient{defaultCandidate, directCandidate}
 }
 
@@ -71,8 +64,6 @@ func (p *ImageProxy) fetchRemoteImageOnce(ctx context.Context, raw, host string,
 		return remoteImageFetchResult{}, errImageProxyRequestSetup
 	}
 	applyRemoteImageHeaders(req, host, raw)
-	// 已挂载的远程 Emby：用账号当前 token 覆盖旧凭据，返回头形式对端优先采纳。
-	p.applyRemoteEmbyAuth(ctx, req, host)
 
 	resp, err := candidate.client.Do(req)
 	if err != nil {
@@ -82,9 +73,6 @@ func (p *ImageProxy) fetchRemoteImageOnce(ctx context.Context, raw, host string,
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		p.log.Warn("imageproxy: upstream returned non-OK", zap.String("host", host), zap.String("client", candidate.name), zap.String("status", resp.Status))
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return remoteImageFetchResult{}, errImageProxyUnauthorized
-		}
 		return remoteImageFetchResult{}, errors.New("upstream returned " + resp.Status)
 	}
 	if err := p.streamImageToCache(cachePath, failPath, resp.Body); err != nil {

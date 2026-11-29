@@ -146,3 +146,10 @@ func embyProviderIDs(tmdbID, bangumiID int, tvdbID, doubanID string) map[string]
 	}
 	return ids
 }
+
+func anyString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}

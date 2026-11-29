@@ -198,12 +198,9 @@ export function mediaVersionSourceLabel(media: Media): string {
 /**
  * 挑出「播放器该自动跳转到的那一集」。
  *
- * 传给 /play/:id 的可能是「整部剧」这类自身没有可播文件的条目——首页轮播、远程 Emby
+ * 传给 /play/:id 的可能是「整部剧」这类自身没有可播文件的条目——首页轮播
  * 剧集库的卡片、剧集详情页的播放按钮都会把剧集 ID 直接交给播放器。这种条目的选集接口
- * 返回的是它下面的剧集，列表里没有它自己；若直接拿剧集 ID 去请求
- * /api/stream/<剧集ID>，远程 Emby 会返回 HTTP 500（Unable to cast object of type
- * 'Series' to type 'IHasMediaSources'），用户看到的就是「播放失败」。此时换成第一集，
- * 播放、进度、上下集都落在真正可播的条目上。
+ * 返回分集列表时，优先播放其中第一集。
  *
  * 返回 null 表示无需跳转：条目还没加载完、条目本身可播（含以其它版本形式出现在列表里）、
  * 或该条目下没有任何可选剧集。

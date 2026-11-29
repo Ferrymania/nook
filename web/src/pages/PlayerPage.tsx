@@ -23,7 +23,6 @@ import { formatEpisodeLabel } from '../utils/episodeNumber'
 import { autoPlayEpisodeFor, mediaVersionMatches, mediaVersionsOf } from '../utils/mediaVersion'
 import { DEFAULT_PLAYBACK_RATE, normalizePlaybackRate } from '../utils/playbackRate'
 import { resolveActiveSkip, skippedNoticeText, toSkipSegments, type SkipPrompt } from '../utils/skipSegments'
-import { isRemoteEmbyID } from '../utils/remoteEmby'
 import {
   loadSubtitlePosition,
   loadSubtitleStyle,
@@ -32,7 +31,7 @@ import {
   type SubtitlePosition,
   type SubtitleStylePreset,
 } from '../utils/subtitleDisplay'
-import { pickPlayerMode, needsTranscodeForBrowser, isDirectStreamMedia, isStrmMedia, type PlayerMode } from './playerPageModel'
+import { pickPlayerMode, needsTranscodeForBrowser, isStrmMedia, type PlayerMode } from './playerPageModel'
 import { classifyDirectPlayError, directPlayFailureCopy, directStallTimeoutMs, DIRECT_SEEK_GRACE_MS } from './directPlayError'
 import type { DirectPlayFailureReason } from './directPlayError'
 import { canSeekDirectNow, DIRECT_SEEK_WAIT_MS } from './directPlaySeek'
@@ -64,7 +63,7 @@ import {
 // We pick a sensible default based on the source codec: H.264 + AAC in
 // MP4 / WebM containers play directly; everything else (HEVC, MKV, AV1,
 // AC3 audio, …) gets routed through ffmpeg → HLS. STRM / 云盘直链默认直连，
-// 浏览器播不了时再切 HLS。远程 Emby 挂载只能直连。
+// 浏览器播不了时再切 HLS。
 //
 // External subtitles next to the source file are auto-discovered and
 // attached as <track> elements.
@@ -743,10 +742,9 @@ export function PlayerPage() {
         setPlayerError('')
         transientPlayErrorRef.current = ''
         setLoadError('')
-        const isDirect = isDirectStreamMedia(m)
         const auto = pickPlayerMode(m)
-        // 直连解码 / 远程 Emby：强制直连。
-        if (directOnly || isDirect) {
+        // 客户端直连解码模式下强制直连。
+        if (directOnly) {
           setMode('direct')
           return
         }
@@ -795,7 +793,7 @@ export function PlayerPage() {
     setVr360(detection.profile)
   }, [id, media])
 
-  // 远端 Emby 挂载的媒体常常没有宽高元数据（width/height 为 0），等播放器拿到
+  // 缺少宽高元数据时（width/height 为 0），等播放器拿到
   // 真实画面尺寸后再补一次识别。HLS 转码是等比缩放，所以比例依然可信。
   useEffect(() => {
     if (!media || media.id !== id) return
@@ -875,13 +873,6 @@ export function PlayerPage() {
   // 加载统一播放能力：115 云端清晰度 + 本地 HLS 清晰度。
   useEffect(() => {
     if (!mediaId) return
-    // 远程 Emby 条目只存在于远程库里，本地 media 表没有它的伪 ID，问这个接口只会
-    // 拿到 404（控制台里就是一条红字）；而它的播放方式恒为「远程直连、不转码」，
-    // 也没有任何可切换的档位。播放地址由 /api/stream/:id 负责解析。
-    if (isRemoteEmbyID(mediaId)) {
-      setPlaybackInfo(null)
-      return
-    }
     let cancelled = false
     mediaAPI
       .playbackInfo(mediaId)
@@ -1197,12 +1188,8 @@ export function PlayerPage() {
     if (Date.now() < directSeekGraceUntilRef.current) return
     const current = ref.current
     if (current && current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return
-    if (isRemoteEmbyID(mediaRef.current?.id) || isDirectStreamMedia(mediaRef.current)) {
-      const copy = directPlayFailureCopy('remote-emby', reason)
-      showPlayFailure(copy.banner)
-      toast.error(copy.toast)
-    } else if (directOnly) {
-      const copy = directPlayFailureCopy('direct-only', reason)
+    if (directOnly) {
+      const copy = directPlayFailureCopy(reason)
       showPlayFailure(copy.banner)
       toast.error(copy.toast)
     } else if (playbackInfo?.provider === 'cloud115') {
@@ -1268,13 +1255,13 @@ export function PlayerPage() {
    * metadata 就说明链路是通的，只是慢，交给 playing 事件收尾。
    *
    * 期限本身要按「失败之后还有没有补救动作」来定：能切 HLS 的源早点换线路对
-   * 用户有利；远程 Emby / 直连解码没有可退的线路，等不到数据时唯一的产出是
+   * 用户有利；客户端直连解码没有可退的线路，等不到数据时唯一的产出是
    * 一条提示，所以必须容忍跨网上游的冷启动（见 directStallTimeoutMs）。
    */
   const armDirectStallWatchdog = useCallback(() => {
     clearFallbackTimer()
     const currentMedia = mediaRef.current
-    const canFallback = !isDirectStreamMedia(currentMedia) && !directOnlyRef.current
+    const canFallback = !directOnlyRef.current
     const timeoutMs = directStallTimeoutMs({
       isStrm: isStrmMedia(currentMedia),
       canFallback,
@@ -1781,7 +1768,7 @@ export function PlayerPage() {
   }, [media, playlistEpisodes])
 
   // 用剧集 ID 打开播放器时（首页轮播、剧集库卡片、剧集详情页的播放按钮），先落到第一集：
-  // 这类条目没有可播文件，直接请求 /api/stream/<剧集ID> 会被远程 Emby 以 500 打回。
+  // 这类条目没有可播文件，需要先解析到具体分集再播放。
   useEffect(() => {
     const target = autoPlayEpisodeFor(media, id, playlistEpisodes)
     if (!target) return
@@ -1983,12 +1970,11 @@ export function PlayerPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [goBack, prevEpisode, nextEpisode, handlePrevEpisode, handleNextEpisode, playlistOpen, danmakuOpen])
 
-  const isDirectStream = isDirectStreamMedia(media)
   const qualityOptions =
     playbackInfo?.provider === 'cloud115'
       ? [...(playbackInfo.cloud_qualities ?? []), ...(playbackInfo.local_qualities ?? [])]
       : (playbackInfo?.local_qualities ?? [])
-  // 直连解码模式下宿主机不转码，档位选择没有意义（远程 Emby 挂载同理）：直接隐藏。
+  // 直连解码模式下宿主机不转码，档位选择没有意义：直接隐藏。
   const showQuality = !directOnly && qualityOptions.length > 0
   // 清晰度按钮上显示的文字。直接播放时按「原画」呈现，和档位列表里的原画项一致，
   // 避免出现「明明是原文件却显示 1080P」这种误导。
@@ -1999,20 +1985,16 @@ export function PlayerPage() {
     mode === 'direct' ? originalQualityLabel : selectedQualityLabel || '清晰度'
   // 播放方式标签：直接说清「这条片子现在是怎么在播」，避免用户猜线路
   //（115 直链 / 115 云 HLS / 本地转码 / 客户端解码）。
-  const playbackModeLabel = isDirectStream
-    ? isRemoteEmbyID(media?.id)
-      ? 'Emby 直连播放'
-      : '直连播放'
-    : directOnly
-      ? '客户端直连解码'
-      : mode === 'hls'
-        ? hlsSource === 'cloud'
-          ? '115 云 HLS 转码'
-          : '本地 HLS 转码'
-        : playbackInfo?.provider === 'cloud115'
-          ? '直连播放 · 115 直链'
-          : '直接播放'
-  const canTogglePlaybackMode = !isDirectStream && !directOnly
+  const playbackModeLabel = directOnly
+    ? '客户端直连解码'
+    : mode === 'hls'
+      ? hlsSource === 'cloud'
+        ? '115 云 HLS 转码'
+        : '本地 HLS 转码'
+      : playbackInfo?.provider === 'cloud115'
+        ? '直连播放 · 115 直链'
+        : '直接播放'
+  const canTogglePlaybackMode = !directOnly
 
   // 顶栏标题下的次要信息：集数进度与版本数量，让用户一眼知道「在看什么、在哪」。
   const topBarTitle = media?.title?.trim() || ''
@@ -2041,7 +2023,6 @@ export function PlayerPage() {
     if (
       !directOnlyKnown ||
       directOnly ||
-      isDirectStream ||
       selectedSubtitle?.delivery !== 'burn' ||
       mode === 'hls'
     ) {
@@ -2052,17 +2033,12 @@ export function PlayerPage() {
   }, [
     directOnly,
     directOnlyKnown,
-    isDirectStream,
     mode,
     selectedSubtitle?.delivery,
     setPlaybackMode,
   ])
 
   const toggleMode = useCallback(() => {
-    if (isDirectStream) {
-      toast('该媒体为直连播放，无需且不支持转码')
-      return
-    }
     const video = ref.current
     // HLS 卸载会把 video.currentTime 归零，所以先按当前模式换算成绝对秒数记下来。
     const position = video
@@ -2084,7 +2060,6 @@ export function PlayerPage() {
     enterHlsPlayback,
     hlsSource,
     hlsStartSec,
-    isDirectStream,
     mode,
     setPlaybackMode,
   ])
@@ -2100,8 +2075,7 @@ export function PlayerPage() {
       const canRetryWithHls =
         !vr360TextureRetryUsedRef.current &&
         modeRef.current === 'direct' &&
-        !directOnly &&
-        !isRemoteEmbyID(mediaRef.current?.id)
+        !directOnly
       if (canRetryWithHls) {
         vr360TextureRetryUsedRef.current = true
         vr360TextureRetryUntilRef.current = now + 15_000
@@ -2258,7 +2232,7 @@ export function PlayerPage() {
   const selectSubtitle = useCallback((index: number) => {
     const oldTrack = subtitleIndex >= 0 ? subs[subtitleIndex] : undefined
     const nextTrack = index >= 0 ? subs[index] : undefined
-    if (nextTrack?.delivery === 'burn' && (directOnly || isDirectStream)) {
+    if (nextTrack?.delivery === 'burn' && directOnly) {
       toast.error('图片字幕需要开启 HLS 转码后才能显示')
       return
     }
@@ -2272,11 +2246,11 @@ export function PlayerPage() {
       setHlsStartSec(hlsStartSec + (ref.current.currentTime || 0))
     }
     setSubtitleIndex(index)
-    if (nextTrack?.delivery === 'burn' && mode !== 'hls' && !directOnly && !isDirectStream) {
+    if (nextTrack?.delivery === 'burn' && mode !== 'hls' && !directOnly) {
       setHlsStartSec(ref.current?.currentTime || 0)
       setPlaybackMode('hls')
     }
-  }, [directOnly, hlsStartSec, isDirectStream, mode, setPlaybackMode, subs, subtitleIndex, switchToLocalHLS])
+  }, [directOnly, hlsStartSec, mode, setPlaybackMode, subs, subtitleIndex, switchToLocalHLS])
 
   const selectPlaybackQuality = useCallback(
     (quality: PlaybackQuality) => {
@@ -2407,8 +2381,6 @@ export function PlayerPage() {
             title={topBarTitle}
             subtitle={topBarSubtitle}
             directOnly={directOnly}
-            isDirectStream={isDirectStream}
-            directStreamLabel={isRemoteEmbyID(media?.id) ? 'Emby 直连播放' : undefined}
             modeLabel={playbackModeLabel}
             mode={mode}
             onBack={goBack}

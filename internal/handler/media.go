@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
+
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Ferrymania/nook/internal/genre"
-	"github.com/Ferrymania/nook/internal/helper"
+
 	"github.com/Ferrymania/nook/internal/middleware"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
@@ -32,26 +32,11 @@ type createLibraryReq struct {
 	CreatePerSubfolder bool                       `json:"create_per_subfolder"`
 }
 
-// webLibraryPayload 是 /api/libraries 返回的库条目：本地库与远程 Emby 挂载库
-// 统一结构（远程库附加 is_remote_emby / remote_source 只读标记）。
+// webLibraryPayload includes optional preview data for a media library.
 type webLibraryPayload struct {
 	model.Library
-	IsRemoteEmby bool                     `json:"is_remote_emby,omitempty"`
-	RemoteSource string                   `json:"remote_source,omitempty"`
-	Total        int64                    `json:"total,omitempty"`
-	Cards        []service.SeriesCardView `json:"cards,omitempty"`
-}
-
-// remoteLibraryItemTypes 远程库内容拉取时按 CollectionType 过滤直属条目，
-// 避免电影库里的合集文件夹(Folder) 漏出为电影卡片。
-func remoteLibraryItemTypes(collectionType string) string {
-	switch collectionType {
-	case "movies":
-		return "Movie"
-	case "tvshows":
-		return "Series"
-	}
-	return ""
+	Total int64                    `json:"total,omitempty"`
+	Cards []service.SeriesCardView `json:"cards,omitempty"`
 }
 
 func listLibrariesHandler(svc *service.Container) gin.HandlerFunc {
@@ -152,82 +137,6 @@ func listLibrariesWithVisibilityHandler(svc *service.Container, visibilityForReq
 				out = append(out, webLibraryPayload{Library: l, Total: total})
 			}
 		}
-		// 精确指定目标库时，如果目标全是本地库，就不必枚举远程挂载。
-		// 首页预览会拆成多个小批次请求，跳过无关远程调用可以明显缩短
-		// 每批次的尾延迟；未指定 ids 的完整库列表仍保持原行为。
-		includeRemote := true
-		if len(targetSet) > 0 {
-			includeRemote = false
-			for id := range targetSet {
-				if service.IsEmbyRemoteID(id) {
-					includeRemote = true
-					break
-				}
-			}
-		}
-
-		// 远程 Emby 挂载库追加在本地库之后（非管理员视图仍受 allowed_library_ids 约束）。
-		if includeRemote && svc.EmbyRemote != nil {
-			if views, err := svc.EmbyRemote.RemoteLibraries(ctx); err == nil {
-				visibility := visibilityForRequest(c, svc)
-				allowedViews := make([]service.RemoteLibraryView, 0, len(views))
-				for _, v := range views {
-					if !includeHidden && !service.LibraryVisibleForUser(ctx, svc.Repo, v.Library, visibility) {
-						continue
-					}
-					if len(targetSet) > 0 {
-						if _, ok := targetSet[v.Library.ID]; !ok {
-							continue
-						}
-					}
-					allowedViews = append(allowedViews, v)
-				}
-				remotePayloads := make([]webLibraryPayload, len(allowedViews))
-				for i, v := range allowedViews {
-					remotePayloads[i] = webLibraryPayload{Library: v.Library, IsRemoteEmby: true, RemoteSource: v.AccountName}
-				}
-				if withPreview && len(allowedViews) > 0 {
-					const maxRemotePreviewWorkers = 6
-					sem := make(chan struct{}, maxRemotePreviewWorkers)
-					var wg sync.WaitGroup
-					for i, v := range allowedViews {
-						i, v := i, v
-						wg.Add(1)
-						go func() {
-							defer wg.Done()
-							select {
-							case sem <- struct{}{}:
-								defer func() { <-sem }()
-							case <-ctx.Done():
-								return
-							}
-							helper.Run(svc.Log, "media.remotePreview", func() {
-								acct := svc.EmbyRemote.AccountByID(ctx, v.AccountID)
-								if acct == nil {
-									return
-								}
-								tmpMount := &model.EmbyMount{
-									Base:           model.Base{ID: v.MountID},
-									AccountID:      v.AccountID,
-									RemoteViewID:   v.RemoteID,
-									CollectionType: v.CollectionType,
-									Name:           v.Library.Name,
-								}
-								itemTypes := remoteLibraryItemTypes(v.CollectionType)
-								if _, total, err := svc.EmbyRemote.RemoteLibraryMedia(ctx, tmpMount, acct, v.RemoteID, itemTypes, 0, 1); err == nil {
-									remotePayloads[i].Total = total
-								}
-								if cards, err := svc.EmbyRemote.RemoteLatestCards(ctx, tmpMount, acct, v.RemoteID, limit); err == nil {
-									remotePayloads[i].Cards = service.NewSeriesCardViews(cards)
-								}
-							})
-						}()
-					}
-					wg.Wait()
-				}
-				out = append(out, remotePayloads...)
-			}
-		}
 		c.JSON(http.StatusOK, out)
 	}
 }
@@ -236,23 +145,6 @@ func getLibraryHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		id := c.Param("id")
-		// 远程 Emby 挂载库详情。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-			view, err := svc.EmbyRemote.RemoteLibraryByID(ctx, mountID, remoteID)
-			if err != nil || view == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			role, _ := c.Get(middleware.CtxUserRole)
-			includeHidden := role == "admin" && (c.Query("include_hidden") == "1" || c.Query("include_hidden") == "true" || c.Query("all") == "1")
-			if !includeHidden && !service.LibraryVisibleForUser(ctx, svc.Repo, view.Library, mediaVisibilityForRequest(c, svc)) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			c.JSON(http.StatusOK, webLibraryPayload{Library: view.Library, IsRemoteEmby: true, RemoteSource: view.AccountName})
-			return
-		}
 		lib, err := svc.Repo.Library.FindByID(ctx, id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -534,38 +426,6 @@ func listMediaHandler(svc *service.Container) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 		size, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
-		// 远程 Emby 库：转发远程直属条目并映射为本地 Media 结构（分页由远程承接）。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !service.EmbyMountLibraryAllowed(mediaVisibilityForRequest(c, svc), mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			itemTypes := ""
-			if view, err := svc.EmbyRemote.RemoteLibraryByID(ctx, mountID, remoteID); err == nil && view != nil {
-				itemTypes = remoteLibraryItemTypes(view.CollectionType)
-			}
-			items, total, err := svc.EmbyRemote.RemoteLibraryMedia(ctx, mount, acct, remoteID, itemTypes, (page-1)*size, size)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-			if items == nil {
-				items = []model.Media{}
-			}
-			c.JSON(http.StatusOK, gin.H{
-				"items":     items,
-				"total":     total,
-				"page":      page,
-				"page_size": size,
-			})
-			return
-		}
 		sortSpec := parseMediaSort(c)
 		var history map[string]time.Time
 		if sortSpec.Field == "last_played" {
@@ -613,34 +473,6 @@ func getMediaHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		id := c.Param("id")
-		// 远程 Emby 条目：拉远程详情并映射为本地 Media 结构。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !service.EmbyMountLibraryAllowed(mediaVisibilityForRequest(c, svc), mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			m, err := svc.EmbyRemote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-			if m == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			if !mediaVisibleForRequest(c, svc, m) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			c.JSON(http.StatusOK, service.MediaItem{Media: *m, GenreNames: genre.Names(m.Genres)})
-			return
-		}
 		m, err := svc.Media.GetMediaItem(ctx, id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -719,22 +551,13 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 		visibility := mediaVisibilityForRequest(c, svc)
 		groupVersions := c.DefaultQuery("group_versions", "1") != "0"
 
-		fetchRemote := func(limit int) []model.Media {
-			if svc.EmbyRemote == nil || strings.TrimSpace(q) == "" {
-				return nil
-			}
-			remoteItems, _ := svc.EmbyRemote.RemoteSearchMedia(ctx, q, limit, visibility)
-			return remoteItems
-		}
-
 		if c.DefaultQuery("group_series", "0") != "0" {
 			localItems, err := svc.Media.SearchMediaVisible(ctx, q, 50000, visibility)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			remoteItems := fetchRemote(50000)
-			all := service.GroupMediaSeriesItems(append(localItems, remoteItems...))
+			all := service.GroupMediaSeriesItems(localItems)
 
 			if c.Query("page") != "" || c.Query("page_size") != "" {
 				page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -769,12 +592,10 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 					return
 				}
-				remoteItems := fetchRemote(size * 2)
-				all := append(localItems, remoteItems...)
-				paged := paginateSlice(all, page, size)
+				paged := paginateSlice(localItems, page, size)
 				c.JSON(http.StatusOK, gin.H{
 					"items":     paged,
-					"total":     len(all),
+					"total":     len(localItems),
 					"page":      page,
 					"page_size": size,
 				})
@@ -785,9 +606,7 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			remoteItems := fetchRemote(size * 2)
-			all := append(localItems, remoteItems...)
-			grouped := service.GroupMediaVersions(all)
+			grouped := service.GroupMediaVersions(localItems)
 			paged := service.PaginateMediaItems(grouped, page, size)
 			c.JSON(http.StatusOK, gin.H{
 				"items":     paged,
@@ -808,8 +627,7 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			remoteItems := fetchRemote(limit)
-			all := append(localItems, remoteItems...)
+			all := localItems
 			if len(all) > limit {
 				all = all[:limit]
 			}
@@ -825,9 +643,7 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		remoteItems := fetchRemote(limit)
-		all := append(localItems, remoteItems...)
-		grouped := service.GroupMediaVersions(all)
+		grouped := service.GroupMediaVersions(localItems)
 		items := service.FirstMediaItems(grouped, limit)
 		if items == nil {
 			items = []service.MediaItem{}
@@ -840,79 +656,6 @@ func streamHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		id := c.Param("id")
-		// 远程 Emby 条目：按挂载代理配置分流——代理走 Nook 反代，否则 302 直连。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			if !enforceScopedPlaybackToken(c, id) {
-				return
-			}
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(id)
-			mount, acct, _ := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			visibility := mediaVisibilityForRequest(c, svc)
-			if !service.EmbyMountLibraryAllowed(visibility, mount) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-				return
-			}
-			ctx = service.WithContentRatingPolicy(ctx, visibility.ContentRatingPolicy)
-			if visibility.Restricted() {
-				media, err := svc.EmbyRemote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-				if err != nil || media == nil || !visibility.Allows(media) {
-					c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-					return
-				}
-			}
-			// 远程条目可能是「整部剧/季/目录」：这类条目自身没有媒体源，远程 Emby 对它
-			// 们的 /Videos/{id}/stream 会直接回 500（Unable to cast object of type
-			// 'Series' to type 'IHasMediaSources'）。网页端、外部播放器、第三方客户端都
-			// 可能把这种 ID 送进来，这里统一改投第一集；代理模式在当前请求里取流，
-			// 直连模式通过保留原查询参数的 302 交给客户端。
-			forceProxy := service.RemotePlaybackProxyEnabled(ctx, svc.Repo)
-			if playable := svc.EmbyRemote.PlayableRemoteID(ctx, acct, remoteID); playable != "" && playable != remoteID {
-				if forceProxy {
-					remoteID = playable
-				} else {
-					target := "/api/stream/" + service.EncodeEmbyRemoteID(mountID, playable)
-					if rawQuery := c.Request.URL.RawQuery; rawQuery != "" {
-						target += "?" + rawQuery
-					}
-					setRedirectNoStoreHeaders(c)
-					c.Redirect(http.StatusFound, target)
-					return
-				}
-			}
-			// 远程 Emby 条目的同源转发：VR 全景需要浏览器读帧（见 stream_proxy.go），
-			// 与挂载账号的 proxy_play 开关等价。
-			if mount.ProxyPlay || forceProxy || wantSameOriginProxy(c) {
-				if err := svc.Emby.ProxyRemoteVideoStream(ctx, c.Writer, c.Request, mountID, remoteID); err != nil {
-					if !c.Writer.Written() {
-						c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-					}
-				}
-				return
-			}
-			target, err := svc.EmbyRemote.WebStreamURL(ctx, acct, remoteID)
-			if err != nil {
-				c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-				return
-			}
-			// 现代浏览器在 HTTPS 页面中请求不安全源（HTTP 视频流）会直接报 Mixed Content 拦截导致播放失败。
-			// 仅当当前前端请求为 HTTPS 且远程直连目标为 HTTP 时，自动降级通过本机反向代理传输流，避免播放被浏览器阻断；
-			// 其它场景（HTTP 页面访问 HTTP/HTTPS，或 HTTPS 访问 HTTPS）继续 302 直连，最大化节省服务器带宽与流量。
-			if requestIsHTTPS(c) && strings.HasPrefix(strings.ToLower(target), "http://") {
-				if err := svc.Emby.ProxyRemoteVideoStream(ctx, c.Writer, c.Request, mountID, remoteID); err != nil {
-					if !c.Writer.Written() {
-						c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-					}
-				}
-				return
-			}
-			setRedirectNoStoreHeaders(c)
-			c.Redirect(http.StatusFound, target)
-			return
-		}
 		m, err := svc.Media.GetMedia(ctx, id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})

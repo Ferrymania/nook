@@ -14,11 +14,6 @@ import (
 func hlsPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-		// 远程 Emby 挂载没有本地文件，不能转码。STRM 允许直连失败后走 HLS。
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			c.JSON(http.StatusConflict, gin.H{"error": "transcode disabled"})
-			return
-		}
 		m, err := svc.Media.GetMedia(c.Request.Context(), id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
@@ -50,10 +45,6 @@ func hlsPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 func hlsSegmentHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			c.JSON(http.StatusConflict, gin.H{"error": "transcode disabled"})
-			return
-		}
 		m, err := svc.Media.GetMedia(c.Request.Context(), id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})

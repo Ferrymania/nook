@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 	"time"
-
-	"github.com/Ferrymania/nook/internal/model"
 )
 
 // Emby 发现类接口：NextUp / Similar / Genres。
@@ -62,12 +60,8 @@ func (e *EmbyService) NextUp(ctx context.Context, userID, seriesID string, limit
 	})
 }
 
-// nextUpForSeries 只解析指定剧的下一集。远程挂载剧集按本机播放历史 + 远程
-// 分集列表计算，避免把其它本地剧的 NextUp 塞进详情页继续播放按钮。
+// nextUpForSeries returns the next episode for the requested series.
 func (e *EmbyService) nextUpForSeries(ctx context.Context, userID, seriesID string, limit int) (map[string]any, error) {
-	if IsEmbyRemoteID(seriesID) {
-		return e.nextUpForRemoteSeries(ctx, userID, seriesID, limit)
-	}
 	discovery := e.discoveryService()
 	if discovery == nil {
 		return emptyItemsEnvelope(0), nil
@@ -98,112 +92,6 @@ func (e *EmbyService) nextUpForSeries(ctx context.Context, userID, seriesID stri
 	return map[string]any{
 		"Items":            filtered,
 		"TotalRecordCount": int64(len(filtered)),
-	}, nil
-}
-
-// nextUpForRemoteSeries 用 Nook 本地播放历史在远程剧的分集里找「下一集」。
-// 不透传远程账号的 NextUp，避免多用户共用挂载账号时串进度。
-func (e *EmbyService) nextUpForRemoteSeries(ctx context.Context, userID, seriesID string, limit int) (map[string]any, error) {
-	if e == nil || e.remote == nil || strings.TrimSpace(userID) == "" {
-		return emptyItemsEnvelope(0), nil
-	}
-	if limit <= 0 {
-		limit = 1
-	}
-	mountID, remoteSeriesID, ok := DecodeEmbyRemoteID(seriesID)
-	if !ok {
-		return emptyItemsEnvelope(0), nil
-	}
-	mount, acct, err := e.remote.ResolveMount(ctx, mountID)
-	if err != nil || mount == nil || acct == nil {
-		return emptyItemsEnvelope(0), nil
-	}
-	if !EmbyMountLibraryAllowed(e.mediaVisibility(ctx, userID), mount) {
-		return emptyItemsEnvelope(0), nil
-	}
-
-	prefix := EmbyRemoteIDPrefix + mountID + "~"
-	var hist []model.PlaybackHistory
-	if err := e.repo.DB.WithContext(ctx).
-		Where("user_id = ? AND (position_ms > 0 OR completed = ?) AND media_id LIKE ?", userID, true, prefix+"%").
-		Order("watched_at desc").
-		Limit(nextUpHistoryScanLimit).
-		Find(&hist).Error; err != nil {
-		return nil, err
-	}
-	if len(hist) == 0 {
-		return emptyItemsEnvelope(0), nil
-	}
-
-	return e.remoteNextUpFromHistories(ctx, userID, mount, acct, remoteSeriesID, hist, limit)
-}
-
-// A merged home feed already knows the latest history anchoring this series.
-// Reuse selection without rescanning a smaller global remote-history window.
-func (e *EmbyService) remoteNextUpFromHistories(ctx context.Context, userID string, mount *model.EmbyMount, acct *model.StrmAccount, remoteSeriesID string, hist []model.PlaybackHistory, limit int) (map[string]any, error) {
-	var err error
-	hist, err = filterResumeHistories(ctx, e.repo, hist, true)
-	if err != nil {
-		return nil, err
-	}
-	episodes, err := e.remote.RemoteEpisodes(ctx, mount, acct, remoteSeriesID)
-	if err != nil || len(episodes) == 0 {
-		return emptyItemsEnvelope(0), nil
-	}
-	epByID := make(map[string]*model.Media, len(episodes))
-	for i := range episodes {
-		epByID[episodes[i].ID] = &episodes[i]
-	}
-
-	var current *model.Media
-	currentCompleted := false
-	for i := range hist {
-		if m := epByID[hist[i].MediaID]; m != nil {
-			current = m
-			currentCompleted = hist[i].Completed
-			break
-		}
-	}
-	if current == nil {
-		return emptyItemsEnvelope(0), nil
-	}
-
-	completed := map[string]bool{}
-	epIDs := make([]string, 0, len(episodes))
-	for i := range episodes {
-		epIDs = append(epIDs, episodes[i].ID)
-	}
-	var done []model.PlaybackHistory
-	if err := e.repo.DB.WithContext(ctx).
-		Where("user_id = ? AND completed = ? AND media_id IN ?", userID, true, epIDs).
-		Find(&done).Error; err == nil {
-		for _, h := range done {
-			completed[h.MediaID] = true
-		}
-	}
-
-	next, ok := pickNextEpisode(episodes, current, currentCompleted, completed)
-	if !ok {
-		return emptyItemsEnvelope(0), nil
-	}
-	_, remoteEpID, ok := DecodeEmbyRemoteID(next.ID)
-	if !ok {
-		return emptyItemsEnvelope(0), nil
-	}
-	item, err := e.remote.RemoteItem(ctx, mount, acct, remoteEpID)
-	if err != nil || item == nil {
-		return emptyItemsEnvelope(0), nil
-	}
-	if err := e.mergeRemoteUserData(ctx, userID, item); err != nil {
-		return nil, err
-	}
-	items := []map[string]any{item}
-	if limit < len(items) {
-		items = items[:limit]
-	}
-	return map[string]any{
-		"Items":            items,
-		"TotalRecordCount": int64(len(items)),
 	}, nil
 }
 

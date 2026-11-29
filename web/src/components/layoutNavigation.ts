@@ -7,7 +7,6 @@ import {
   Library,
   ListMusic,
   Settings,
-  Tv,
   User,
   Users,
 } from 'lucide-react'
@@ -41,7 +40,6 @@ export const LAYOUT_NAV_ITEMS: LayoutNavItem[] = [
   { to: '/profile', label: '个人主页', icon: User },
   { to: '/libraries?from=admin', label: '媒体库', icon: Library },
   { to: '/admin', label: '用户管理', icon: Users, adminOnly: true },
-  { to: '/emby-mount', label: 'Emby 挂载', icon: Tv, adminOnly: true },
   { to: '/strm', label: 'STRM 管理', icon: FileOutput, adminOnly: true },
   { to: '/settings', label: '系统设置', icon: Settings, adminOnly: true },
 ]
@@ -156,7 +154,6 @@ export function resolveHeaderBack(pathname: string, search = '', segmentReturnTo
   if (
     pathname === '/settings' ||
     pathname === '/admin' ||
-    pathname === '/emby-mount' ||
     pathname === '/strm'
   ) {
     return { to: '/', label: '首页' }

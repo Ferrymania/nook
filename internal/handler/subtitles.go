@@ -12,10 +12,6 @@ import (
 func listSubtitlesHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-		if svc.EmbyRemote != nil && service.IsEmbyRemoteID(id) {
-			c.JSON(http.StatusOK, gin.H{"tracks": []service.SubtitleTrack{}})
-			return
-		}
 		var tracks []service.SubtitleTrack
 		var err error
 		if c.Query("include_embedded") == "true" {

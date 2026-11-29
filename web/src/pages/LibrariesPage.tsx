@@ -21,7 +21,6 @@ import {
   type LibraryListSortOrder,
 } from '../utils/libraryListSort'
 import { fetchLibraries, invalidateLibraries, peekLibraries } from '../utils/libraryCache'
-import { partitionPreviewIDs } from '../utils/remoteEmby'
 
 export function LibrariesPage() {
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
@@ -49,52 +48,47 @@ export function LibrariesPage() {
     if (targets.length === 0) return
     targets.forEach((id) => fetchingPreviewLimitsRef.current.set(id, limit))
 
-    const batches = partitionPreviewIDs(targets)
-    await Promise.allSettled(
-      batches.map(async (batch) => {
-        let loaded = false
-        try {
-          const rows = await libraryAPI.listPreviews(batch, limit)
-          if (generation !== previewGenerationRef.current) return
-          loaded = true
-          const accepted = rows.filter(
-            (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
-          )
-          accepted.forEach((row) => {
-            fetchedPreviewLimitsRef.current.set(
-              row.id,
-              Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
-            )
-          })
-          setLibraryData((prev) => {
-            const next = { ...prev }
-            for (const row of accepted) {
-              next[row.id] = {
-                cards: row.cards ?? [],
-                total: row.total ?? 0,
-              }
-            }
-            return accepted.length > 0 ? next : prev
-          })
-        } catch {
-          // 单个批次失败不影响其他批次。
-        } finally {
-          if (generation === previewGenerationRef.current) {
-            batch.forEach((id) => {
-              if (loaded) {
-                fetchedPreviewLimitsRef.current.set(
-                  id,
-                  Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
-                )
-              }
-              if (fetchingPreviewLimitsRef.current.get(id) === limit) {
-                fetchingPreviewLimitsRef.current.delete(id)
-              }
-            })
+    let loaded = false
+    try {
+      const rows = await libraryAPI.listPreviews(targets, limit)
+      if (generation !== previewGenerationRef.current) return
+      loaded = true
+      const accepted = rows.filter(
+        (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
+      )
+      accepted.forEach((row) => {
+        fetchedPreviewLimitsRef.current.set(
+          row.id,
+          Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
+        )
+      })
+      setLibraryData((prev) => {
+        const next = { ...prev }
+        for (const row of accepted) {
+          next[row.id] = {
+            cards: row.cards ?? [],
+            total: row.total ?? 0,
           }
         }
-      }),
-    )
+        return accepted.length > 0 ? next : prev
+      })
+    } catch {
+      // 下次进入时会重试。
+    } finally {
+      if (generation === previewGenerationRef.current) {
+        targets.forEach((id) => {
+          if (loaded) {
+            fetchedPreviewLimitsRef.current.set(
+              id,
+              Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
+            )
+          }
+          if (fetchingPreviewLimitsRef.current.get(id) === limit) {
+            fetchingPreviewLimitsRef.current.delete(id)
+          }
+        })
+      }
+    }
   }, [])
 
   const loadLibraries = useCallback(async (options?: { force?: boolean }) => {

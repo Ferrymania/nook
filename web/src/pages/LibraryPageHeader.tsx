@@ -63,7 +63,7 @@ export function LibraryPageHeader({
           onChange={onSortChange}
           buttonClassName="library-toolbar-button"
         />
-        {isAdmin && !library?.is_remote_emby && (
+        {isAdmin && (
           <>
             <button type="button" onClick={onScan} disabled={scanning} aria-busy={scanning} className="library-toolbar-button" title="立即扫描当前媒体库">
               {scanning ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}

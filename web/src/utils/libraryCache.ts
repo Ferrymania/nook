@@ -68,7 +68,7 @@ export function peekLibrary(id: string): Library | null {
 }
 
 // resolveLibrary 拿单个库信息：命中缓存直接返回；未命中走 /libraries/:id
-// 并回填缓存。远程 Emby 挂载库的详情接口同样返回 is_remote_emby，缓存可用。
+// 并回填缓存。
 export function resolveLibrary(id: string): Promise<Library> {
   const entry = byId.get(id)
   if (entry && fresh(entry.at, LIBRARY_TTL_MS)) return Promise.resolve(entry.data)

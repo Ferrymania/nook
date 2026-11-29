@@ -36,7 +36,6 @@ func (s *TelegramService) mediaStatus(ctx context.Context, libraries []model.Lib
 	}
 
 	// Read only identity fields. Artwork, descriptions, probe data and remote
-	// Emby mounts are not needed for local inventory counts.
 	var rows []telegramStatusMediaRow
 	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).
 		Select("id", "library_id", "series_id", "title", "original_name", "path",

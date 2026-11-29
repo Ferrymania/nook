@@ -4,7 +4,7 @@
   <img src="web/public/brand/logo-192.png" width="80" height="80" alt="Nook Logo" />
 </p>
 
-面向 NAS 与家庭影音场景的自托管媒体中心，统一管理本地媒体、网盘 STRM 和远程 Emby 媒体库。
+面向 NAS 与家庭影音场景的自托管媒体中心，统一管理本地媒体和网盘 STRM。
 
 [使用文档](https://github.com/Ferrymania/nook/wiki) · [版本记录](https://github.com/Ferrymania/nook/releases) · [问题反馈](https://github.com/Ferrymania/nook/issues) · [English](README_EN.md)
 
@@ -16,7 +16,7 @@
 | 刮削与整理 | TMDb、Bangumi 等元数据源，NFO、手动匹配与媒体规范命名整理 |
 | 播放 | 网页播放、HLS 转码、字幕、弹幕、继续观看与收藏 |
 | 第三方客户端 | 兼容 Emby/Jellyfin 客户端，使用 Nook 账号连接 |
-| 网盘与挂载 | OpenList（Token 认证）、115、WebDAV、STRM 同步与远程 Emby 挂载 |
+| 网盘与 STRM | OpenList（Token 认证）、115、WebDAV、STRM 同步 |
 | 管理 | 多用户权限、播放配置、任务队列、日志与系统设置 |
 
 ## 快速部署

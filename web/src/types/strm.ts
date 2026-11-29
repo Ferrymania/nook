@@ -1,16 +1,10 @@
 // STRM 管理相关类型定义（与后端 internal/model/strm.go 对应）。
-export type StrmProvider = 'cloud115' | 'openlist' | 'local' | 'emby_remote'
+export type StrmProvider = 'cloud115' | 'openlist' | 'local'
 
 export const STRM_PROVIDER_LABELS: Record<StrmProvider, string> = {
   cloud115: '115 网盘',
   openlist: 'OpenList',
   local: '本地目录',
-  emby_remote: 'Emby 远程挂载',
-}
-
-export type EmbyRemoteLine = {
-  name: string
-  url: string
 }
 
 export interface StrmAccount {
@@ -28,12 +22,7 @@ export interface StrmAccount {
   has_credential: boolean
   provider_label: string
   config_preview?: StrmAccountConfigPreview
-  /** 仅远程 Emby 挂载账号返回：播放流量是否经过 Nook 代理 */
-  proxy_play?: boolean
-  /** 仅远程 Emby 挂载账号返回：多线路配置 */
-  emby_lines?: EmbyRemoteLine[]
-  /** 当前优先使用的线路下标 */
-  emby_active_line?: number
+
 }
 
 export interface StrmAccountConfigPreview {

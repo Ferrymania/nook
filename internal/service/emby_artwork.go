@@ -11,15 +11,6 @@ import (
 
 // ImageURL returns artwork for a media/series/season item id.
 func (e *EmbyService) ImageURL(ctx context.Context, id, imageType string) (string, error) {
-	// 远程 Emby 条目：直接返回远程图片绝对地址，由 ImageProxy 拉取透传。
-	if e.remote != nil && IsEmbyRemoteID(id) {
-		mountID, remoteID, _ := DecodeEmbyRemoteID(id)
-		mount, acct, _ := e.remote.ResolveMount(ctx, mountID)
-		if mount == nil || acct == nil {
-			return "", nil
-		}
-		return e.remote.RemoteImageURL(ctx, acct, remoteID, imageType)
-	}
 	pick := func(primary, backdrop string) string {
 		switch strings.ToLower(imageType) {
 		case "backdrop", "art":
@@ -83,15 +74,11 @@ func (e *EmbyService) resolveVirtualArtwork(ctx context.Context, id, imageType s
 	return pick(series.PosterURL, series.BackdropURL), nil
 }
 
-// PersonImageURL resolves a person avatar from either a disguised remote ID
-// or a person display name captured from a remote item's People field.
+// PersonImageURL resolves a person avatar.
 func (e *EmbyService) PersonImageURL(ctx context.Context, idOrName, imageType, tag string) (string, error) {
 	idOrName = strings.TrimSpace(idOrName)
 	if idOrName == "" || e == nil {
 		return "", nil
-	}
-	if IsEmbyRemoteID(idOrName) {
-		return e.ImageURL(ctx, idOrName, imageType)
 	}
 	if personID, ok := parseTMDbPersonID(idOrName); ok && e.tmdb != nil {
 		profilePath := tmdbProfilePathFromTag(tag)
@@ -110,11 +97,6 @@ func (e *EmbyService) PersonImageURL(ctx context.Context, idOrName, imageType, t
 		}
 		if raw := e.tmdb.ProfileImageURL(profilePath); raw != "" {
 			e.rememberPersonImage(idOrName, profilePath)
-			return raw, nil
-		}
-	}
-	if e.remote != nil {
-		if raw, ok := e.remote.ResolveRemotePersonImageURL(ctx, idOrName, imageType); ok {
 			return raw, nil
 		}
 	}
@@ -150,11 +132,6 @@ func (e *EmbyService) ImageInfos(ctx context.Context, id string) []map[string]an
 		// ImageTag 让客户端判断自己缓存的图片是否还有效：远程条目的真实
 		// ImageTags 会随远端换图变化，拿不到时才退化为条目 ID（恒定值）。
 		tag := id
-		if e.remote != nil {
-			if remoteTag := e.remote.RemoteImageTagOfEncodedID(ctx, id, imageType); remoteTag != "" {
-				tag = remoteTag
-			}
-		}
 		out = append(out, map[string]any{
 			"ImageType":  imageType,
 			"ImageIndex": 0,

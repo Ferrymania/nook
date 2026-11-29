@@ -10,10 +10,8 @@ import (
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
-// SyncUserFavorite keeps favourite state in the local favourites table, keyed
-// by Nook user_id. Remote Emby mounts share one upstream account, so favourite
-// state is intentionally not proxied upstream.
-func SyncUserFavorite(ctx context.Context, repo *repository.Container, _ *EmbyRemoteService, userID, mediaID string, favorite bool) error {
+// SyncUserFavorite updates the favourite state for one user.
+func SyncUserFavorite(ctx context.Context, repo *repository.Container, userID, mediaID string, favorite bool) error {
 	if repo == nil || userID == "" || mediaID == "" {
 		return errors.New("missing favourite sync inputs")
 	}

@@ -14,12 +14,12 @@ func assertEmbyPlayedState(t *testing.T, item map[string]any, played bool, posit
 		t.Fatal("missing item")
 	}
 	data, ok := item["UserData"].(map[string]any)
-	count := int64(0)
+	count := 0
 	if played {
 		count = 1
 	}
-	if !ok || data["Played"] != played || remoteItemInt64(data, "PlayCount") != count ||
-		remoteItemInt64(data, "PlaybackPositionTicks") != position*10_000 || data["PlayedPercentage"] != percentage {
+	if !ok || data["Played"] != played || embyTestPayloadInt(data, "PlayCount") != count ||
+		embyTestPayloadInt(data, "PlaybackPositionTicks") != int(position)*10_000 || data["PlayedPercentage"] != percentage {
 		t.Fatalf("want played=%t position=%d percentage=%v, got %#v", played, position, percentage, item["UserData"])
 	}
 }
@@ -270,7 +270,6 @@ func TestEmbyMediaUserDataDoesNotMutateSharedMetadata(t *testing.T) {
 	}
 	shared := []map[string]any{
 		{"Id": "shared", "Type": "Movie", "RunTimeTicks": float64(10_000_000_000), "UserData": map[string]any{"Played": false, "IsFavorite": true, "Custom": "keep"}},
-		{"Id": EncodeEmbyRemoteID("mount", "episode"), "Type": "Episode", "UserData": map[string]any{"Played": true, "PlayCount": 42}},
 		{"Id": "series", "Type": "Series", "UserData": map[string]any{"UnplayedItemCount": 12}},
 	}
 	before, _ := json.Marshal(shared)
@@ -299,7 +298,7 @@ func TestEmbyMediaUserDataDoesNotMutateSharedMetadata(t *testing.T) {
 		rest, _ := json.Marshal(results[i][1:])
 		want, _ := json.Marshal(shared[1:])
 		if string(rest) != string(want) {
-			t.Fatal("remote or folder payload changed")
+			t.Fatal("folder payload changed")
 		}
 	}
 	after, _ := json.Marshal(shared)

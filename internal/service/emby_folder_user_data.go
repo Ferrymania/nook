@@ -38,7 +38,7 @@ func (e *EmbyService) withFolderUserData(ctx context.Context, userID string, ite
 	for _, item := range items {
 		id, _ := item["Id"].(string)
 		kind, _ := item["Type"].(string)
-		if id == "" || IsEmbyRemoteID(id) || (kind != "Series" && kind != "Season") {
+		if id == "" || (kind != "Series" && kind != "Season") {
 			continue
 		}
 		seriesID := id
@@ -134,7 +134,7 @@ func (e *EmbyService) withFolderUserData(ctx context.Context, userID string, ite
 		if kind == "Season" {
 			seriesID, _ = item["SeriesId"].(string)
 		}
-		if !wanted[seriesID] || IsEmbyRemoteID(id) || (kind != "Series" && kind != "Season") {
+		if !wanted[seriesID] || (kind != "Series" && kind != "Season") {
 			continue
 		}
 		total, played := len(episodes[id]), 0

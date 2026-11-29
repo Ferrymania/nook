@@ -210,7 +210,7 @@ func historyStatsBreakdowns(ctx context.Context, svc *service.Container, userID 
 		media := mediaByID[r.MediaID]
 		var key string
 		if media == nil {
-			// 媒体记录已删除（含 Emby 远程缓存失效）：计入 "other" 桶而非丢弃，
+			// 媒体记录不可用：计入 "other" 桶而非丢弃，
 			// 这样类型分布总数才能与播放历史总数吻合。
 			key = "other"
 		} else {
@@ -247,37 +247,12 @@ func historyStatsBreakdowns(ctx context.Context, svc *service.Container, userID 
 		if len(recent) >= historyStatsRecentLimit {
 			break
 		}
-		entry := map[string]any{"history": r}
-		if media := mediaByID[r.MediaID]; media != nil {
-			// 可见性检查：隐藏库或受档案限制的媒体不进入最近记录（visibility leak fix）。
-			if !visibility.Allows(media) {
-				continue
-			}
-			entry["media"] = media
-		} else if svc.EmbyRemote != nil && service.IsEmbyRemoteID(r.MediaID) {
-			// 尝试从 Emby 远端补全媒体详情，与 historyContinueHandler 保持相同策略。
-			mountID, remoteID, _ := service.DecodeEmbyRemoteID(r.MediaID)
-			mount, acct, resolveErr := svc.EmbyRemote.ResolveMount(ctx, mountID)
-			if resolveErr == nil && mount != nil && acct != nil {
-				remoteMedia, detailErr := svc.EmbyRemote.RemoteMediaDetail(ctx, mount, acct, remoteID)
-				if detailErr == nil && remoteMedia != nil {
-					if !visibility.Allows(remoteMedia) {
-						continue
-					}
-					entry["media"] = *remoteMedia
-				} else {
-					// 无法获取 Emby 媒体详情，跳过此条记录。
-					continue
-				}
-			} else {
-				// 挂载不可用，跳过。
-				continue
-			}
-		} else {
-			// 媒体记录不存在且无法 Emby 补全，跳过。
+
+		media := mediaByID[r.MediaID]
+		if media == nil || !visibility.Allows(media) {
 			continue
 		}
-		recent = append(recent, entry)
+		recent = append(recent, map[string]any{"history": r, "media": media})
 	}
 
 	return daily, byType, recent
@@ -297,7 +272,7 @@ func historyContinueHandler(svc *service.Container) gin.HandlerFunc {
 		localIDs := svc.Repo.DB.Model(&model.Media{}).Select("id")
 		if err := svc.Repo.DB.WithContext(c.Request.Context()).
 			Where("user_id = ? AND completed = ?", userID, false).
-			Where("media_id IN (?) OR media_id LIKE ?", localIDs, service.EmbyRemoteIDPrefix+"%").
+			Where("media_id IN (?)", localIDs).
 			Order("watched_at desc").
 			Limit(limit * 4).
 			Find(&rows).Error; err != nil {
@@ -342,25 +317,6 @@ func historyContinueHandler(svc *service.Container) gin.HandlerFunc {
 				continue
 			}
 
-			if svc.EmbyRemote != nil && service.IsEmbyRemoteID(r.MediaID) {
-				mountID, remoteID, _ := service.DecodeEmbyRemoteID(r.MediaID)
-				mount, acct, resolveErr := svc.EmbyRemote.ResolveMount(c.Request.Context(), mountID)
-				if resolveErr == nil && mount != nil && acct != nil {
-					remoteMedia, detailErr := svc.EmbyRemote.RemoteMediaDetail(c.Request.Context(), mount, acct, remoteID)
-					if detailErr == nil && remoteMedia != nil {
-						if mediaVisibleForRequest(c, svc, remoteMedia) {
-							out = append(out, gin.H{
-								"history": r,
-								"media":   *remoteMedia,
-							})
-						}
-						continue
-					}
-				}
-			}
-
-			// Hide missing media without deleting watch state. Remote timeouts
-			// must not erase a user's progress either.
 		}
 		c.JSON(http.StatusOK, out)
 	}

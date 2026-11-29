@@ -1,4 +1,3 @@
-import { isRemoteEmbyID } from '../utils/remoteEmby'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, Play } from 'lucide-react'
 
@@ -106,7 +105,7 @@ export function LibrarySeriesDetailHeader({
             )}
           </div>
 
-          {isAdmin && allEpisodes.length > 0 && !isRemoteEmbyID(series.rep.id) && (
+          {isAdmin && allEpisodes.length > 0 && (
             <MediaManagementPanel
               scope={`整剧 · ${expandSeriesMediaVersions(allEpisodes).length} 个媒体`}
               busy={seriesToolBusy}

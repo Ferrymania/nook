@@ -41,7 +41,6 @@ type Container struct {
 	StrmUpload     *StrmUploadTaskRepository
 	StrmDirCache   *StrmDirCacheRepository
 	ScrapeTask     *ScrapeTaskRepository
-	EmbyMount      *EmbyMountRepository
 
 	TelegramCloudDownload *TelegramCloudDownloadRepository
 }
@@ -74,7 +73,6 @@ func New(db *gorm.DB) *Container {
 		StrmUpload:     &StrmUploadTaskRepository{db: db},
 		StrmDirCache:   &StrmDirCacheRepository{db: db},
 		ScrapeTask:     &ScrapeTaskRepository{db: db},
-		EmbyMount:      &EmbyMountRepository{db: db},
 
 		TelegramCloudDownload: &TelegramCloudDownloadRepository{db: db},
 	}

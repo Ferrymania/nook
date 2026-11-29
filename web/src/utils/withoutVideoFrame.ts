@@ -1,6 +1,6 @@
 /**
  * JASSUB probes color space with `new VideoFrame(video)` during construct.
- * Direct-play 302s to a CDN / remote Emby taint <video>, and Chrome throws
+ * Direct-play 302s to a CDN taint <video>, and Chrome throws
  * SecurityError. Overlay rendering uses requestVideoFrameCallback metadata,
  * not pixels, so hide VideoFrame for the sync constructor call.
  *

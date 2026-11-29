@@ -257,7 +257,7 @@ func TestEmbyFolderCountsRespectVisibilitySpecialsAndDeletedMedia(t *testing.T) 
 	}
 }
 
-func TestEmbyFolderCountsDoNotMutateSharedPayloadsOrRemoteItems(t *testing.T) {
+func TestEmbyFolderCountsDoNotMutateSharedPayloads(t *testing.T) {
 	t.Parallel()
 
 	svc := newTestEmbyService(t)
@@ -268,11 +268,10 @@ func TestEmbyFolderCountsDoNotMutateSharedPayloadsOrRemoteItems(t *testing.T) {
 	}
 	shared := []map[string]any{
 		{"Id": "shared-show", "Type": "Series", "ParentId": libID, "UserData": map[string]any{"IsFavorite": true}},
-		{"Id": EncodeEmbyRemoteID("mount", "show"), "Type": "Series", "UserData": map[string]any{"UnplayedItemCount": 42}},
 		{"Id": "movie", "Type": "Movie", "UserData": emptyUserData()},
 		{"Id": "shared-ep", "Type": "Episode", "UserData": emptyUserData()},
 	}
-	for _, item := range shared[2:] {
+	for _, item := range shared[1:] {
 		setEmbyGenres(item, nil)
 	}
 	before, _ := json.Marshal(shared)
@@ -301,7 +300,7 @@ func TestEmbyFolderCountsDoNotMutateSharedPayloadsOrRemoteItems(t *testing.T) {
 		otherBefore, _ := json.Marshal(shared[1:])
 		otherAfter, _ := json.Marshal(items[1:])
 		if string(otherBefore) != string(otherAfter) {
-			t.Error("remote, movie or episode payload changed")
+			t.Error("movie or episode payload changed")
 		}
 	}
 	after, _ := json.Marshal(shared)

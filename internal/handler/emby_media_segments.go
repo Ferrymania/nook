@@ -36,7 +36,7 @@ const embyTicksPerMillisecond int64 = 10_000
 
 func embyMediaSegmentsHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 未知条目、虚拟剧集/季、远程 Emby 挂载、以及当前不可见的内容一律返回
+		// 未知条目、虚拟剧集/季，以及当前不可见的内容一律返回
 		// 空结果而不是 404：客户端会把 404 判成「条目损坏」（同 emby_routes.go
 		// 里 AdditionalParts 的说明），而「没有可跳过的片段」本来就是个合法状态。
 		empty := gin.H{"Items": []any{}, "TotalRecordCount": 0}
@@ -45,11 +45,6 @@ func embyMediaSegmentsHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		id := c.Param("id")
-		// 远程 Emby 挂载的条目是上游库的投影，本地没有可查询的外部 ID 关联。
-		if service.IsEmbyRemoteID(id) {
-			c.JSON(http.StatusOK, empty)
-			return
-		}
 		m, err := svc.Repo.Media.FindByID(c.Request.Context(), id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusOK, empty)

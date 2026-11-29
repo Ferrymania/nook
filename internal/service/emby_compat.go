@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/Ferrymania/nook/internal/config"
-	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
@@ -50,7 +49,6 @@ type EmbyService struct {
 	repo     *repository.Container
 	cache    *RuntimeCacheService
 	subtitle *SubtitleService
-	remote   *EmbyRemoteService // 远程 Emby 联邦聚合（可为 nil：未启用）
 
 	virtualMu      sync.RWMutex
 	virtualSeries  map[string]embySeriesCacheEntry
@@ -84,14 +82,6 @@ type EmbyService struct {
 // NewEmbyService is the constructor.
 func NewEmbyService(cfg *config.Config, log *zap.Logger, repo *repository.Container) *EmbyService {
 	return &EmbyService{cfg: cfg, log: log, repo: repo}
-}
-
-// SetEmbyRemote 注入远程 Emby 联邦聚合服务（nil 表示未启用）。
-func (e *EmbyService) SetEmbyRemote(remote *EmbyRemoteService) *EmbyService {
-	if e != nil {
-		e.remote = remote
-	}
-	return e
 }
 
 // SetDiscovery 注入发现类查询服务（NextUp / Similar / Genres）。
@@ -205,8 +195,7 @@ type embyPeopleCacheEntry struct {
 
 // Items paginates media in Emby's hierarchy. Episodic libraries are exposed as
 // Series -> Season -> Episode so Infuse/Vidhub/SenPlayer stop treating every
-// episode as a separate movie card. 带 embyremote~ 前缀的 ParentID / 搜索自动
-// 路由到远程 Emby（联邦聚合，远程数据不落库）。
+// episode as a separate movie card.
 func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	ctx = WithContentRatingPolicy(ctx, e.mediaVisibility(ctx, p.UserID).ContentRatingPolicy)
 	out, err := e.items(ctx, p)
@@ -234,39 +223,6 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	}
 	if len(p.IncludeItemTypes) > 0 && !containsSupportedEmbyItemType(p.IncludeItemTypes) {
 		return emptyItemsEnvelope(p.StartIndex), nil
-	}
-
-	if e.remote != nil {
-		// 远程目录浏览：ParentId 带远程前缀 → 完整转发给远程 Emby 承接分页。
-		if IsEmbyRemoteID(p.ParentID) {
-			if containsEmbyFilter(p.Filters, "IsFavorite") {
-				return e.favoriteItems(ctx, p)
-			}
-			// 继续观看必须走 Nook 本地 PlaybackHistory，不能转发到远程共用账号。
-			if containsEmbyFilter(p.Filters, "IsResumable") {
-				return e.resumableItems(ctx, p)
-			}
-			mountID, _, _ := DecodeEmbyRemoteID(p.ParentID)
-			mount, acct, _ := e.remote.ResolveMount(ctx, mountID)
-			if mount == nil || acct == nil {
-				return emptyItemsEnvelope(p.StartIndex), nil
-			}
-			if !EmbyMountLibraryAllowed(e.mediaVisibility(ctx, p.UserID), mount) {
-				return emptyItemsEnvelope(p.StartIndex), nil
-			}
-			out, err := e.remote.RemoteItems(ctx, mount, acct, p)
-			if err != nil {
-				return nil, err
-			}
-			if err := e.mergeRemoteUserData(ctx, p.UserID, out); err != nil {
-				return nil, err
-			}
-			return out, nil
-		}
-		// 全局搜索：无 ParentId 且带搜索词 → 聚合本地 + 全部远程。
-		if p.ParentID == "" && p.SearchTerm != "" {
-			return e.aggregatedSearch(ctx, p)
-		}
 	}
 
 	if containsEmbyFilter(p.Filters, "IsResumable") {
@@ -362,135 +318,4 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		}
 	}
 	return e.mediaItems(ctx, p)
-}
-
-// aggregatedSearch 把本地媒体库与全部启用的远程 Emby 的搜索结果合并为一个
-// 分页载荷。本地结果保持原有分页语义，远程各自取一页（Limit 同款）后按
-// SortBy 做稳定排序切片。
-func (e *EmbyService) aggregatedSearch(ctx context.Context, p ItemsParams) (map[string]any, error) {
-	local, err := e.mediaItems(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	type remoteReply struct {
-		acct     *model.StrmAccount
-		envelope map[string]any
-	}
-	mounts, aerr := e.remote.ListMounts(ctx)
-	replies := make([]*remoteReply, 0, len(mounts))
-	if aerr == nil {
-		type mountSearchJob struct {
-			idx   int
-			mount *model.EmbyMount
-			acct  *model.StrmAccount
-		}
-		jobs := make([]*mountSearchJob, 0, len(mounts))
-		for i := range mounts {
-			m := mounts[i]
-			if !m.Enabled {
-				continue
-			}
-			if !EmbyMountLibraryAllowed(e.mediaVisibility(ctx, p.UserID), &m) {
-				continue
-			}
-			acct := e.remote.AccountByID(ctx, m.AccountID)
-			if acct == nil {
-				continue
-			}
-			// idx 使用 jobs 内的序号（而非 mounts 下标）：fetched 按
-			// len(jobs) 分配，必须与 jobs 下标对齐，否则越界 panic。
-			jobs = append(jobs, &mountSearchJob{idx: len(jobs), mount: &mounts[i], acct: acct})
-		}
-		// 并发搜索各挂载（限并发 + 单挂载超时）：串行时每挂载最多
-		// 15s×线路数，多挂载下首屏延迟被成倍放大。结果按挂载顺序合并。
-		sem := make(chan struct{}, 4)
-		var wg sync.WaitGroup
-		fetched := make([]*remoteReply, len(jobs))
-		for _, job := range jobs {
-			wg.Add(1)
-			go func(job *mountSearchJob) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				defer cancel()
-				sp := p
-				// 远程只取首页：此前每个远程各自按 StartIndex 分页，拼接后
-				// 又被 sliceSearchItems 再切一次——分页被二次偏移，远程结果
-				// 首屏不可见、翻页错位。合并后由 sliceSearchItems 单点分页。
-				sp.StartIndex = 0
-				sp.ParentID = "" // RemoteSearchMount 内部设 ParentId
-				remote, rerr := e.remote.RemoteSearchMount(sctx, job.mount, job.acct, sp)
-				if rerr != nil {
-					if e.log != nil {
-						e.log.Warn("remote emby search failed",
-							zap.String("account", job.acct.Name), zap.Error(rerr))
-					}
-					return
-				}
-				fetched[job.idx] = &remoteReply{acct: job.acct, envelope: remote}
-			}(job)
-		}
-		wg.Wait()
-		for _, r := range fetched {
-			if r != nil {
-				replies = append(replies, r)
-			}
-		}
-	}
-	items := make([]any, 0, len(localItemsAsAny(local))+len(replies)*p.Limit)
-	items = append(items, localItemsAsAny(local)...)
-	for _, reply := range replies {
-		if err := e.mergeRemoteUserData(ctx, p.UserID, reply.envelope); err != nil {
-			return nil, err
-		}
-		items = append(items, remoteItemsAsAny(reply.envelope)...)
-	}
-	return sliceSearchItems(items, p), nil
-}
-
-// remoteItemsAsAny 提取远程载荷的 Items 列表（兼容 []any 与 []map 形态）。
-func remoteItemsAsAny(envelope map[string]any) []any {
-	if envelope == nil {
-		return nil
-	}
-	if raw, ok := envelope["Items"].([]any); ok {
-		return raw
-	}
-	if rawMap, ok := envelope["Items"].([]map[string]any); ok {
-		converted := make([]any, 0, len(rawMap))
-		for _, m := range rawMap {
-			converted = append(converted, any(m))
-		}
-		return converted
-	}
-	return nil
-}
-
-func localItemsAsAny(envelope map[string]any) []any {
-	if envelope == nil {
-		return nil
-	}
-	if raw, ok := envelope["Items"].([]any); ok {
-		return raw
-	}
-	if raw, ok := envelope["Items"].([]map[string]any); ok {
-		converted := make([]any, 0, len(raw))
-		for _, m := range raw {
-			converted = append(converted, any(m))
-		}
-		return converted
-	}
-	return nil
-}
-
-// sliceSearchItems 对合并结果按请求排序做简单归类后分页。远程返回已按远程
-// 排序规则排好，这里保持稳定顺序，只做首/尾切片，避免过度重排造成分页跳动。
-func sliceSearchItems(items []any, p ItemsParams) map[string]any {
-	total := len(items)
-	if p.StartIndex >= total {
-		return map[string]any{"Items": []any{}, "TotalRecordCount": total, "StartIndex": p.StartIndex}
-	}
-	end := minInt(p.StartIndex+p.Limit, total)
-	return map[string]any{"Items": items[p.StartIndex:end], "TotalRecordCount": total, "StartIndex": p.StartIndex}
 }

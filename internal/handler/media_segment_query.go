@@ -20,7 +20,7 @@ func queryMediaSegmentsHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		// This operation only applies to a concrete local media record. In
-		// particular, do not contact a remote Emby mount or probe a video file.
+		// particular, do not probe the video file.
 		m, err := svc.Repo.Media.FindByID(c.Request.Context(), c.Param("id"))
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "媒体不存在或不可访问，请进入具体影片或单集后查询"})

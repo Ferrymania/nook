@@ -84,8 +84,6 @@ func (p *ImageProxy) remoteImageCachePathsForValidated(raw string) (string, stri
 	return p.remoteImageCachePathsInPool(raw, imageOriginalCacheSubdir)
 }
 
-// remoteImageCachePathsInPool 生成某个池内的缓存路径。池决定清理策略：
-// 原图池小配额 + 短保留，成品池（挂载 Emby 按尺寸产出的图）长期保留。
 func (p *ImageProxy) remoteImageCachePathsInPool(raw, pool string) (string, string, string) {
 	sum := sha256.Sum256([]byte(imageCacheKeyURL(raw)))
 	key := hex.EncodeToString(sum[:])
@@ -93,9 +91,7 @@ func (p *ImageProxy) remoteImageCachePathsInPool(raw, pool string) (string, stri
 	return key, cachePath, cachePath + ".fail"
 }
 
-// remoteImageCachePathsEveryPool 返回同一个地址在所有池中的缓存路径。调用方
-// 只知道原始 URL，无法判断它是原图还是挂载 Emby 按尺寸返回的成品，因此清理
-// 类操作（refresh/retry）需要两个池都试一遍。
+// Include both the original cache and any files left in the retired rendition cache.
 func (p *ImageProxy) remoteImageCachePathsEveryPool(raw string) [][3]string {
 	pools := []string{imageOriginalCacheSubdir, imageRenditionCacheSubdir}
 	out := make([][3]string, 0, len(pools))
