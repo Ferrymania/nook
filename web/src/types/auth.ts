@@ -34,7 +34,6 @@ export interface UserPermission {
   user_id: string
   can_view_dashboard: boolean
   can_play_media: boolean
-  can_cast: boolean
   can_external_player: boolean
   can_favorite: boolean
   can_view_history: boolean
@@ -47,7 +46,6 @@ export interface UserPermission {
   can_manage_sites: boolean
   can_use_ai_assistant: boolean
   can_manage_users: boolean
-  can_manage_files: boolean
   can_manage_strm: boolean
   can_access_settings: boolean
   created_at: string
