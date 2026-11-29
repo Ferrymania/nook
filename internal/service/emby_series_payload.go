@@ -45,7 +45,7 @@ func (e *EmbyService) seriesPayload(group embySeriesGroup) map[string]any {
 		item["PrimaryImageTag"] = imageTags["Primary"]
 	}
 	if premiered, ok := embyPremiereDate(group.ReleaseDate); ok {
-		item["PremiereDate"] = premiered
+		item["PremiereDate"] = premiered.Format(embyPremiereDateLayout)
 	}
 	return item
 }

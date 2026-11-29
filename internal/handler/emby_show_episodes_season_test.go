@@ -169,6 +169,50 @@ func fetchEpisodeIDs(t *testing.T, router *gin.Engine, secret, path string) ([]s
 	return ids, total
 }
 
+func TestEmbyItemDetailsUseEmbyPremiereDateFormat(t *testing.T) {
+	router, secret, seriesID := embySeriesRouter(t, []model.Media{
+		{
+			Base:        model.Base{ID: "dated-episode"},
+			Title:       "Test Show",
+			Path:        "/media/tv/Test Show/Season 01/Test Show - S01E01.mkv",
+			SeasonNum:   1,
+			EpisodeNum:  1,
+			ReleaseDate: "2025-06-06",
+		},
+		{
+			Base:       model.Base{ID: "undated-episode"},
+			Title:      "Test Show",
+			Path:       "/media/tv/Test Show/Season 01/Test Show - S01E02.mkv",
+			SeasonNum:  1,
+			EpisodeNum: 2,
+		},
+	})
+
+	for _, tc := range []struct {
+		path string
+		date string
+	}{
+		{"/emby/Items/dated-episode", `"2025-06-06T00:00:00.0000000Z"`},
+		{"/emby/Users/user-1/Items/" + seriesID, `"2025-06-06T00:00:00.0000000Z"`},
+		{"/emby/Items/undated-episode", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("X-Emby-Token", signedTestToken(t, secret))
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", tc.path, res.Code, res.Body.String())
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s: decode item: %v", tc.path, err)
+		}
+		if got := string(payload["PremiereDate"]); got != tc.date {
+			t.Errorf("%s PremiereDate = %q, want %q", tc.path, got, tc.date)
+		}
+	}
+}
+
 // TestEmbyShowEpisodesHonoursSeasonQueryParam is the client-facing regression
 // test: Emby clients scope episodes with ?Season=<index> (not only SeasonId), and
 // the endpoint used to ignore it and return every season of the series.
