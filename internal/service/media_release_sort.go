@@ -44,6 +44,9 @@ func embyMediaReleaseSortTime(media model.Media) time.Time {
 	return media.CreatedAt
 }
 
+// Emby keeps seven fractional digits in its date-time responses, including midnight.
+const embyPremiereDateLayout = "2006-01-02T15:04:05.0000000Z"
+
 func embyPremiereDate(value string) (time.Time, bool) {
 	value = normalizeReleaseDate(value)
 	if value == "" {

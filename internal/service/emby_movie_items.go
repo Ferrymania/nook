@@ -214,6 +214,9 @@ func embyPayloadReleaseSortTime(item map[string]any) time.Time {
 	if v, ok := item["PremiereDate"].(time.Time); ok {
 		return v
 	}
+	if v, ok := parseEmbyRemoteDate(remoteItemString(item, "PremiereDate")); ok {
+		return v
+	}
 	if year, ok := item["ProductionYear"].(int); ok && year > 0 {
 		return time.Date(year, time.December, 31, 0, 0, 0, 0, time.UTC)
 	}

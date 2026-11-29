@@ -848,7 +848,7 @@ func (e *EmbyService) itemPayload(ctx context.Context, m *model.Media, fav bool,
 		}
 	}
 	if premiered, ok := embyPremiereDate(m.ReleaseDate); ok {
-		item["PremiereDate"] = premiered
+		item["PremiereDate"] = premiered.Format(embyPremiereDateLayout)
 	}
 	if includePeople {
 		item["People"] = e.resolveMediaPeople(ctx, m)
