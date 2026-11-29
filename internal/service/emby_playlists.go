@@ -91,6 +91,7 @@ func (e *EmbyService) PlaylistItems(ctx context.Context, id string, p ItemsParam
 		return nil, err
 	}
 	items := make([]map[string]any, 0, len(detail.Entries))
+	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	for _, entry := range detail.Entries {
 		if p.SearchTerm != "" && !strings.Contains(strings.ToLower(entry.Media.Title), strings.ToLower(p.SearchTerm)) {
 			continue
@@ -99,7 +100,7 @@ func (e *EmbyService) PlaylistItems(ctx context.Context, id string, p ItemsParam
 		if err != nil {
 			return nil, err
 		}
-		if item == nil {
+		if item == nil || !providerIDs.matchesItem(item) {
 			continue
 		}
 		kind, _ := item["Type"].(string)

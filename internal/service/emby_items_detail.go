@@ -360,6 +360,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 		return emptyItemsEnvelope(p.StartIndex), nil
 	}
 
+	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	var favs []model.Favorite
 	if err := e.repo.DB.WithContext(ctx).
 		Where("user_id = ?", p.UserID).
@@ -381,7 +382,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 	if len(localIDs) > 0 {
 		var medias []model.Media
 		q := e.repo.DB.WithContext(ctx).Where("id IN ?", localIDs)
-		q = e.applyUserMediaVisibility(ctx, q, p.UserID)
+		q = providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID))
 		if err := q.Find(&medias).Error; err != nil {
 			return nil, err
 		}
@@ -415,7 +416,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 			continue
 		}
 		item, err := e.remote.RemoteItem(ctx, mount, acct, remoteID)
-		if err != nil || item == nil {
+		if err != nil || item == nil || !providerIDs.matchesItem(item) {
 			continue
 		}
 		if !favoriteMatchesParent(ctx, e, p.ParentID, fav.MediaID, "", "", item) {
@@ -521,6 +522,7 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 		return map[string]any{"Items": []any{}, "TotalRecordCount": int64(0), "StartIndex": p.StartIndex}, nil
 	}
 
+	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	// 历史记录限行：此前无上限全量加载，远程条目多时既拖慢 SQL 也放大
 	// 下面的远程详情请求量。
 	var hist []model.PlaybackHistory
@@ -565,7 +567,7 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	if len(localIDs) > 0 {
 		var medias []model.Media
 		q := e.repo.DB.WithContext(ctx).Where("id IN ?", localIDs)
-		q = e.applyUserMediaVisibility(ctx, q, p.UserID)
+		q = providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID))
 		if err := q.Find(&medias).Error; err != nil {
 			return nil, err
 		}
@@ -579,6 +581,9 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	// 总数用候选行数（本地过滤后 + 远程候选），对继续观看行的翻页语义
 	// 足够准确。
 	needed := p.StartIndex + p.Limit
+	if providerIDs != nil {
+		needed = len(hist)
+	}
 	slots := make([]resumeSlot, 0, len(hist))
 	localTotal, remoteTotal := 0, 0
 	for _, h := range hist {
@@ -637,7 +642,7 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 			f.done = true
 			item := f.item
 			f.item = nil
-			if item == nil {
+			if item == nil || !providerIDs.matchesItem(item) {
 				continue
 			}
 			if p.ParentID != "" {
@@ -661,6 +666,9 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	}
 
 	total := int64(localTotal + remoteTotal)
+	if providerIDs != nil {
+		total = int64(len(items))
+	}
 	if p.StartIndex >= len(items) {
 		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": total, "StartIndex": p.StartIndex}, nil
 	}
@@ -813,10 +821,7 @@ func (e *EmbyService) itemPayload(ctx context.Context, m *model.Media, fav bool,
 		"ImageTags":         imageTags,
 		"BackdropImageTags": backdropTags,
 		"People":            []map[string]any{},
-		"ProviderIds": map[string]string{
-			"Tmdb":    intToStr(m.TMDbID),
-			"Bangumi": intToStr(m.BangumiID),
-		},
+		"ProviderIds":       embyMediaProviderIDs(m),
 		"UserData": map[string]any{
 			"PlaybackPositionTicks": posMs * 10_000,
 			"PlayCount":             0,

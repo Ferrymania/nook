@@ -31,18 +31,19 @@ func parseEmbyItemsParams(c *gin.Context) service.ItemsParams {
 		return out
 	}
 	return service.ItemsParams{
-		UserID:           uid,
-		ParentID:         firstQueryValue(c, "ParentId", "parentId", "parentid"),
-		IDs:              splitOpt(firstQueryValue(c, "Ids", "ids")),
-		SearchTerm:       firstQueryValue(c, "SearchTerm", "searchTerm", "searchterm"),
-		IncludeItemTypes: splitOpt(firstQueryValue(c, "IncludeItemTypes", "includeItemTypes", "includeitemtypes")),
-		Filters:          splitOpt(firstQueryValue(c, "Filters", "filters")),
-		Recursive:        strings.EqualFold(firstQueryValue(c, "Recursive", "recursive"), "true"),
-		SortBy:           firstQueryValue(c, "SortBy", "sortBy", "sortby"),
-		SortOrder:        firstQueryValue(c, "SortOrder", "sortOrder", "sortorder"),
-		Limit:            limit,
-		StartIndex:       offset,
-		SeasonIndex:      parseEmbySeasonIndexQuery(c),
+		UserID:              uid,
+		ParentID:            firstQueryValue(c, "ParentId", "parentId", "parentid"),
+		IDs:                 splitOpt(firstQueryValue(c, "Ids", "ids")),
+		SearchTerm:          firstQueryValue(c, "SearchTerm", "searchTerm", "searchterm"),
+		AnyProviderIDEquals: firstQueryValue(c, "AnyProviderIdEquals", "anyProviderIdEquals", "anyprovideridequals"),
+		IncludeItemTypes:    splitOpt(firstQueryValue(c, "IncludeItemTypes", "includeItemTypes", "includeitemtypes")),
+		Filters:             splitOpt(firstQueryValue(c, "Filters", "filters")),
+		Recursive:           strings.EqualFold(firstQueryValue(c, "Recursive", "recursive"), "true"),
+		SortBy:              firstQueryValue(c, "SortBy", "sortBy", "sortby"),
+		SortOrder:           firstQueryValue(c, "SortOrder", "sortOrder", "sortorder"),
+		Limit:               limit,
+		StartIndex:          offset,
+		SeasonIndex:         parseEmbySeasonIndexQuery(c),
 	}
 }
 

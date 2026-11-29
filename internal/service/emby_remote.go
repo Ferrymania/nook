@@ -864,6 +864,9 @@ func (r *EmbyRemoteService) RemoteItems(ctx context.Context, mount *model.EmbyMo
 	if p.SearchTerm != "" {
 		q.Set("SearchTerm", p.SearchTerm)
 	}
+	if p.AnyProviderIDEquals != "" {
+		q.Set("AnyProviderIdEquals", p.AnyProviderIDEquals)
+	}
 	if p.Recursive {
 		q.Set("Recursive", "true")
 	}
@@ -902,6 +905,9 @@ func (r *EmbyRemoteService) RemoteSearchMount(ctx context.Context, mount *model.
 	q.Set("ParentId", mount.RemoteViewID)
 	q.Set("Recursive", "true")
 	q.Set("SearchTerm", p.SearchTerm)
+	if p.AnyProviderIDEquals != "" {
+		q.Set("AnyProviderIdEquals", p.AnyProviderIDEquals)
+	}
 	q.Set("UserId", r.remoteUserID(cfg))
 	q.Set("Limit", strconv.Itoa(p.Limit))
 	q.Set("StartIndex", strconv.Itoa(p.StartIndex))
