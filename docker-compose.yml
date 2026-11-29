@@ -1,6 +1,5 @@
 # Nook 新安装模板：自动启动 Nook + PostgreSQL 18。
 # 已有独立 PostgreSQL 时，请使用 docker-compose.external-postgres.yml。
-# 已用 PostgreSQL 16/17 的部署请继续使用原 Compose；迁移数据库至 18 后再切换。
 #
 # 启动：
 #   docker compose up -d
