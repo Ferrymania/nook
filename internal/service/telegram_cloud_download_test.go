@@ -19,8 +19,11 @@ import (
 
 const testED2K = "ed2k://|file|Movie 01.mkv|123|01234567890123456789012345678901|/"
 const testED2KSecond = "ed2k://|file|Movie 02.mkv|456|11234567890123456789012345678901|/"
-const testED2KThird = "ed2k://|file|Movie 03.mkv|789|21234567890123456789012345678901|/"
-const rejectedMagnet = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789"
+const testMagnet = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=Movie%2001.mkv&tr=https%3A%2F%2Ftracker.example"
+const testMagnetBase32 = "magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J"
+const testMagnetSecond = "magnet:?xt=urn:btih:1123456789012345678901234567890123456789"
+const testMagnetSecondBase32 = "magnet:?xt=urn:btih:cerukz4jaerukz4jaerukz4jaerukz4j"
+const rejectedMagnet = "magnet:?xt=urn:btih:invalid"
 
 func TestTelegramCloudDownloadLinks(t *testing.T) {
 	withRootHash := strings.TrimSuffix(testED2K, "/") + "h=SQ7LUTYUSMDBP2TVE2M7T6VUBLU324KF|/"
@@ -33,8 +36,15 @@ func TestTelegramCloudDownloadLinks(t *testing.T) {
 		{withRootHash, []string{withRootHash}},
 		{withSources, []string{withSources}},
 		{"\r\n" + testED2K + "\r\n\r\n" + withSources + "\n " + testED2KSecond, []string{testED2K, testED2KSecond}},
+		{testMagnetBase32, []string{testMagnetBase32}},
+		{testMagnet + "\n" + strings.ToUpper(testMagnetBase32[:7]) + testMagnetBase32[7:] + "\n" + testED2K, []string{testMagnet, testED2K}},
+		{testMagnetSecond + "&xt=urn:btmh:1220" + strings.Repeat("a", 64), []string{testMagnetSecond + "&xt=urn:btmh:1220" + strings.Repeat("a", 64)}},
 		{"\r\n ", nil},
 		{rejectedMagnet, nil},
+		{"magnet:?dn=Movie", nil},
+		{testMagnet + "&dn=%XX", nil},
+		{testMagnet + " " + testMagnetSecond, nil},
+		{testMagnetBase32 + "&xt=urn:btih:1123456789012345678901234567890123456789", nil},
 		{testED2K + " " + testED2K, nil},
 		{"https://example.org/file.mkv", nil},
 		{"ed2k://|server|192.0.2.1|4661|/", nil},
@@ -154,8 +164,8 @@ func TestTelegramCloudDownloadStopsAfterStaging(t *testing.T) {
 	magnet.Message.MessageID = 149
 	f.bot.handleUpdate(ctx, token, magnet)
 	calls = f.snapshot()
-	if len(calls) != 2 || !strings.Contains(calls[1].Payload["text"].(string), "ED2K 文件链接格式无效") || calls[1].Payload["reply_markup"] != nil {
-		t.Fatalf("magnet should get only the ED2K usage reply, calls = %+v", calls)
+	if len(calls) != 2 || !strings.Contains(calls[1].Payload["text"].(string), "链接格式无效") || calls[1].Payload["reply_markup"] != nil {
+		t.Fatalf("malformed magnet should get only the validation reply, calls = %+v", calls)
 	}
 	f.bot.handleUpdate(ctx, token, message)
 	f.bot.handleUpdate(ctx, token, message)
@@ -316,15 +326,15 @@ func TestTelegramCloudDownloadBatchReportsMixedResults(t *testing.T) {
 			body = `{"state":true,"data":{"file_id":"456","file_category":"0","paths":[{"file_id":"0"}]}}`
 		case "/open/offline/add_task_urls":
 			submitted.Add(1)
-			if err := req.ParseMultipartForm(32 << 10); err != nil || req.Form.Get("urls") != strings.Join([]string{testED2K, testED2KSecond, testED2KThird}, "\n") || req.Form.Get("wp_path_id") != "456" {
+			if err := req.ParseMultipartForm(32 << 10); err != nil || req.Form.Get("urls") != strings.Join([]string{testMagnet, testED2KSecond, testMagnetSecond}, "\n") || req.Form.Get("wp_path_id") != "456" {
 				t.Errorf("unexpected batch submission: %v (%v)", req.Form, err)
 			}
 			// A reordered response rejects one link and omits another.
 			body = fmt.Sprintf(`{"state":true,"data":[{"state":false,"url":%q,"code":123,"message":%q},{"state":true,"url":%q,"info_hash":"first-task"}]}`,
-				testED2KSecond, "额度不足 "+testED2K, strings.Replace(testED2K, "Movie 01", "Movie%2001", 1))
+				testED2KSecond, "额度不足 "+testMagnetBase32+"&tr=https%3A%2F%2Ftracker.example", testMagnetBase32)
 		case "/open/offline/get_task_list":
 			queries.Add(1)
-			body = fmt.Sprintf(`{"state":true,"data":{"page_count":1,"tasks":[{"info_hash":"third-task","wp_path_id":"456","url":%q,"add_time":%d,"status":2},{"info_hash":"first-task","wp_path_id":"456","status":2}]}}`, testED2KThird, now.Unix())
+			body = fmt.Sprintf(`{"state":true,"data":{"page_count":1,"tasks":[{"info_hash":"third-task","wp_path_id":"456","url":%q,"add_time":%d,"status":2},{"info_hash":"first-task","wp_path_id":"456","status":2}]}}`, testMagnetSecondBase32, now.Unix())
 		default:
 			return nil, fmt.Errorf("unexpected 115 endpoint %s", req.URL.Path)
 		}
@@ -345,7 +355,7 @@ func TestTelegramCloudDownloadBatchReportsMixedResults(t *testing.T) {
 	helpCommand := telegramAdminMessage("/help")
 	helpCommand.Message.MessageID = 198
 	f.bot.handleUpdate(ctx, token, helpCommand)
-	message := telegramAdminMessage(strings.Join([]string{testED2K, testED2KSecond, testED2KThird, testED2K}, "\n"))
+	message := telegramAdminMessage(strings.Join([]string{testMagnet, testED2KSecond, testMagnetSecond, testMagnetBase32}, "\n"))
 	message.Message.MessageID = 200
 	f.bot.handleUpdate(ctx, token, message)
 	f.bot.handleUpdate(ctx, token, message)
@@ -353,7 +363,7 @@ func TestTelegramCloudDownloadBatchReportsMixedResults(t *testing.T) {
 	if len(calls) != 4 || !strings.Contains(calls[0].Payload["text"].(string), "5 分钟内发送") ||
 		!strings.Contains(calls[1].Payload["text"].(string), "第 2 行") ||
 		!strings.Contains(calls[2].Payload["text"].(string), "Nook 管理员操作") ||
-		!strings.Contains(calls[3].Payload["text"].(string), "3 个文件") {
+		!strings.Contains(calls[3].Payload["text"].(string), "3 条链接") {
 		t.Fatalf("expected a prompt, validation error, regular command response, and one confirmation: %+v", calls)
 	}
 	keyboard := calls[3].Payload["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
@@ -374,6 +384,9 @@ func TestTelegramCloudDownloadBatchReportsMixedResults(t *testing.T) {
 		task.Items[2].Status != model.CloudDownloadSubmitting || !f.strm.crypto.IsEncrypted(task.Items[2].EncryptedLink) {
 		t.Fatalf("unexpected statuses after submission: %+v", task.Items)
 	}
+	if task.Items[0].Name != "Movie 01.mkv" || task.Items[2].Name != "磁力任务" {
+		t.Fatalf("unexpected names in download report: %+v", task.Items)
+	}
 	f.bot.runCloudDownloads(ctx, token, testTelegramAdminID, task.CheckAfter)
 	task, err = f.strm.repo.TelegramCloudDownload.Find(ctx, id)
 	if err != nil || task == nil || task.Status != model.CloudDownloadDone || !task.Reported {
@@ -386,7 +399,8 @@ func TestTelegramCloudDownloadBatchReportsMixedResults(t *testing.T) {
 	report := last[len(last)-1]
 	reportText, _ := report.Payload["text"].(string)
 	if report.Method != "editMessageText" || report.Payload["message_id"] != float64(201) ||
-		!strings.Contains(reportText, "已完成 2 · 处理中 0 · 失败 1") || !strings.Contains(reportText, "额度不足") || strings.Contains(reportText, "ed2k://") {
+		!strings.Contains(reportText, "已完成 2 · 处理中 0 · 失败 1") || !strings.Contains(reportText, "额度不足") ||
+		strings.Contains(reportText, "ed2k://") || strings.Contains(reportText, "magnet:") || strings.Contains(reportText, "tracker.example") {
 		t.Fatalf("unexpected result report: %+v", report)
 	}
 }
@@ -399,8 +413,8 @@ func TestTelegramCloudDownloadInputExpires(t *testing.T) {
 	f.bot.mu.Lock()
 	f.bot.cloudDownloadInput.expiresAt = time.Now().Add(-time.Minute)
 	f.bot.mu.Unlock()
-	f.bot.handleUpdate(ctx, token, telegramAdminMessage(testED2K))
-	f.bot.handleUpdate(ctx, token, telegramAdminMessage(testED2K))
+	f.bot.handleUpdate(ctx, token, telegramAdminMessage(testMagnet))
+	f.bot.handleUpdate(ctx, token, telegramAdminMessage(testMagnet))
 	calls := f.snapshot()
 	if len(calls) != 2 || !strings.Contains(calls[1].Payload["text"].(string), "等待链接已超时") || calls[1].Payload["reply_markup"] != nil {
 		t.Fatalf("expired prompt should request a fresh command once: %+v", calls)
