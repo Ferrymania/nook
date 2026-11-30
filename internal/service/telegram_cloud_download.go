@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -43,63 +45,110 @@ func cloudDownloadLinks(text string) ([]string, error) {
 		if link == "" {
 			continue
 		}
-		if !validCloudDownloadED2K(link) {
-			return nil, fmt.Errorf("第 %d 行的 ED2K 文件链接格式无效。请每行填写一条链接。", i+1)
+		key, _ := parseCloudDownloadLink(link)
+		if key == "" {
+			return nil, fmt.Errorf("第 %d 行的链接格式无效，请每行发送一条磁力或 ED2K 链接。", i+1)
 		}
-		key := cloudDownloadLinkKey(link)
 		if !seen[key] {
 			seen[key] = true
 			links = append(links, link)
 		}
 	}
 	if len(links) == 0 {
-		return nil, errors.New("请发送 ED2K 文件链接，每行一条。")
+		return nil, errors.New("请发送磁力或 ED2K 链接，每行一条。")
 	}
 	if len(links) > cloud115.OfflineLinkBatchLimit {
-		return nil, fmt.Errorf("每批最多提交 %d 条 ED2K 链接，请分批发送。", cloud115.OfflineLinkBatchLimit)
+		return nil, fmt.Errorf("每批最多提交 %d 条链接，请分批发送。", cloud115.OfflineLinkBatchLimit)
 	}
 	return links, nil
 }
 
-// Only call with a validated ED2K file link.
-func cloudDownloadLinkKey(link string) string {
-	parts := strings.SplitN(link, "|", 6)
-	return strings.ToLower(parts[4])
-}
-
-func validCloudDownloadED2K(link string) bool {
-	if len(link) > 4096 || strings.IndexFunc(link, unicode.IsControl) >= 0 || !strings.HasSuffix(link, "|/") {
-		return false
+// parseCloudDownloadLink returns a protocol-qualified hash and a display name.
+// Keep the original URL for submission, including tracker parameters.
+func parseCloudDownloadLink(link string) (key, name string) {
+	if len(link) > 4096 || strings.IndexFunc(link, unicode.IsControl) >= 0 {
+		return "", ""
+	}
+	if scheme, query, ok := strings.Cut(link, "?"); ok && strings.EqualFold(scheme, "magnet:") {
+		return parseCloudDownloadMagnet(query)
+	}
+	if !strings.HasSuffix(link, "|/") {
+		return "", ""
 	}
 	parts := strings.Split(link, "|")
 	if len(parts) < 6 || !strings.EqualFold(parts[0], "ed2k://") || parts[1] != "file" || strings.TrimSpace(parts[2]) == "" {
-		return false
+		return "", ""
 	}
 	size, sizeErr := strconv.ParseUint(parts[3], 10, 64)
 	hash, hashErr := hex.DecodeString(parts[4])
 	if sizeErr != nil || size == 0 || hashErr != nil || len(hash) != 16 {
-		return false
+		return "", ""
 	}
 	options := parts[5 : len(parts)-1]
 	// Peer sources use a separate section after the file link terminator.
 	if n := len(options); n >= 2 && options[n-2] == "/" && strings.HasPrefix(options[n-1], "sources,") {
 		if options[n-1] == "sources," || strings.IndexFunc(options[n-1], unicode.IsSpace) >= 0 {
-			return false
+			return "", ""
 		}
 		options = options[:n-2]
 	}
 	for _, option := range options {
 		name, value, ok := strings.Cut(option, "=")
 		if !ok || value == "" || strings.IndexFunc(value, unicode.IsSpace) >= 0 {
-			return false
+			return "", ""
 		}
 		switch name {
 		case "h", "p", "s":
 		default:
-			return false
+			return "", ""
 		}
 	}
-	return true
+	return "ed2k:" + strings.ToLower(parts[4]), parts[2]
+}
+
+func parseCloudDownloadMagnet(query string) (key, name string) {
+	if strings.Contains(query, "#") || strings.IndexFunc(query, unicode.IsSpace) >= 0 {
+		return "", ""
+	}
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return "", ""
+	}
+	var hash string
+	for _, topic := range params["xt"] {
+		const prefix = "urn:btih:"
+		if len(topic) <= len(prefix) || !strings.EqualFold(topic[:len(prefix)], prefix) {
+			continue
+		}
+		encoded := topic[len(prefix):]
+		var decoded []byte
+		switch len(encoded) {
+		case 40:
+			decoded, err = hex.DecodeString(encoded)
+		case 32:
+			decoded, err = base32.StdEncoding.DecodeString(strings.ToUpper(encoded))
+		default:
+			return "", ""
+		}
+		if err != nil || len(decoded) != 20 {
+			return "", ""
+		}
+		if canonical := hex.EncodeToString(decoded); hash == "" || canonical == hash {
+			hash = canonical
+		} else {
+			return "", ""
+		}
+	}
+	if hash == "" {
+		return "", ""
+	}
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, params.Get("dn"))
+	return "magnet:" + hash, firstNonEmpty(strings.TrimSpace(name), "磁力任务")
 }
 
 type cloudDownloadAccount struct {
@@ -153,7 +202,7 @@ func cloudDownloadKeyboard(id string, accounts []cloudDownloadAccount, page int)
 }
 
 func cloudDownloadDraftText(count int) string {
-	return fmt.Sprintf("☁️ 115 云下载 · %d 个文件\n\n请选择 115 账号。文件会保存到所选账号的暂存目录，同一文件只提交一次。", count)
+	return fmt.Sprintf("☁️ 115 云下载 · %d 条链接\n\n请选择 115 账号。下载内容会保存到所选账号的暂存目录。", count)
 }
 
 func (s *TelegramService) handleCloudDownloadCommand(ctx context.Context, token string, message *telegramMessage, text string) {
@@ -166,7 +215,7 @@ func (s *TelegramService) handleCloudDownloadCommand(ctx context.Context, token 
 		botKey: cloudDownloadBotKey(token), chatID: message.Chat.ID, expiresAt: time.Now().Add(cloudDownloadInputLifetime),
 	}
 	s.mu.Unlock()
-	s.controlReply(ctx, token, strconv.FormatInt(message.Chat.ID, 10), "请在 5 分钟内发送 ED2K 文件链接，每行一条。", nil)
+	s.controlReply(ctx, token, strconv.FormatInt(message.Chat.ID, 10), "请在 5 分钟内发送磁力或 ED2K 链接，每行一条。", nil)
 }
 
 func (s *TelegramService) handleCloudDownloadFollowUp(ctx context.Context, token string, message *telegramMessage, text string) {
@@ -186,7 +235,8 @@ func (s *TelegramService) handleCloudDownloadFollowUp(ctx context.Context, token
 		s.cloudDownloadInput = cloudDownloadInput{}
 	}
 	s.mu.Unlock()
-	if strings.HasPrefix(strings.ToLower(text), "ed2k://") {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if strings.HasPrefix(lower, "ed2k://") || strings.HasPrefix(lower, "magnet:?") {
 		s.controlReply(ctx, token, strconv.FormatInt(message.Chat.ID, 10), "等待链接已超时，请重新发送 /download。", nil)
 	}
 }
@@ -222,13 +272,14 @@ func (s *TelegramService) createCloudDownloadDraft(ctx context.Context, token st
 	}
 	items := make([]model.TelegramCloudDownloadItem, 0, len(links))
 	for _, link := range links {
+		_, name := parseCloudDownloadLink(link)
 		encrypted := s.strm.crypto.Encrypt(link)
 		if !s.strm.crypto.IsEncrypted(encrypted) {
 			s.controlReply(ctx, token, chatID, "加密服务暂不可用，无法保存下载任务。", nil)
 			return
 		}
 		items = append(items, model.TelegramCloudDownloadItem{
-			Name: strings.SplitN(link, "|", 4)[2], EncryptedLink: encrypted, Status: model.CloudDownloadQueued, Progress: -1,
+			Name: name, EncryptedLink: encrypted, Status: model.CloudDownloadQueued, Progress: -1,
 		})
 	}
 	key := cloudDownloadBotKey(token)

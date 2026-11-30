@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 )
 
 const cloudDownloadMissingTimeout = 10 * time.Minute
+
+var cloudDownloadMagnetInError = regexp.MustCompile(`(?i)magnet:\?[^\s<>"']+`)
 
 var cloudDownloadPollDelays = [...]time.Duration{
 	time.Minute,
@@ -221,12 +224,15 @@ func (s *TelegramService) submitCloudDownload(ctx context.Context, task *model.T
 	}
 	items := cloudDownloadItems(task)
 	links := make([]string, len(items))
+	keys := make([]string, len(items))
 	for i := range items {
 		link, err := s.strm.crypto.Decrypt(items[i].EncryptedLink)
-		if err != nil || !validCloudDownloadED2K(link) {
-			return s.failCloudDownload(ctx, task, now, "无法读取已保存的 ED2K 链接，请重新发送 /download。")
+		key, _ := parseCloudDownloadLink(link)
+		if err != nil || key == "" {
+			return s.failCloudDownload(ctx, task, now, "无法读取已保存的下载链接，请重新发送 /download。")
 		}
 		links[i] = link
+		keys[i] = key
 		items[i].Status, items[i].Progress = model.CloudDownloadSubmitting, -1
 	}
 	// Persist the submission before making the POST. A lost response is
@@ -246,19 +252,16 @@ func (s *TelegramService) submitCloudDownload(ctx context.Context, task *model.T
 		return nil
 	}
 
-	// 115 returns each submitted URL. Correlate by the ED2K file hash to
-	// tolerate normalized URLs and different response order.
+	// Match by protocol and hash because 115 may normalize URLs or reorder results.
 	byKey := make(map[string]cloud115.OfflineLinkResult, len(results))
 	ambiguous := make(map[string]bool)
 	for _, result := range results {
-		var key string
 		url := strings.TrimSpace(result.URL)
-		switch {
-		case url == "" && len(links) == 1 && len(results) == 1:
-			key = cloudDownloadLinkKey(links[0])
-		case validCloudDownloadED2K(url):
-			key = cloudDownloadLinkKey(url)
-		default:
+		key, _ := parseCloudDownloadLink(url)
+		if url == "" && len(keys) == 1 && len(results) == 1 {
+			key = keys[0]
+		}
+		if key == "" {
 			continue
 		}
 		if _, exists := byKey[key]; exists {
@@ -266,8 +269,7 @@ func (s *TelegramService) submitCloudDownload(ctx context.Context, task *model.T
 		}
 		byKey[key] = result
 	}
-	for i, link := range links {
-		key := cloudDownloadLinkKey(link)
+	for i, key := range keys {
 		result, ok := byKey[key]
 		if !ok || ambiguous[key] {
 			continue
@@ -347,11 +349,11 @@ func (s *TelegramService) checkCloudDownloadItem(ctx context.Context, task *mode
 	if item.RemoteTaskID == "" {
 		var err error
 		link, err = s.strm.crypto.Decrypt(item.EncryptedLink)
-		if err != nil || !validCloudDownloadED2K(link) || task.SubmittedAt == nil {
+		linkKey, _ = parseCloudDownloadLink(link)
+		if err != nil || linkKey == "" || task.SubmittedAt == nil {
 			failCloudDownloadItem(&item, "提交结果无法确认，请在 115 中查看。")
 			return item
 		}
-		linkKey = cloudDownloadLinkKey(link)
 	}
 	remote, err := pages.find(ctx, client, func(remote cloud115.OfflineTask) bool {
 		if remote.ID == "" {
@@ -360,11 +362,12 @@ func (s *TelegramService) checkCloudDownloadItem(ctx context.Context, task *mode
 		if item.RemoteTaskID != "" {
 			return strings.EqualFold(item.RemoteTaskID, remote.ID)
 		}
-		if remote.FolderID != task.StagingFolderID || !validCloudDownloadED2K(remote.URL) {
+		if remote.FolderID != task.StagingFolderID {
 			return false
 		}
+		remoteKey, _ := parseCloudDownloadLink(strings.TrimSpace(remote.URL))
 		addedAt, err := remote.AddedAt.Int64()
-		return err == nil && cloudDownloadLinkKey(remote.URL) == linkKey &&
+		return err == nil && remoteKey == linkKey &&
 			addedAt >= task.SubmittedAt.Add(-time.Minute).Unix()
 	})
 	if err != nil {
@@ -441,7 +444,7 @@ func cloudDownloadProviderError(err *cloud115.OpenAPIError, links ...string) str
 			detail = strings.ReplaceAll(detail, link, "[链接]")
 		}
 	}
-	return redactSensitiveError(errors.New(detail)).Error()
+	return redactSensitiveError(errors.New(cloudDownloadMagnetInError.ReplaceAllString(detail, "[链接]"))).Error()
 }
 
 func (s *TelegramService) updateCloudDownloadNotice(ctx context.Context, task *model.TelegramCloudDownload, detail string) error {

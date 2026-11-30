@@ -75,7 +75,7 @@ func (s *TelegramService) registerAdminCommands(ctx context.Context, cfg telegra
 			{"command": "sync", "description": "选择目录增量同步"},
 			{"command": "status", "description": "查看媒体数量、用户数和正在播放人数"},
 			{"command": "cancel", "description": "选择并取消同步任务"},
-			{"command": "download", "description": "批量将 ED2K 文件下载到 115 暂存目录"},
+			{"command": "download", "description": "批量提交磁力和 ED2K 链接到 115"},
 		},
 	}, nil)
 }
@@ -87,7 +87,7 @@ func (s *TelegramService) handleAdminCommand(ctx context.Context, token, chatID,
 			"/sync — 选择目录增量同步\n" +
 			"/status — 查看媒体数量、用户数和正在播放人数\n" +
 			"/cancel — 选择并取消同步任务\n" +
-			"/download — 批量提交 115 云下载。可先发命令再发链接，也可一起发。每行一条 ED2K 文件链接。\n\n" +
+			"/download — 批量提交 115 云下载。可先发命令再发链接，也可一起发。每行一条磁力或 ED2K 链接。\n\n" +
 			"当前私聊 Chat ID：<code>" + chatID + "</code>"
 		s.controlReply(ctx, token, chatID, message, nil)
 		return
