@@ -55,6 +55,7 @@ func registerAdminStrmRoutes(admin *gin.RouterGroup, svc *service.Container) {
 	admin.POST("/strm/accounts/:id/test", testStrmAccountHandler(svc))
 	admin.GET("/strm/accounts/:id/list", listStrmRemoteDirHandler(svc))
 	admin.GET("/strm/accounts/:id/request-stats", getStrm115RequestStatsHandler(svc))
+	admin.GET("/strm/accounts/:id/115-info", getStrm115AccountInfoHandler(svc))
 	admin.GET("/strm/accounts/:id/files", listStrmAccountFilesHandler(svc))
 	admin.POST("/strm/accounts/:id/folders", createStrmAccountFolderHandler(svc))
 	admin.DELETE("/strm/accounts/:id/files", deleteStrmAccountFileHandler(svc))

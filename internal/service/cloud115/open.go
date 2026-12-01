@@ -528,8 +528,17 @@ func (c *OpenClient) doRefreshToken(refreshToken string) (*TokenData, error) {
 
 // UserInfo 是 115 用户信息。
 type UserInfo struct {
-	UserId   json.Number `json:"user_id"`
-	UserName string      `json:"user_name"`
+	UserId    json.Number `json:"user_id"`
+	UserName  string      `json:"user_name"`
+	SpaceInfo struct {
+		Remaining struct {
+			Size       FlexString `json:"size"`
+			SizeFormat string     `json:"size_format"`
+		} `json:"all_remain"`
+	} `json:"rt_space_info"`
+	VIPInfo struct {
+		Expire FlexString `json:"expire"`
+	} `json:"vip_info"`
 }
 
 // FetchUserInfo 获取用户信息。

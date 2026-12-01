@@ -22,7 +22,7 @@ import {
 
 import { strmAPI } from '../api/strm'
 import { confirmAction } from '../components/confirmAction'
-import type { StrmAccount, StrmSyncPath, StrmSyncRecord, StrmSyncRecordPage } from '../types/strm'
+import type { Strm115AccountInfo, StrmAccount, StrmSyncPath, StrmSyncRecord, StrmSyncRecordPage } from '../types/strm'
 import { STRM_PROVIDER_LABELS } from '../types/strm'
 import { Strm115RateDialog, StrmAccountDialog, StrmSettingsDialog, StrmSyncPathDialog } from './StrmDialogs'
 import { Strm115MonitorDialog } from './strm-dialogs/Strm115MonitorDialog'
@@ -396,6 +396,9 @@ function AccountSection({
                     {account.enabled ? '已启用' : '已停用'}
                   </span>
                 </div>
+                {account.provider === 'cloud115' && account.enabled && account.has_credential && (
+                  <Strm115AccountDetails key={account.last_test_at ?? account.id} accountId={account.id} />
+                )}
                 {(!account.has_credential || testing || testError || account.last_test_at) && (
                   <div className="mt-3 space-y-1 text-xs text-ink-50">
                     {!account.has_credential && <p className="text-rose-500">未配置凭据</p>}
@@ -443,6 +446,49 @@ function AccountSection({
         </div>
       )}
     </section>
+  )
+}
+
+function Strm115AccountDetails({ accountId }: { accountId: string }) {
+  const [info, setInfo] = useState<Strm115AccountInfo | null>()
+  useEffect(() => {
+    const request = new AbortController()
+    strmAPI.get115AccountInfo(accountId, request.signal)
+      .then((data) => { if (!request.signal.aborted) setInfo(data) })
+      .catch(() => { if (!request.signal.aborted) setInfo(null) })
+    return () => request.abort()
+  }, [accountId])
+
+  if (!info) {
+    return (
+      <p role="status" className="mt-3 text-xs text-ink-50">
+        {info === undefined ? '正在读取 115 账号信息…' : '暂时无法读取 115 账号信息'}
+      </p>
+    )
+  }
+  const bytes = info.remaining_bytes
+  const space = info.remaining_space || (bytes === 0 ? '0 B' : bytes ? formatBytes(bytes) : '—')
+  const expiry = new Date((info.vip_expires_at ?? NaN) * 1000)
+  let expiryLabel = '—'
+  if (info.vip_expires_at === 0) {
+    expiryLabel = '无'
+  } else if (Number.isFinite(expiry.getTime())) {
+    expiryLabel = expiry.toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    })
+  }
+  return (
+    <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {[
+        { label: '剩余空间', value: space },
+        { label: '到期时间', value: expiryLabel },
+      ].map(({ label, value }) => (
+        <div key={label} className="flex flex-wrap items-baseline gap-x-1.5">
+          <dt className="text-ink-50">{label}</dt>
+          <dd className="font-medium text-ink-600">{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

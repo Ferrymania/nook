@@ -36,6 +36,12 @@ export interface StrmAccountConfigPreview {
   cloud_download_staging_path?: string
 }
 
+export interface Strm115AccountInfo {
+  remaining_space?: string
+  remaining_bytes?: number
+  vip_expires_at?: number
+}
+
 export interface StrmAccountInput {
   name?: string
   provider: StrmProvider
