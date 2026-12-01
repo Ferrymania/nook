@@ -1,5 +1,6 @@
 import { api } from './client'
 import type {
+  Strm115AccountInfo,
   Strm115RequestStats,
   StrmAccount,
   StrmAccountInput,
@@ -69,6 +70,9 @@ export interface Strm115OAuthStatus {
 export const strmAPI = {
   // ── 网盘账号 ────────────────────────────────────────────
   listAccounts: () => api.get<StrmAccount[]>('/admin/strm/accounts').then((r) => r.data),
+
+  get115AccountInfo: (accountId: string, signal: AbortSignal) =>
+    api.get<Strm115AccountInfo>(`/admin/strm/accounts/${accountId}/115-info`, { signal }).then((r) => r.data),
 
   get115RequestStats: (accountId: string, signal: AbortSignal) =>
     api.get<Strm115RequestStats>(`/admin/strm/accounts/${accountId}/request-stats`, { signal }).then((r) => r.data),

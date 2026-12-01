@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +25,7 @@ import (
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 	"github.com/Ferrymania/nook/internal/service"
+	"github.com/Ferrymania/nook/internal/service/cloud115"
 )
 
 // TestStrmAdminRoutes 冒烟测试 STRM 管理端点注册与 401 拦截。
@@ -49,6 +52,7 @@ func TestStrmAdminRoutesAreRegistered(t *testing.T) {
 		"DELETE /api/admin/strm/accounts/:id/files",
 		"DELETE /api/admin/strm/accounts/:id/files/:fileID",
 		"GET /api/admin/strm/accounts/:id/request-stats",
+		"GET /api/admin/strm/accounts/:id/115-info",
 		"POST /api/admin/strm/accounts/:id/oauth/start",
 		"POST /api/admin/strm/accounts/:id/oauth/poll",
 		"GET /api/admin/strm/settings",
@@ -106,6 +110,7 @@ func TestStrmAdminRoutesAreRegistered(t *testing.T) {
 	const prefix = "/api/admin/strm/accounts/account-a"
 	for _, endpoint := range []struct{ method, path string }{
 		{http.MethodGet, "/files"},
+		{http.MethodGet, "/115-info"},
 		{http.MethodPost, "/folders"},
 		{http.MethodDelete, "/files?parent_id=%2F&file_id=movie"},
 	} {
@@ -123,6 +128,80 @@ func TestStrmAdminRoutesAreRegistered(t *testing.T) {
 				t.Fatalf("%s %s = %d, want %d: %s", endpoint.method, endpoint.path, w.Code, tc.want, w.Body)
 			}
 		}
+	}
+}
+
+func TestStrm115AccountInfo(t *testing.T) {
+	db, err := testutil.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.StrmAccount{}); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(db)
+	log := zap.NewNop()
+	crypto := service.NewCryptoService("test-secret", log)
+	svc := &service.Container{
+		Repo: repos,
+		Strm: service.NewStrmService(&config.Config{}, log, repos, crypto),
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/open/user/info" {
+			t.Errorf("unexpected 115 request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer vip-test":
+			_, _ = io.WriteString(w, `{"state":true,"data":{"user_id":42,"user_name":"viewer","rt_space_info":{"all_remain":{"size":"1099511627776","size_format":"1 TB"}},"vip_info":{"level_name":"年费VIP","expire":1830000000}}}`)
+		case "Bearer free-test":
+			_, _ = io.WriteString(w, `{"state":true,"data":{"rt_space_info":{"all_remain":{"size":0}},"vip_info":{"level_name":"原石会员","expire":"0"}}}`)
+		case "Bearer partial-test":
+			_, _ = io.WriteString(w, `{"state":true,"data":{"user_id":42}}`)
+		default:
+			t.Error("unexpected request for an unauthorized account")
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	previousBase := cloud115.ProAPIBase
+	cloud115.ProAPIBase = upstream.URL
+	t.Cleanup(func() { cloud115.ProAPIBase = previousBase })
+	router := gin.New()
+	registerAdminStrmRoutes(router.Group("/api/admin"), svc)
+
+	for _, tc := range []struct {
+		name string
+		want map[string]any
+	}{
+		{"vip", map[string]any{"remaining_space": "1 TB", "remaining_bytes": float64(1099511627776), "vip_expires_at": float64(1830000000)}},
+		{"free", map[string]any{"remaining_bytes": float64(0), "vip_expires_at": float64(0)}},
+		{"partial", map[string]any{}},
+		{"unauthorized", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]string{"app_id": "test-app"}
+			if tc.want != nil {
+				values["access_token"] = tc.name + "-test"
+			}
+			account, err := svc.Strm.CreateStrmAccount(t.Context(), tc.name, model.StrmProvider115, values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/admin/strm/accounts/"+account.ID+"/115-info", nil))
+			if tc.want == nil {
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("unauthorized account: %d %s", w.Code, w.Body)
+				}
+				return
+			}
+			var got map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil || !maps.Equal(got, tc.want) {
+				t.Fatalf("account info: status=%d body=%s err=%v, want %v", w.Code, w.Body, err, tc.want)
+			}
+		})
 	}
 }
 

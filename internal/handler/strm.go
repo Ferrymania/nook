@@ -39,6 +39,32 @@ func getStrm115RequestStatsHandler(svc *service.Container) gin.HandlerFunc {
 	}
 }
 
+func getStrm115AccountInfoHandler(svc *service.Container) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		ctx := c.Request.Context()
+		account, err := svc.Repo.StrmAccount.FindByID(ctx, c.Param("id"))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "查询网盘账号失败"})
+			return
+		}
+		if account == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "网盘账号不存在"})
+			return
+		}
+		if account.Provider != model.StrmProvider115 || !account.Enabled || !service.HasStrmAccountCredential(account) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择已启用并授权的 115 网盘账号"})
+			return
+		}
+		info, err := svc.Strm.Account115Info(ctx, account)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "暂时无法读取 115 账号信息"})
+			return
+		}
+		c.JSON(http.StatusOK, info)
+	}
+}
+
 // ─── 网盘账号 ──────────────────────────────────────────────────────────────────
 
 type strmAccountReq struct {
