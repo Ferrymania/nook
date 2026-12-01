@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 
 import { adminAPI } from '../api/admin'
-import type { User } from '../types'
+import type { AdminUser, User } from '../types'
 import { confirmAction } from '../components/confirmAction'
 import { requestPassword } from '../components/requestPassword'
 import { AdminUserLibrariesDialog } from '../components/AdminUserLibrariesDialog'
@@ -15,7 +15,7 @@ import { CurrentPlaybackPanel } from './CurrentPlaybackPanel'
 const DEFAULT_MAX_USERS = 20
 
 export function AdminUsersPanel() {
-  const [users, setUsers] = useState<User[]>([])
+  const [users, setUsers] = useState<AdminUser[]>([])
   const [maxUsers, setMaxUsers] = useState(DEFAULT_MAX_USERS)
   const savedMaxUsers = useRef(DEFAULT_MAX_USERS)
   const [editingID, setEditingID] = useState<string | null>(null)
@@ -94,6 +94,7 @@ export function AdminUsersPanel() {
     try {
       await adminAPI.resetUserPassword(u.id, nextPassword)
       toast.success('密码已重置')
+      await refresh().catch(() => undefined)
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
@@ -175,7 +176,7 @@ export function AdminUsersPanel() {
         isOpen={Boolean(configuringLibrariesUser)}
         onClose={() => setConfiguringLibrariesUser(null)}
         onSaved={async (updated) => {
-          setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
+          setUsers((prev) => prev.map((u) => (u.id === updated.id ? { ...u, ...updated } : u)))
           await refresh()
         }}
       />

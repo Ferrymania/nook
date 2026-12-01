@@ -7,12 +7,18 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/service"
 )
+
+type adminUserListItem struct {
+	model.User
+	LoginLockedUntil *time.Time `json:"login_locked_until,omitempty"`
+}
 
 func listUsersHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -28,16 +34,24 @@ func listUsersHandler(svc *service.Container) gin.HandlerFunc {
 		if svc.Sessions != nil {
 			svc.Sessions.ApplyToUsers(c.Request.Context(), users)
 		}
-		for i := range users {
-			users[i].PopulateComputedFields()
+		now := time.Now()
+		items := make([]adminUserListItem, 0, len(users))
+		for _, user := range users {
+			user.PopulateComputedFields()
+			item := adminUserListItem{User: user}
+			if user.LoginLockedUntil != nil && user.LoginLockedUntil.After(now) {
+				item.LoginLockedUntil = user.LoginLockedUntil
+			}
+			items = append(items, item)
 		}
 		maxUsers, err := service.LoadMaxUsers(c.Request.Context(), svc.Repo)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{
-			"users":         users,
+			"users":         items,
 			"max_users":     maxUsers,
 			"current_users": len(users),
 		})

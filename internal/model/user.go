@@ -22,6 +22,10 @@ type User struct {
 	IsActive           bool       `gorm:"default:true" json:"is_active"`
 	WebAccessDisabled  bool       `gorm:"not null;default:false" json:"web_access_disabled"`
 	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
+
+	// Password login state is private to authentication and user management.
+	FailedLoginAttempts int        `gorm:"not null;default:0" json:"-"`
+	LoginLockedUntil    *time.Time `json:"-"`
 	// AllowedLibraryIDs 存储管理员为该用户指定的受限可访问媒体库 ID 列表（JSON 字符串）。
 	// 为空时代表不限制（全库可访问）。
 	AllowedLibraryIDs  string   `gorm:"type:text" json:"-"`

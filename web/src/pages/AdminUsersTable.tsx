@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   FolderLock,
@@ -14,10 +14,10 @@ import {
   X,
 } from 'lucide-react'
 
-import type { User } from '../types'
+import type { AdminUser, User } from '../types'
 
 type AdminUsersTableProps = {
-  users: User[]
+  users: AdminUser[]
   editingID: string | null
   editingUsername: string
   resettingPasswordID: string | null
@@ -47,6 +47,25 @@ export function AdminUsersTable({
   onToggleStatus,
   onDeleteUser,
 }: AdminUsersTableProps) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const deadlines = users.flatMap((user) => [
+      Date.parse(user.expired_at ?? ''),
+      Date.parse(user.login_locked_until ?? ''),
+    ])
+    let timer: number | undefined
+    function updateStatusTime() {
+      const current = Date.now()
+      setNow(current)
+      const next = Math.min(...deadlines.filter((deadline) => deadline > current))
+      if (Number.isFinite(next)) {
+        timer = window.setTimeout(updateStatusTime, Math.min(next - current, 2_147_483_647))
+      }
+    }
+    updateStatusTime()
+    return () => window.clearTimeout(timer)
+  }, [users])
+
   return (
     <div className="glass-panel table-scroll">
       <table className="min-w-[760px] w-full text-left text-sm">
@@ -101,9 +120,7 @@ export function AdminUsersTable({
                   </button>
                 )}
               </td>
-              <td className={`whitespace-nowrap ${u.is_active ? 'text-green-500' : 'text-red-400'}`}>
-                {u.is_active ? '正常' : '已禁用'}
-              </td>
+              <AdminUserStatus user={u} now={now} />
               <td className="text-ink-50 whitespace-nowrap">
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <span>{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '从未登录'}</span>
@@ -186,6 +203,24 @@ export function AdminUsersTable({
       </table>
     </div>
   )
+}
+
+function AdminUserStatus({ user, now }: { user: AdminUser; now: number }) {
+  if (!user.is_active) {
+    return <td className="whitespace-nowrap text-red-400">已禁用</td>
+  }
+  if (user.expired_at && Date.parse(user.expired_at) <= now) {
+    return <td className="whitespace-nowrap text-red-400">已到期</td>
+  }
+  if (user.login_locked_until && Date.parse(user.login_locked_until) > now) {
+    const unlockTime = new Date(user.login_locked_until).toLocaleString()
+    return (
+      <td className="whitespace-nowrap text-orange-600 [[data-theme=dark]_&]:text-orange-400">
+        <time dateTime={user.login_locked_until} title={`解锁时间 ${unlockTime}`}>登录锁定</time>
+      </td>
+    )
+  }
+  return <td className="whitespace-nowrap text-green-500">正常</td>
 }
 
 function AdminRoleInfo() {
