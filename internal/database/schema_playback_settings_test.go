@@ -43,6 +43,13 @@ func TestStartupPreservesCurrentSettingsAndLeavesLegacyProfilesUntouched(t *test
 	if err := AutoMigrateWithConfig(db, &config.Config{}, nil); err != nil {
 		t.Fatal(err)
 	}
+	var count int64
+	if err := db.Model(&model.Setting{}).Where("key IN ?", []string{"playback.direct_only", "transcode.enabled"}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("upgrade seeded %d startup-only playback settings", count)
+	}
 	for id, want := range map[string]string{"configured": currentSettings, "unconfigured": ""} {
 		var user model.User
 		if err := db.First(&user, "id = ?", id).Error; err != nil {
@@ -52,12 +59,72 @@ func TestStartupPreservesCurrentSettingsAndLeavesLegacyProfilesUntouched(t *test
 			t.Fatalf("startup changed account %s: settings=%q", id, user.PlaybackSettings)
 		}
 	}
-	var count int64
 	if err := db.Table("play_profiles").Where("preferred_audio_lang = 'fr' AND is_default = true").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 {
 		t.Fatalf("legacy profile data was altered: remaining rows=%d", count)
+	}
+}
+
+func TestFreshInstallDefaultsToDirectPlayOnly(t *testing.T) {
+	db, err := testutil.Open(t, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	if err := AutoMigrateWithConfig(db, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"playback.direct_only": "true", "transcode.enabled": "false"} {
+		var setting model.Setting
+		if err := db.First(&setting, "key = ?", key).Error; err != nil {
+			t.Fatal(err)
+		}
+		if setting.Value != want {
+			t.Fatalf("%s = %q, want %q", key, setting.Value, want)
+		}
+	}
+
+	if err := db.Model(&model.Setting{}).Where("key = ?", "playback.direct_only").Update("value", "false").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Setting{}).Where("key = ?", "transcode.enabled").Update("value", "true").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateWithConfig(db, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&model.Setting{}).Where("(key = ? AND value = ?) OR (key = ? AND value = ?)", "playback.direct_only", "false", "transcode.enabled", "true").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatal("restart changed the saved transcoding preference")
+	}
+}
+
+func TestFreshInstallRespectsDeploymentTranscodingOptIn(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("NOOK_TRANSCODER_ENABLED", "true")
+	t.Setenv("NOOK_APP_DATA_DIR", t.TempDir())
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := testutil.Open(t, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateWithConfig(db, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&model.Setting{}).Where("key IN ?", []string{"playback.direct_only", "transcode.enabled"}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Transcoder.Enabled || count != 0 {
+		t.Fatal("first startup overrode the deployment's transcoding opt-in")
 	}
 }
 

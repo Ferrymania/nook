@@ -16,6 +16,7 @@ type Config struct {
 type TranscoderConfig struct {
 	Encoder            string `mapstructure:"encoder"` // "" / nvenc / qsv / vaapi
 	Enabled            bool   `mapstructure:"enabled"`
+	EnabledExplicit    bool   `mapstructure:"-"` // Set through deployment configuration instead of the built-in default.
 	HardwareAccel      bool   `mapstructure:"hardware_accel"`
 	Preset             string `mapstructure:"preset"`
 	VideoBitrate       string `mapstructure:"video_bitrate"`

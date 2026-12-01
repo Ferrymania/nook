@@ -20,6 +20,21 @@ func AutoMigrate(db *gorm.DB) error {
 // 配置用来决定可选的 PostgreSQL 搜索索引，日志用来记录耗时步骤
 // （首次在已有大库上重建索引可能需要数十秒）。两者都可以为 nil。
 func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) error {
+	transcodingOptIn := cfg != nil && cfg.Transcoder.EnabledExplicit && cfg.Transcoder.Enabled
+	if !transcodingOptIn && !db.Migrator().HasTable(&model.Setting{}) && !db.Migrator().HasTable(&model.User{}) {
+		// Create the settings table and defaults together so a failed first start can retry safely.
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.Setting{}); err != nil {
+				return err
+			}
+			return tx.Create(&[]model.Setting{
+				{Key: "playback.direct_only", Value: "true"},
+				{Key: "transcode.enabled", Value: "false"},
+			}).Error
+		}); err != nil {
+			return fmt.Errorf("initialize playback defaults: %w", err)
+		}
+	}
 	legacyEpisodeArtwork := db.Migrator().HasTable(&model.Media{}) && !db.Migrator().HasColumn(&model.Media{}, "EpisodeStillURL")
 	// 必须先于 AutoMigrate：旧库中可能已有重复的 (user_id, media_id) 历史行，
 	// 不去重会导致唯一索引 uniq_user_history 创建失败。
