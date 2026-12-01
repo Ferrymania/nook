@@ -7,10 +7,12 @@ import { artworkSources } from '../utils/artworkSources'
 import { ExternalPlayerButton } from '../components/ExternalPlayerButton'
 import { MediaFavouriteButton } from '../components/MediaFavouriteButton'
 import { MediaManagementPanel } from '../components/MediaManagementPanel'
+import { MediaRating } from '../components/MediaRating'
 import { MediaSegmentQueryButton } from '../components/MediaSegmentQueryButton'
 import type { Media } from '../types'
 import { expandSeriesMediaVersions, isTheatricalFeature, seriesTitle, type SeriesCard } from '../utils/groupSeries'
 import { episodeNumberValue } from '../utils/episodeNumber'
+import { MediaDetailTaxonomy } from './MediaDetailMetadata'
 
 type LibrarySeriesDetailHeaderProps = {
   series: SeriesCard
@@ -81,10 +83,12 @@ export function LibrarySeriesDetailHeader({
             referrerPolicy="no-referrer"
           />
         </div>
-        <div className="flex-1 space-y-3">
+        <div className="min-w-0 flex-1 space-y-3">
+          <MediaRating media={series.rep} />
           <p className="text-sm leading-relaxed text-ink-50">
             {series.rep.overview || '暂无简介'}
           </p>
+          <MediaDetailTaxonomy media={series.rep} genreNames={series.genre_names} />
 
           <div className="flex flex-wrap gap-2">
             {firstEpisode && (

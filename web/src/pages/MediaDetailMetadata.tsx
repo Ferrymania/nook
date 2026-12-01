@@ -10,10 +10,6 @@ type MediaDetailMetadataProps = {
 export function MediaDetailMetadata({ media }: MediaDetailMetadataProps) {
   const heading = media.episode_title?.trim() || media.title
   const showTitleContext = Boolean(media.episode_title?.trim() && media.title && media.title !== heading)
-  const genres = media.genre_names ?? parseCSV(media.genres)
-  const languages = parseCSV(media.languages)
-  const countries = parseCSV(media.countries)
-  const hasTaxonomy = genres.length > 0 || languages.length > 0 || countries.length > 0 || !!media.official_rating
   const technicalSummary = mediaTechnicalSummary(media)
 
   return (
@@ -44,15 +40,24 @@ export function MediaDetailMetadata({ media }: MediaDetailMetadataProps) {
         </div>
       )}
 
-      {hasTaxonomy && (
-        <div className="nook-detail-taxonomy space-y-3">
-          <MetadataRow label="类型流派" values={genres} tone="brand" />
-          <MetadataRow label="语言" values={parseCSV(media.languages)} />
-          <MetadataRow label="国家/地区" values={parseCSV(media.countries)} />
-          {media.official_rating && <MetadataRow label="内容分级" values={[media.rating_country ? `${media.rating_country} · ${media.official_rating}` : media.official_rating]} />}
-          </div>
-      )}
+      <MediaDetailTaxonomy media={media} />
     </>
+  )
+}
+
+export function MediaDetailTaxonomy({ media, genreNames }: MediaDetailMetadataProps & { genreNames?: string[] }) {
+  const genres = genreNames ?? media.genre_names ?? parseCSV(media.genres)
+  const languages = parseCSV(media.languages)
+  const countries = parseCSV(media.countries)
+  if (!genres.length && !languages.length && !countries.length && !media.official_rating) return null
+
+  return (
+    <div className="nook-detail-taxonomy space-y-3">
+      <MetadataRow label="类型流派" values={genres} tone="brand" />
+      <MetadataRow label="语言" values={languages} />
+      <MetadataRow label="国家/地区" values={countries} />
+      {media.official_rating && <MetadataRow label="内容分级" values={[media.rating_country ? `${media.rating_country} · ${media.official_rating}` : media.official_rating]} />}
+    </div>
   )
 }
 

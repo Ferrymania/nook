@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/Ferrymania/nook/internal/genre"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 )
@@ -74,6 +75,7 @@ func (s *MediaService) listLibrarySeriesPreviewCards(ctx context.Context, librar
 			link = rep
 		}
 		card.Rep, card.LinkMedia = rep, link
+		card.GenreNames = genre.Names(rep.Genres)
 		out = append(out, card)
 	}
 	s.attachSeriesMetadataToCards(ctx, out)
