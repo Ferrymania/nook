@@ -526,15 +526,19 @@ func (c *OpenClient) doRefreshToken(refreshToken string) (*TokenData, error) {
 
 // ─── 用户信息 ──────────────────────────────────────────────────────────────────
 
+type userSpaceSize struct {
+	Size       FlexString `json:"size"`
+	SizeFormat string     `json:"size_format"`
+}
+
 // UserInfo 是 115 用户信息。
 type UserInfo struct {
 	UserId    json.Number `json:"user_id"`
 	UserName  string      `json:"user_name"`
 	SpaceInfo struct {
-		Remaining struct {
-			Size       FlexString `json:"size"`
-			SizeFormat string     `json:"size_format"`
-		} `json:"all_remain"`
+		Remaining userSpaceSize `json:"all_remain"`
+		Used      userSpaceSize `json:"all_use"`
+		Total     userSpaceSize `json:"all_total"`
 	} `json:"rt_space_info"`
 	VIPInfo struct {
 		Expire FlexString `json:"expire"`

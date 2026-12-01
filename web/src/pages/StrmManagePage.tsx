@@ -54,8 +54,10 @@ const RECORD_STATUS_META: Record<string, { label: string; cls: string }> = {
   canceled: { label: '已取消', cls: 'bg-amber-100 text-amber-600' },
 }
 
-const iconButtonCls =
-  'inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-xs font-semibold text-ink-100 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50'
+const iconButtonBaseCls =
+  'inline-flex items-center gap-1 rounded-lg border border-gray-200 py-1 text-xs font-semibold text-ink-100 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50'
+const iconButtonCls = `${iconButtonBaseCls} px-2`
+const accountButtonCls = `${iconButtonBaseCls} px-1.5`
 const cardGridCls = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] gap-2.5'
 
 export function StrmManagePage() {
@@ -374,7 +376,7 @@ function AccountSection({
             const testing = testState?.pending ?? false
             const testError = testState?.error
             return (
-              <div key={account.id} className="min-w-0 rounded-2xl border border-gray-100 bg-white p-4 shadow-xs">
+              <div key={account.id} className="flex min-w-0 flex-col rounded-2xl border border-gray-100 bg-white p-4 shadow-xs">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500">
@@ -399,46 +401,50 @@ function AccountSection({
                 {account.provider === 'cloud115' && account.enabled && account.has_credential && (
                   <Strm115AccountDetails key={account.last_test_at ?? account.id} accountId={account.id} />
                 )}
-                {(!account.has_credential || testing || testError || account.last_test_at) && (
-                  <div className="mt-3 space-y-1 text-xs text-ink-50">
-                    {!account.has_credential && <p className="text-rose-500">未配置凭据</p>}
-                    <div role="status" aria-live="polite" aria-atomic="true" className="wrap-anywhere">
-                      {testing ? (
-                        <p>正在测试连接，请稍候…</p>
-                      ) : testError ? (
-                        <p className="text-rose-500">测试未完成：{testError}</p>
-                      ) : account.last_test_at ? (
-                        <p className={account.last_test_ok ? 'text-emerald-600' : 'text-rose-500'}>
-                          最近测试：{account.last_test_ok ? '正常' : account.last_test_result}
-                        </p>
-                      ) : null}
+                <div className="mt-auto space-y-3 pt-3">
+                  {(!account.has_credential || testing || testError || account.last_test_at) && (
+                    <div className="space-y-1 text-xs text-ink-50">
+                      {!account.has_credential && <p className="text-rose-500">未配置凭据</p>}
+                      <div role="status" aria-live="polite" aria-atomic="true" className="wrap-anywhere">
+                        {testing ? (
+                          <p>正在测试连接，请稍候…</p>
+                        ) : testError ? (
+                          <p className="text-rose-500">测试未完成：{testError}</p>
+                        ) : account.last_test_at ? (
+                          <p className={account.last_test_ok ? 'text-emerald-600' : 'text-rose-500'}>
+                            最近测试：{account.last_test_ok ? '正常' : account.last_test_result}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1 whitespace-nowrap">
+                    {(account.provider === 'cloud115' || account.provider === 'openlist') && (
+                      <button type="button" disabled={!account.enabled || !account.has_credential}
+                        onClick={() => onFiles(account)} className={accountButtonCls} aria-haspopup="dialog">
+                        <Folder size={14} />文件管理
+                      </button>
+                    )}
+                    {account.provider === 'cloud115' && (
+                      <button type="button" onClick={() => onOpen115Monitor(account)} className={accountButtonCls} aria-haspopup="dialog">
+                        <Activity size={14} />接口监控
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1">
+                      <button type="button" disabled={testing} aria-busy={testing} onClick={() => onTest(account)} className={accountButtonCls}>
+                        <RefreshCw size={14} className={testing ? 'animate-spin' : undefined} />
+                        {testing ? '测试中…' : '测试'}
+                      </button>
+                      <button type="button" disabled={testing} onClick={() => onEdit(account)} className={accountButtonCls}>
+                        <Pencil size={14} />
+                        编辑
+                      </button>
+                      <button type="button" disabled={testing} onClick={() => onDelete(account)} className={`${accountButtonCls} text-rose-500`}>
+                        <Trash2 size={14} />
+                        删除
+                      </button>
                     </div>
                   </div>
-                )}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 whitespace-nowrap">
-                  {(account.provider === 'cloud115' || account.provider === 'openlist') && (
-                    <button type="button" disabled={!account.enabled || !account.has_credential}
-                      onClick={() => onFiles(account)} className={iconButtonCls} aria-haspopup="dialog">
-                      <Folder size={14} />文件管理
-                    </button>
-                  )}
-                  {account.provider === 'cloud115' && (
-                    <button type="button" onClick={() => onOpen115Monitor(account)} className={iconButtonCls} aria-haspopup="dialog">
-                      <Activity size={14} />接口监控
-                    </button>
-                  )}
-                  <button type="button" disabled={testing} aria-busy={testing} onClick={() => onTest(account)} className={iconButtonCls}>
-                    <RefreshCw size={14} className={testing ? 'animate-spin' : undefined} />
-                    {testing ? '测试中…' : '测试'}
-                  </button>
-                  <button type="button" disabled={testing} onClick={() => onEdit(account)} className={iconButtonCls}>
-                    <Pencil size={14} />
-                    编辑
-                  </button>
-                  <button type="button" disabled={testing} onClick={() => onDelete(account)} className={`${iconButtonCls} text-rose-500`}>
-                    <Trash2 size={14} />
-                    删除
-                  </button>
                 </div>
               </div>
             )
@@ -447,6 +453,12 @@ function AccountSection({
       )}
     </section>
   )
+}
+
+function format115AccountSpace(formatted?: string, bytes?: number): string {
+  if (formatted) return formatted.replace(/(\d)\s*([A-Za-z]+)$/, '$1 $2')
+  if (bytes == null) return '—'
+  return bytes === 0 ? '0 B' : formatBytes(bytes)
 }
 
 function Strm115AccountDetails({ accountId }: { accountId: string }) {
@@ -466,28 +478,27 @@ function Strm115AccountDetails({ accountId }: { accountId: string }) {
       </p>
     )
   }
-  const bytes = info.remaining_bytes
-  const space = info.remaining_space || (bytes === 0 ? '0 B' : bytes ? formatBytes(bytes) : '—')
+  const usedSpace = format115AccountSpace(info.used_space, info.used_bytes)
+  const totalSpace = format115AccountSpace(info.total_space, info.total_bytes)
   const expiry = new Date((info.vip_expires_at ?? NaN) * 1000)
   let expiryLabel = '—'
   if (info.vip_expires_at === 0) {
     expiryLabel = '无'
   } else if (Number.isFinite(expiry.getTime())) {
-    expiryLabel = expiry.toLocaleString('zh-CN', {
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    expiryLabel = expiry.toLocaleDateString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit',
     })
   }
   return (
     <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {[
-        { label: '剩余空间', value: space },
-        { label: '到期时间', value: expiryLabel },
-      ].map(({ label, value }) => (
-        <div key={label} className="flex flex-wrap items-baseline gap-x-1.5">
-          <dt className="text-ink-50">{label}</dt>
-          <dd className="font-medium text-ink-600">{value}</dd>
-        </div>
-      ))}
+      <div className="flex items-baseline whitespace-nowrap">
+        <dt className="text-ink-50">已用</dt>
+        <dd className="font-medium text-ink-600">{usedSpace}/{totalSpace}</dd>
+      </div>
+      <div className="flex items-baseline gap-x-1.5 whitespace-nowrap">
+        <dt className="text-ink-50">到期时间</dt>
+        <dd className="font-medium text-ink-600">{expiryLabel}</dd>
+      </div>
     </dl>
   )
 }

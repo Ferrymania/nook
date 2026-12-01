@@ -154,9 +154,15 @@ func TestStrm115AccountInfo(t *testing.T) {
 		}
 		switch r.Header.Get("Authorization") {
 		case "Bearer vip-test":
-			_, _ = io.WriteString(w, `{"state":true,"data":{"user_id":42,"user_name":"viewer","rt_space_info":{"all_remain":{"size":"1099511627776","size_format":"1 TB"}},"vip_info":{"level_name":"年费VIP","expire":1830000000}}}`)
+			_, _ = io.WriteString(w, `{"state":true,"data":{"user_id":42,"user_name":"viewer","rt_space_info":{
+				"all_remain":{"size":"1099511627776","size_format":"1 TB"},
+				"all_use":{"size":2199023255552,"size_format":"2 TB"},
+				"all_total":{"size":"3298534883328","size_format":"3 TB"}
+			},"vip_info":{"level_name":"年费VIP","expire":1830000000}}}`)
 		case "Bearer free-test":
-			_, _ = io.WriteString(w, `{"state":true,"data":{"rt_space_info":{"all_remain":{"size":0}},"vip_info":{"level_name":"原石会员","expire":"0"}}}`)
+			_, _ = io.WriteString(w, `{"state":true,"data":{"rt_space_info":{"all_remain":{"size":0},"all_use":{"size":0},"all_total":{"size":0}},"vip_info":{"level_name":"原石会员","expire":"0"}}}`)
+		case "Bearer missing-used-test":
+			_, _ = io.WriteString(w, `{"state":true,"data":{"rt_space_info":{"all_remain":{"size":100},"all_total":{"size":300}}}}`)
 		case "Bearer partial-test":
 			_, _ = io.WriteString(w, `{"state":true,"data":{"user_id":42}}`)
 		default:
@@ -175,8 +181,14 @@ func TestStrm115AccountInfo(t *testing.T) {
 		name string
 		want map[string]any
 	}{
-		{"vip", map[string]any{"remaining_space": "1 TB", "remaining_bytes": float64(1099511627776), "vip_expires_at": float64(1830000000)}},
-		{"free", map[string]any{"remaining_bytes": float64(0), "vip_expires_at": float64(0)}},
+		{"vip", map[string]any{
+			"remaining_space": "1 TB", "remaining_bytes": float64(1099511627776),
+			"used_space": "2 TB", "used_bytes": float64(2199023255552),
+			"total_space": "3 TB", "total_bytes": float64(3298534883328),
+			"vip_expires_at": float64(1830000000),
+		}},
+		{"free", map[string]any{"remaining_bytes": float64(0), "used_bytes": float64(0), "total_bytes": float64(0), "vip_expires_at": float64(0)}},
+		{"missing-used", map[string]any{"remaining_bytes": float64(100), "used_bytes": float64(200), "total_bytes": float64(300)}},
 		{"partial", map[string]any{}},
 		{"unauthorized", nil},
 	} {
