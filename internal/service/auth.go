@@ -198,16 +198,13 @@ func (s *AuthService) authenticatePassword(ctx context.Context, username, passwo
 	if u == nil {
 		return nil, ErrInvalidCredentials
 	}
-	// 检查用户是否激活
-	if !u.IsActive {
-		return nil, ErrUserInactive
+	if err := passwordLoginError(u, time.Now()); err != nil {
+		return nil, err
 	}
-	// 账号到期则停用登录，直到管理员或兑换码续期。
-	if u.ExpiredAt != nil && time.Now().After(*u.ExpiredAt) {
-		return nil, ErrUserExpired
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
-		return nil, ErrInvalidCredentials
+	passwordMatches := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+	u, err = s.recordPasswordAttempt(ctx, u, passwordMatches)
+	if err != nil {
+		return nil, err
 	}
 	if u.Role == "admin" && password == DefaultAdminPassword && !u.ForcePasswordReset {
 		if err := s.requirePasswordReset(ctx, u); err != nil {

@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { AccessLog, Setting, User } from '../types'
+import type { AccessLog, AdminUser, Setting, User } from '../types'
 
 export interface DatabaseStatus {
   type: 'postgres'
@@ -15,7 +15,7 @@ export interface DatabaseStatus {
 }
 
 export interface UserListResponse {
-  users: User[]
+  users: AdminUser[]
   max_users: number
   current_users: number
 }

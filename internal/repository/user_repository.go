@@ -136,7 +136,12 @@ func (r *UserRepository) ReplacePassword(ctx context.Context, id, currentHash, n
 }
 
 func passwordFields(hash string) map[string]any {
-	return map[string]any{"password_hash": hash, "force_password_reset": false}
+	return map[string]any{
+		"password_hash":         hash,
+		"force_password_reset":  false,
+		"failed_login_attempts": 0,
+		"login_locked_until":    nil,
+	}
 }
 
 // TouchLogin updates the last login timestamp.

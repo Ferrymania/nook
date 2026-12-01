@@ -22,6 +22,11 @@ export interface User {
   updated_at: string
 }
 
+export interface AdminUser extends User {
+  expired_at?: string
+  login_locked_until?: string
+}
+
 export interface TokenPair {
   access_token: string
   refresh_token: string
