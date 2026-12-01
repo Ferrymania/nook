@@ -33,6 +33,7 @@ import type { Media } from '../types'
 export type SeriesCard = {
   key: string
   rep: Media
+  genre_names?: string[]
   linkMedia?: Media
   linkLibraryId?: string
   count: number

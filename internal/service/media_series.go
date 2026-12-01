@@ -34,6 +34,7 @@ type libraryRowsCacheValue struct {
 type SeriesCard struct {
 	Key         string      `json:"key"`
 	Rep         model.Media `json:"rep"`
+	GenreNames  []string    `json:"genre_names,omitempty"`
 	LinkMedia   model.Media `json:"linkMedia"`
 	Count       int         `json:"count"`
 	IsSeries    bool        `json:"is_series,omitempty"`
@@ -554,7 +555,9 @@ func groupMediaSeriesCardsFromKeys(count int, mediaAt func(int) model.Media, key
 	})
 	cards := make([]SeriesCard, 0, len(groups))
 	for _, group := range groups {
-		cards = append(cards, group.card)
+		card := group.card
+		card.GenreNames = genre.Names(card.Rep.Genres)
+		cards = append(cards, card)
 	}
 	return cards
 }
