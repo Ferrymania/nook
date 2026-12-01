@@ -42,27 +42,6 @@ func TestApplyRuntimeSettingTranscodeSwitches(t *testing.T) {
 	}
 }
 
-func TestRuntimePlaybackModeKeepsExplicitSettings(t *testing.T) {
-	cfg := &config.Config{}
-	ApplyRuntimeSetting(cfg, PlaybackDirectOnlySettingKey, "false")
-	if !cfg.AllowsTranscoding() {
-		t.Fatal("a saved legacy playback preference should enable transcoding")
-	}
-	ApplyRuntimeSetting(cfg, "transcode.enabled", "false")
-	ApplyRuntimeSetting(cfg, PlaybackDirectOnlySettingKey, "false")
-	if cfg.AllowsTranscoding() {
-		t.Fatal("a disabled transcoder should take precedence over a permissive playback preference")
-	}
-	ApplyRuntimeSetting(cfg, "transcode.enabled", "true")
-	if !cfg.AllowsTranscoding() {
-		t.Fatal("an explicit transcoder opt-in should allow transcoding")
-	}
-	ApplyRuntimeSetting(cfg, PlaybackDirectOnlySettingKey, "true")
-	if cfg.AllowsTranscoding() {
-		t.Fatal("an explicit direct-play-only preference should prevent transcoding")
-	}
-}
-
 func TestApplyRuntimeSettingMemoryCacheLimit(t *testing.T) {
 	cfg := &config.Config{}
 

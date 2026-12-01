@@ -163,7 +163,7 @@ export function PlayerPage() {
   // 媒体元数据加载失败（404 / 无权限等）：舞台区直接展示错误而不是永远「加载中」
   const [loadError, setLoadError] = useState('')
   // 「客户端直连解码」模式：宿主机不转码，播放器强制 direct play、隐藏 HLS 切换。
-  const [directOnly, setDirectOnly] = useState(true)
+  const [directOnly, setDirectOnly] = useState(false)
   const [directOnlyKnown, setDirectOnlyKnown] = useState(false)
   const [resumePosition, setResumePosition] = useState(0)
   const [initialSeekDone, setInitialSeekDone] = useState(false)
@@ -192,7 +192,7 @@ export function PlayerPage() {
   const hlsSourceRef = useRef<'cloud' | 'local'>('local')
   // 起播看门狗要等到 20 秒后才判定，判定时用 ref 读最新的「直连解码」开关，避免
   // 把回调塞进播放 effect 的依赖里反复重建。
-  const directOnlyRef = useRef(true)
+  const directOnlyRef = useRef(false)
   // 当前挂在画面上的「播放失败」横幅文案。这类提示描述的是「刚才那一下没起来」，
   // 画面真正播起来之后必须撤掉：上游冷启动慢 10 秒就会先误报一次，而播放随后
   // 是正常的，留在画面上就成了「编码不兼容」的假结论。
@@ -253,8 +253,8 @@ export function PlayerPage() {
   useEffect(() => {
     systemAPI
       .info()
-      .then((info) => setDirectOnly(info.direct_play_only ?? true))
-      .catch(() => undefined)
+      .then((info) => setDirectOnly(Boolean(info.direct_play_only)))
+      .catch(() => setDirectOnly(false))
       .finally(() => setDirectOnlyKnown(true))
   }, [])
 

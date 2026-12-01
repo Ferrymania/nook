@@ -54,7 +54,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("ai.max_concurrent", 3)
 
 	v.SetDefault("transcoder.encoder", "")
-	v.SetDefault("transcoder.enabled", false)
+	v.SetDefault("transcoder.enabled", true)
 	v.SetDefault("transcoder.hardware_accel", false)
 	v.SetDefault("transcoder.preset", "veryfast")
 	v.SetDefault("transcoder.video_bitrate", "1500k")

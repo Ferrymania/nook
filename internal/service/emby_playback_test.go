@@ -309,28 +309,19 @@ func TestEmbyPlaybackInfoRespectsDirectPlayOnly(t *testing.T) {
 		t.Fatalf("playback info: %v", err)
 	}
 	src := pb["MediaSources"].([]map[string]any)[0]
-	if src["SupportsTranscoding"] != false || src["TranscodingUrl"] != nil ||
-		src["SupportsDirectPlay"] != true || src["DirectStreamUrl"] != "/Videos/m-1/stream.mkv" {
-		t.Fatalf("expected direct play only by default, got %#v", src)
-	}
-
-	if err := svc.repo.Setting.Set(t.Context(), "transcode.enabled", "true"); err != nil {
-		t.Fatalf("save transcoding opt-in: %v", err)
-	}
-	ApplyRuntimeSettings(t.Context(), svc.cfg, svc.repo, svc.log)
-	pb, err = svc.PlaybackInfo(t.Context(), "m-1", "user-1")
-	if err != nil {
-		t.Fatalf("playback info after opt-in: %v", err)
-	}
-	src = pb["MediaSources"].([]map[string]any)[0]
 	if src["SupportsTranscoding"] != true {
-		t.Fatalf("expected SupportsTranscoding=true after opt-in, got %#v", src["SupportsTranscoding"])
+		t.Fatalf("expected SupportsTranscoding=true by default, got %#v", src["SupportsTranscoding"])
+	}
+	if _, ok := src["TranscodingUrl"]; !ok {
+		t.Fatalf("expected TranscodingUrl present by default: %#v", src)
 	}
 	if src["TranscodingUrl"] != "/Videos/m-1/master.m3u8" {
-		t.Fatalf("expected HLS TranscodingUrl after opt-in, got %#v", src["TranscodingUrl"])
+		t.Fatalf("expected HLS TranscodingUrl by default, got %#v", src["TranscodingUrl"])
 	}
 
-	ApplyRuntimeSetting(svc.cfg, PlaybackDirectOnlySettingKey, "true")
+	if err := svc.repo.Setting.Set(t.Context(), PlaybackDirectOnlySettingKey, "true"); err != nil {
+		t.Fatalf("enable direct-only: %v", err)
+	}
 	pb, err = svc.PlaybackInfo(t.Context(), "m-1", "user-1")
 	if err != nil {
 		t.Fatalf("playback info (direct-only): %v", err)

@@ -82,16 +82,6 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-// AllowsTranscoding reports the effective playback policy.
-func (cfg *Config) AllowsTranscoding() bool {
-	if cfg == nil {
-		return false
-	}
-	RuntimeMu.RLock()
-	defer RuntimeMu.RUnlock()
-	return cfg.Transcoder.Enabled && !cfg.Transcoder.DirectOnly
-}
-
 // asConfigFileNotFound 是 errors.As 的小辅助函数，避免在这个短文件中导入 errors。
 func asConfigFileNotFound(err error, target *viper.ConfigFileNotFoundError) bool {
 	if err == nil {

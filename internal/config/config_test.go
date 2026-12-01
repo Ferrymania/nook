@@ -11,7 +11,6 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
-	t.Setenv("NOOK_TRANSCODER_ENABLED", "")
 
 	wd, _ := os.Getwd()
 	defer func() { _ = os.Chdir(wd) }()
@@ -28,9 +27,6 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.App.MaxCPUThreads != 2 {
 		t.Fatalf("expected default MaxCPUThreads 2, got %d", cfg.App.MaxCPUThreads)
-	}
-	if cfg.AllowsTranscoding() || cfg.Transcoder.EnabledExplicit {
-		t.Fatal("a clean install should default to direct play only")
 	}
 	if cfg.Database.Type != "postgres" {
 		t.Fatalf("expected default database type postgres, got %q", cfg.Database.Type)
@@ -80,7 +76,6 @@ func TestEnvOverride(t *testing.T) {
 	t.Setenv("NOOK_DATABASE_DSN", "postgres://nook:secret@postgres:5432/nook?sslmode=disable")
 	t.Setenv("NOOK_CACHE_MEDIA_TTL_SECONDS", "30")
 	t.Setenv("NOOK_CACHE_MEMORY_MAX_SIZE_MB", "48")
-	t.Setenv("NOOK_TRANSCODER_ENABLED", "true")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
@@ -93,9 +88,6 @@ func TestEnvOverride(t *testing.T) {
 	}
 	if cfg.Cache.MediaTTLSeconds != 30 || cfg.Cache.MemoryMaxSizeMB != 48 {
 		t.Fatalf("expected memory cache config from env, got ttl=%d memory=%d", cfg.Cache.MediaTTLSeconds, cfg.Cache.MemoryMaxSizeMB)
-	}
-	if !cfg.AllowsTranscoding() || !cfg.Transcoder.EnabledExplicit {
-		t.Fatal("NOOK_TRANSCODER_ENABLED=true should enable transcoding")
 	}
 }
 

@@ -121,8 +121,7 @@ func (s *Cloud115PlaybackService) PlaybackInfo(ctx context.Context, mediaID stri
 	}
 
 	provider := MediaPlaybackProvider(m)
-	transcodeAllowed := s.cfg.AllowsTranscoding()
-	localQualities := LocalQualityOptions(m, transcodeAllowed && s.localTranscodeAvailable())
+	localQualities := LocalQualityOptions(m, s.localTranscodeAvailable())
 	localDefault := DefaultLocalHLSQualityID(m)
 	info := &PlaybackInfo{
 		MediaID:        m.ID,
@@ -130,11 +129,6 @@ func (s *Cloud115PlaybackService) PlaybackInfo(ctx context.Context, mediaID stri
 		DefaultQuality: localDefault,
 		LocalQualities: localQualities,
 		Transcode:      Cloud115TranscodeState{State: "idle"},
-	}
-	if !transcodeAllowed {
-		info.DefaultQuality = "original"
-		info.Fallback = []string{"direct"}
-		return info, nil
 	}
 	if provider != model.StrmProvider115 {
 		info.Fallback = []string{"direct", "local_hls"}
@@ -191,18 +185,12 @@ func (s *Cloud115PlaybackService) PlaybackInfo(ctx context.Context, mediaID stri
 
 // StartTranscode 显式触发某个清晰度的云端转码，返回最新状态。
 func (s *Cloud115PlaybackService) StartTranscode(ctx context.Context, mediaID string, definition int) (*PlaybackInfo, error) {
-	if !s.cfg.AllowsTranscoding() {
-		return nil, ErrTranscodeDisabled
-	}
 	return s.PlaybackInfo(ctx, mediaID, definition)
 }
 
 // ResolveCloud115URL 返回指定清晰度的 115 云端 m3u8 地址。
 // 档位尚未转码完成时返回 ErrCloud115TranscodePending。
 func (s *Cloud115PlaybackService) ResolveCloud115URL(ctx context.Context, mediaID string, definition int) (string, *cloud115.VideoPlayData, error) {
-	if !s.cfg.AllowsTranscoding() {
-		return "", nil, ErrTranscodeDisabled
-	}
 	m, err := s.repo.Media.FindByID(ctx, mediaID)
 	if err != nil {
 		return "", nil, err

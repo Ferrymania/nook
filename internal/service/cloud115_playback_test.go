@@ -11,7 +11,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 	"github.com/Ferrymania/nook/internal/service/cloud115"
@@ -92,25 +91,9 @@ func TestCloud115PlaybackInfoTriggersTranscodeOnce(t *testing.T) {
 	if err := db.Create(media).Error; err != nil {
 		t.Fatalf("create media: %v", err)
 	}
-	cfg := &config.Config{}
-	svc := NewCloud115PlaybackService(cfg, zap.NewNop(), repos, strm)
+	svc := NewCloud115PlaybackService(nil, zap.NewNop(), repos, strm)
 
 	info, err := svc.PlaybackInfo(ctx, media.ID, 0)
-	if err != nil || len(info.Fallback) != 1 || info.Fallback[0] != "direct" || len(info.CloudQualities) != 0 {
-		t.Fatalf("expected direct-only playback info by default: %#v, %v", info, err)
-	}
-	if _, err := svc.StartTranscode(ctx, media.ID, 4); !errors.Is(err, ErrTranscodeDisabled) {
-		t.Fatalf("start transcode error = %v, want ErrTranscodeDisabled", err)
-	}
-	if _, _, err := svc.ResolveCloud115URL(ctx, media.ID, 4); !errors.Is(err, ErrTranscodeDisabled) {
-		t.Fatalf("resolve cloud URL error = %v, want ErrTranscodeDisabled", err)
-	}
-	if atomic.LoadInt32(&playCalls) != 0 || atomic.LoadInt32(&pushCalls) != 0 {
-		t.Fatal("direct-play-only mode should not call the 115 transcoding APIs")
-	}
-
-	ApplyRuntimeSetting(cfg, "transcode.enabled", "true")
-	info, err = svc.PlaybackInfo(ctx, media.ID, 0)
 	if err != nil {
 		t.Fatalf("first playback info: %v", err)
 	}
@@ -189,8 +172,7 @@ func TestCloud115PlaybackInfoTranscodePendingBeforeReady(t *testing.T) {
 	if err := db.Create(media).Error; err != nil {
 		t.Fatalf("create media: %v", err)
 	}
-	cfg := &config.Config{Transcoder: config.TranscoderConfig{Enabled: true}}
-	svc := NewCloud115PlaybackService(cfg, zap.NewNop(), repos, strm)
+	svc := NewCloud115PlaybackService(nil, zap.NewNop(), repos, strm)
 	if _, _, err := svc.ResolveCloud115URL(ctx, media.ID, 4); !errors.Is(err, ErrCloud115TranscodePending) {
 		t.Fatalf("resolve pending err = %v, want ErrCloud115TranscodePending", err)
 	}

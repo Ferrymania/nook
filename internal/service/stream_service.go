@@ -87,6 +87,20 @@ var ErrCloudPlaybackUnavailable = errors.New("cloud media playback unavailable: 
 
 var ErrCloudPlaybackDisabled = errors.New("cloud media playback disabled by admin settings")
 
+// directPlayOnly reports whether the admin enabled「客户端直连解码」mode,
+// in which the host never transcodes (HLS is refused) and all playback is
+// handled by the client (direct play / 302 redirect).
+func (s *StreamService) directPlayOnly(ctx context.Context) bool {
+	if s.repo == nil || s.repo.Setting == nil {
+		return false
+	}
+	v, err := s.repo.Setting.Get(ctx, PlaybackDirectOnlySettingKey)
+	if err != nil {
+		return false
+	}
+	return parseBoolSetting(v, false)
+}
+
 // Probe re-runs ffprobe against an existing media row and refreshes the
 // extracted metadata. Used by the admin UI's "rescan" button.
 func (s *StreamService) Probe(ctx context.Context, mediaID string, probe *FFprobeService) error {

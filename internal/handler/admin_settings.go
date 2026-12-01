@@ -3,14 +3,12 @@ package handler
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/Ferrymania/nook/internal/config"
-	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/service"
 )
 
@@ -32,20 +30,10 @@ func listSettingsHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		directOnly := strconv.FormatBool(!svc.Cfg.AllowsTranscoding())
-		hasPlaybackMode := false
 		for i := range settings {
-			key := settings[i].Key
-			switch {
-			case key == service.PlaybackDirectOnlySettingKey:
-				settings[i].Value = directOnly
-				hasPlaybackMode = true
-			case maskedSettingKeys[key]:
+			if maskedSettingKeys[settings[i].Key] {
 				settings[i].Value = service.MaskSecret(settings[i].Value)
 			}
-		}
-		if !hasPlaybackMode {
-			settings = append(settings, model.Setting{Key: service.PlaybackDirectOnlySettingKey, Value: directOnly})
 		}
 		c.JSON(http.StatusOK, settings)
 	}
@@ -81,11 +69,8 @@ func updateSettingHandler(svc *service.Container) gin.HandlerFunc {
 		if svc.FFprobe != nil && (req.Key == "ffprobe.max_concurrent" || req.Key == "app.ffprobe_max_concurrent") {
 			svc.FFprobe.SetMaxConcurrent(svc.Cfg.App.FFprobeMaxConcurrent)
 		}
-		switch req.Key {
-		case service.PlaybackDirectOnlySettingKey, "transcode.enabled", "transcoder.enabled":
-			if svc.Transcoder != nil && !svc.Cfg.AllowsTranscoding() {
-				svc.Transcoder.StopAll()
-			}
+		if req.Key == "transcode.enabled" && !svc.Cfg.Transcoder.Enabled {
+			svc.Transcoder.StopAll()
 		}
 		if req.Key == "transcode.hw_enabled" || req.Key == "transcode.hw_accel" || req.Key == "transcoder.hardware_accel" || req.Key == "transcoder.encoder" {
 			svc.Transcoder.StopAll()
