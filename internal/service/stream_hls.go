@@ -20,7 +20,7 @@ import (
 func (s *StreamService) ServeHLSPlaylist(w http.ResponseWriter, r *http.Request, mediaID string) error {
 	// 「客户端直连解码」模式下宿主机不提供转码，HLS 一律拒绝，
 	// 迫使播放器走 direct play 本地解码。
-	if s.directPlayOnly(r.Context()) {
+	if !s.cfg.AllowsTranscoding() {
 		return ErrTranscodeDisabled
 	}
 	startSec := parseHLSStartSec(r)

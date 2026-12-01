@@ -11,6 +11,8 @@ import (
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
+const PlaybackDirectOnlySettingKey = "playback.direct_only"
+
 func ApplyRuntimeSettings(ctx context.Context, cfg *config.Config, repos *repository.Container, log *zap.Logger) {
 	if cfg == nil || repos == nil || repos.Setting == nil {
 		return
@@ -61,8 +63,15 @@ func ApplyRuntimeSetting(cfg *config.Config, key, value string) {
 			}
 			cfg.App.MaxCPUThreads = n
 		}
+	case PlaybackDirectOnlySettingKey:
+		cfg.Transcoder.DirectOnly = parseBoolSetting(value, false)
+		if !cfg.Transcoder.EnabledExplicit {
+			// Preserve installations that saved a playback preference before both keys were written.
+			cfg.Transcoder.Enabled = !parseBoolSetting(value, true)
+		}
 	case "transcode.enabled", "transcoder.enabled":
-		cfg.Transcoder.Enabled = parseBoolSetting(value, true)
+		cfg.Transcoder.Enabled = parseBoolSetting(value, false)
+		cfg.Transcoder.EnabledExplicit = true
 	case "transcode.hw_enabled", "transcoder.hardware_accel":
 		cfg.Transcoder.HardwareAccel = parseBoolSetting(value, false)
 	case "transcode.hw_accel", "transcoder.encoder":

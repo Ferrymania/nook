@@ -25,12 +25,6 @@ var startedAt = time.Now()
 
 func systemInfoHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		directOnly := false
-		if svc.Repo != nil && svc.Repo.Setting != nil {
-			if v, err := svc.Repo.Setting.Get(c.Request.Context(), service.PlaybackDirectOnlySettingKey); err == nil {
-				directOnly = service.ParseBoolSetting(v, false)
-			}
-		}
 		version := svc.Version
 		if strings.TrimSpace(version) == "" {
 			version = "dev"
@@ -43,7 +37,7 @@ func systemInfoHandler(svc *service.Container) gin.HandlerFunc {
 			"arch":             runtime.GOARCH,
 			"data_dir":         svc.Cfg.App.DataDir,
 			"cache_dir":        svc.Cfg.Cache.CacheDir,
-			"direct_play_only": directOnly,
+			"direct_play_only": !svc.Cfg.AllowsTranscoding(),
 		})
 	}
 }

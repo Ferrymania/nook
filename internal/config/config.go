@@ -75,10 +75,21 @@ func Load() (*Config, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
+	cfg.Transcoder.EnabledExplicit = v.InConfig("transcoder.enabled") || os.Getenv("NOOK_TRANSCODER_ENABLED") != ""
 	if err := cfg.normalize(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// AllowsTranscoding reports the effective playback policy.
+func (cfg *Config) AllowsTranscoding() bool {
+	if cfg == nil {
+		return false
+	}
+	RuntimeMu.RLock()
+	defer RuntimeMu.RUnlock()
+	return cfg.Transcoder.Enabled && !cfg.Transcoder.DirectOnly
 }
 
 // asConfigFileNotFound 是 errors.As 的小辅助函数，避免在这个短文件中导入 errors。

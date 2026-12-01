@@ -22,9 +22,7 @@ export function PlaybackSettingsPanel({ values, saving = false, onChange }: Prop
   const proxyDescriptionID = useId()
   const valueOf = (key: string) => values[key] ?? generalSettingsGroup.items.find((item) => item.key === key)?.defaultValue ?? ''
   const isOn = (key: string) => ['true', '1', 'on'].includes(valueOf(key))
-  // Preserve the legacy restriction and synchronize both keys with the selected mode.
-  const transcodeEnabled = ['true', '1', 'on'].includes(values['transcode.enabled'] ?? 'true')
-  const directOnly = isOn(directOnlySetting.key) || !transcodeEnabled
+  const directOnly = isOn(directOnlySetting.key)
   const setDirectOnly = (enabled: boolean) => {
     onChange(directOnlySetting.key, enabled ? 'true' : 'false')
     onChange('transcode.enabled', enabled ? 'false' : 'true')

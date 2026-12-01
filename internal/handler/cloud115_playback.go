@@ -58,6 +58,10 @@ func mediaTranscodeHandler(svc *service.Container) gin.HandlerFunc {
 		}
 		_ = c.ShouldBindJSON(&req)
 		info, err := svc.Cloud115.StartTranscode(c.Request.Context(), m.ID, req.Definition)
+		if errors.Is(err, service.ErrTranscodeDisabled) {
+			c.JSON(http.StatusConflict, gin.H{"error": "transcode disabled"})
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
@@ -86,6 +90,10 @@ func cloud115HLSMasterHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		if c.Writer.Written() {
+			return
+		}
+		if errors.Is(err, service.ErrTranscodeDisabled) {
+			c.JSON(http.StatusConflict, gin.H{"error": "transcode disabled"})
 			return
 		}
 		if errors.Is(err, service.ErrCloud115TranscodePending) {

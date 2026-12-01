@@ -548,7 +548,7 @@ func (e *EmbyService) itemPayload(ctx context.Context, m *model.Media, fav bool,
 		backdropTags = append(backdropTags, m.ID+"-bd")
 	}
 
-	mediaSources := e.mediaSourcesForItem(ctx, m, true, false)
+	mediaSources := e.mediaSourcesForItem(ctx, m, true, !e.cfg.AllowsTranscoding())
 	primarySource := mediaSources[0]
 	runTimeTicks, _ := primarySource["RunTimeTicks"].(int64)
 	durationMs := runTimeTicks / 10_000

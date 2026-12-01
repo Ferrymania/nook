@@ -233,16 +233,13 @@ func TestEmbyLowercaseVideoHLSRouteDoesNot404WhenDirectOnly(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("create media: %v", err)
 	}
-	if err := repos.Setting.Set(t.Context(), service.PlaybackDirectOnlySettingKey, "true"); err != nil {
-		t.Fatalf("set direct-only: %v", err)
-	}
-
 	const secret = "test-secret"
 	router := gin.New()
+	cfg := &config.Config{}
 	registerEmbyRoutes(router, secret, &service.Container{
 		Repo:   repos,
-		Emby:   service.NewEmbyService(&config.Config{}, zap.NewNop(), repos),
-		Stream: service.NewStreamService(&config.Config{}, zap.NewNop(), repos, nil),
+		Emby:   service.NewEmbyService(cfg, zap.NewNop(), repos),
+		Stream: service.NewStreamService(cfg, zap.NewNop(), repos, nil),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/videos/media-1/master.m3u8?api_key="+signedTestToken(t, secret), nil)

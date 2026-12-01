@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,6 +15,54 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
+
+func TestAdminPlaybackModeMatchesPlayerInfo(t *testing.T) {
+	router, svc := newDeviceTestEnv(t)
+	svc.Cfg = &config.Config{}
+	router.GET("/api/admin/settings", listSettingsHandler(svc))
+	router.PUT("/api/admin/settings", updateSettingHandler(svc))
+	router.GET("/api/system/info", systemInfoHandler(svc))
+
+	assertMode := func(wantDirectOnly bool) {
+		t.Helper()
+		settingsResponse := doJSON(t, router, http.MethodGet, "/api/admin/settings", "admin", "admin")
+		var settings []model.Setting
+		if err := json.Unmarshal(settingsResponse.Body.Bytes(), &settings); err != nil || settingsResponse.Code != http.StatusOK {
+			t.Fatalf("settings returned %d %s (%v)", settingsResponse.Code, settingsResponse.Body.String(), err)
+		}
+		var mode string
+		for _, setting := range settings {
+			if setting.Key == service.PlaybackDirectOnlySettingKey {
+				mode = setting.Value
+			}
+		}
+		if mode != strconv.FormatBool(wantDirectOnly) {
+			t.Fatalf("settings direct-only = %q, want %t", mode, wantDirectOnly)
+		}
+		infoResponse := doJSON(t, router, http.MethodGet, "/api/system/info", "admin", "admin")
+		var info struct {
+			DirectOnly *bool `json:"direct_play_only"`
+		}
+		if err := json.Unmarshal(infoResponse.Body.Bytes(), &info); err != nil || infoResponse.Code != http.StatusOK ||
+			info.DirectOnly == nil || *info.DirectOnly != wantDirectOnly {
+			t.Fatalf("system info returned %d %s (%v), want direct-only %t", infoResponse.Code, infoResponse.Body.String(), err, wantDirectOnly)
+		}
+	}
+
+	assertMode(true)
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/settings", strings.NewReader(`{"key":"transcode.enabled","value":"true"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("save transcode opt-in returned %d %s", w.Code, w.Body.String())
+	}
+	assertMode(false)
+
+	svc.Cfg = &config.Config{}
+	service.ApplyRuntimeSettings(t.Context(), svc.Cfg, svc.Repo, svc.Log)
+	assertMode(false)
+}
 
 func TestPlaybackSettingsRoutesAreAccountScoped(t *testing.T) {
 	router, svc := newDeviceTestEnv(t)

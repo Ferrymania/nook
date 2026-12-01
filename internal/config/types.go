@@ -16,6 +16,8 @@ type Config struct {
 type TranscoderConfig struct {
 	Encoder            string `mapstructure:"encoder"` // "" / nvenc / qsv / vaapi
 	Enabled            bool   `mapstructure:"enabled"`
+	EnabledExplicit    bool   `mapstructure:"-"` // A deployment or saved engine setting overrides the legacy playback preference.
+	DirectOnly         bool   `mapstructure:"-"` // The saved playback restriction also applies when the engine is enabled.
 	HardwareAccel      bool   `mapstructure:"hardware_accel"`
 	Preset             string `mapstructure:"preset"`
 	VideoBitrate       string `mapstructure:"video_bitrate"`

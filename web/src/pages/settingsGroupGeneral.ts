@@ -10,7 +10,7 @@ export const generalSettingsGroup: SettingGroup = {
       label: '客户端直连解码',
       type: 'toggle',
       hint: '开启：由客户端解码，服务器不转码。关闭：允许服务器按需转码。客户端不支持源格式时，开启此项可能无法播放。',
-      defaultValue: 'false',
+      defaultValue: 'true',
     },
     {
       key: 'playback.proxy_remote',

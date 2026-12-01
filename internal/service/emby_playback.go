@@ -28,7 +28,7 @@ func (e *EmbyService) PlaybackInfo(ctx context.Context, mediaID, userID string) 
 		}
 	}
 	return map[string]any{
-		"MediaSources":  e.mediaSourcesForItem(ctx, m, false, e.directPlayOnly(ctx)),
+		"MediaSources":  e.mediaSourcesForItem(ctx, m, false, !e.cfg.AllowsTranscoding()),
 		"PlaySessionId": fmt.Sprintf("%s-%d", m.ID, time.Now().UnixMilli()),
 	}, nil
 }
@@ -159,19 +159,6 @@ func applyProbeResultToMediaValue(m *model.Media, probe *ProbeResult) {
 	if strings.TrimSpace(probe.Container) != "" {
 		m.Container = probe.Container
 	}
-}
-
-// directPlayOnly reports whether the admin enabled「客户端直连解码」mode.
-// In that mode the host never transcodes; clients must direct-play.
-func (e *EmbyService) directPlayOnly(ctx context.Context) bool {
-	if e.repo == nil || e.repo.Setting == nil {
-		return false
-	}
-	v, err := e.repo.Setting.Get(ctx, PlaybackDirectOnlySettingKey)
-	if err != nil {
-		return false
-	}
-	return parseBoolSetting(v, false)
 }
 
 func (e *EmbyService) playableMedia(ctx context.Context, id, userID string) (*model.Media, error) {
