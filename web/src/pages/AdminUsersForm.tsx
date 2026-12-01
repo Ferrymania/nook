@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, SlidersHorizontal } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 
 import { AdminCreateUserDialog } from './AdminCreateUserDialog'
 import { AdminUserLimitDialog } from './AdminUserLimitDialog'
@@ -27,13 +27,12 @@ export function AdminUsersForm({
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-2xl font-semibold text-ink-600">用户管理</h1>
-          <div className="flex items-center gap-2">
-            <span className="text-sm tabular-nums text-(--app-muted)">{usersCount} / {maxUsers} 人</span>
-            <button type="button" className="btn-outline min-h-8 px-2.5! py-1! text-xs!" aria-haspopup="dialog"
-              onClick={() => setShowLimit(true)}>
-              <SlidersHorizontal size={14} aria-hidden="true" />用户上限
-            </button>
-          </div>
+          <button type="button" aria-haspopup="dialog" title="修改用户上限" onClick={() => setShowLimit(true)}
+            className="-mx-1.5 inline-flex min-h-8 items-center gap-1.5 rounded-md px-1.5 text-sm whitespace-nowrap tabular-nums text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)">
+            {usersCount} / {maxUsers} 人
+            <Pencil size={12} aria-hidden="true" />
+            <span className="sr-only">，修改用户上限</span>
+          </button>
         </div>
         <button type="button" className="btn-primary ml-auto h-11 shrink-0" aria-haspopup="dialog" disabled={userLimitReached}
           onClick={() => setShowCreate(true)}>

@@ -39,6 +39,10 @@ export interface StrmAccountConfigPreview {
 export interface Strm115AccountInfo {
   remaining_space?: string
   remaining_bytes?: number
+  used_space?: string
+  used_bytes?: number
+  total_space?: string
+  total_bytes?: number
   vip_expires_at?: number
 }
 
