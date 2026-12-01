@@ -75,6 +75,7 @@ func Load() (*Config, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
+	cfg.Transcoder.EnabledExplicit = v.InConfig("transcoder.enabled") || os.Getenv("NOOK_TRANSCODER_ENABLED") != ""
 	if err := cfg.normalize(); err != nil {
 		return nil, err
 	}
