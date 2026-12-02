@@ -100,7 +100,7 @@ func (e *EmbyService) PlaylistItems(ctx context.Context, id string, p ItemsParam
 		if err != nil {
 			return nil, err
 		}
-		if item == nil || !providerIDs.matchesItem(item) {
+		if item == nil || !providerIDs.matchesItem(item) || !p.matchesItem(item) {
 			continue
 		}
 		kind, _ := item["Type"].(string)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -34,6 +35,9 @@ func (e *EmbyService) Item(ctx context.Context, mediaID, userID string) (map[str
 func (e *EmbyService) item(ctx context.Context, mediaID, userID string) (map[string]any, error) {
 	if e == nil {
 		return nil, nil
+	}
+	if embyIsPersonID(mediaID) {
+		return e.Person(ctx, mediaID, userID)
 	}
 	if mediaID == EmbyPlaylistsFolderID {
 		return e.playlistsFolder(ctx, userID)
@@ -342,7 +346,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 	if len(localIDs) > 0 {
 		var medias []model.Media
 		q := e.repo.DB.WithContext(ctx).Where("id IN ?", localIDs)
-		q = providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID))
+		q = p.applyMedia(providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID)))
 		if err := q.Find(&medias).Error; err != nil {
 			return nil, err
 		}
@@ -479,7 +483,7 @@ func (e *EmbyService) resumableItems(ctx context.Context, p ItemsParams) (map[st
 	if len(mediaIDs) > 0 {
 		var medias []model.Media
 		q := e.repo.DB.WithContext(ctx).Where("id IN ?", mediaIDs)
-		q = providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID))
+		q = p.applyMedia(providerIDs.applyToMedia(e.applyUserMediaVisibility(ctx, q, p.UserID)))
 		if err := q.Find(&medias).Error; err != nil {
 			return nil, err
 		}
@@ -663,32 +667,55 @@ func (e *EmbyService) resolveMediaPeople(ctx context.Context, m *model.Media) []
 	if cacheKey == "" {
 		return []map[string]any{}
 	}
+	localKey := localPeopleKey(m)
+	if e.repo != nil && m.ID != "" {
+		var snapshot model.EmbyWorkPeople
+		// Prefer canonical provider credits to a file-specific fallback.
+		query := e.repo.DB.WithContext(ctx).Where("source_key IN ? AND refresh_at > ? AND jsonb_array_length(people)>0", []string{cacheKey, localKey}, time.Now()).
+			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN source_key=? THEN 0 ELSE 1 END", Vars: []any{cacheKey}}}).Limit(1).Find(&snapshot)
+		if query.Error == nil && len(snapshot.People) > 0 {
+			e.rememberMediaPeople(snapshot.SourceKey, snapshot.People)
+			e.rememberPersonImages(snapshot.People)
+			return snapshot.People
+		}
+	}
 	if people, ok := e.cachedMediaPeople(cacheKey); ok {
 		return people
 	}
-	people := e.fetchTMDbPeople(ctx, m)
+	if localKey != cacheKey {
+		if people, ok := e.cachedMediaPeople(localKey); ok {
+			return people
+		}
+	}
+	people, _ := e.fetchTMDbPeople(ctx, m)
 	if len(people) == 0 {
 		people = e.resolveNFOMediaPeople(m)
+		cacheKey = localKey
+	}
+	if len(people) > 0 && e.repo != nil && m.ID != "" {
+		if err := e.saveWorkPeople(ctx, cacheKey, people, 7*24*time.Hour, false); err != nil && e.log != nil {
+			e.log.Debug("save detail credits", zap.Error(err))
+		}
 	}
 	e.rememberMediaPeople(cacheKey, people)
 	return people
 }
 
 func seriesPeopleMedia(group embySeriesGroup) *model.Media {
-	if group.TMDbID <= 0 {
-		return nil
-	}
 	if len(group.Episodes) > 0 {
 		media := group.Episodes[0]
 		media.TMDbID = group.TMDbID
 		return &media
 	}
+	if group.TMDbID <= 0 {
+		return nil
+	}
 	return &model.Media{Title: group.Name, TMDbID: group.TMDbID, SeasonNum: 1}
 }
 
-func (e *EmbyService) fetchTMDbPeople(ctx context.Context, m *model.Media) []map[string]any {
+func (e *EmbyService) fetchTMDbPeople(ctx context.Context, m *model.Media) ([]map[string]any, error) {
 	if e == nil || m == nil {
-		return nil
+		return nil, nil
 	}
 	var people []map[string]any
 	if e.tmdb != nil && m.TMDbID > 0 {
@@ -699,15 +726,16 @@ func (e *EmbyService) fetchTMDbPeople(ctx context.Context, m *model.Media) []map
 		people, err := e.tmdb.GetPeople(ctx, m.TMDbID, mediaType)
 		if err != nil {
 			if e.log != nil {
-				e.log.Debug("tmdb: detail people lookup failed", zap.Int("tmdb_id", m.TMDbID), zap.String("type", mediaType), zap.Error(err))
+				e.log.Debug("tmdb: detail people lookup failed", zap.Int("tmdb_id", m.TMDbID), zap.String("type", mediaType))
 			}
+			return nil, err
 		} else if len(people) > 0 {
 			e.rememberPersonImages(people)
-			return people
+			return people, nil
 		}
 	}
 
-	return people
+	return people, nil
 }
 
 func embyMediaPeopleCacheKey(m *model.Media) string {
@@ -756,6 +784,9 @@ func (e *EmbyService) resolveNFOMediaPeople(m *model.Media) []map[string]any {
 	}
 	add(filepath.Join(dir, "movie.nfo"))
 	add(filepath.Join(dir, "tvshow.nfo"))
+	if embySeasonDirRE.MatchString(filepath.Base(dir)) {
+		add(filepath.Join(filepath.Dir(dir), "tvshow.nfo"))
+	}
 
 	people := make([]map[string]any, 0)
 	seen := make(map[string]bool)
@@ -801,7 +832,9 @@ func (e *EmbyService) resolveNFOMediaPeople(m *model.Media) []map[string]any {
 						"Role": role,
 					})
 				}
-				break
+				if len(people) > 0 {
+					break
+				}
 			}
 		}
 	}

@@ -134,6 +134,7 @@ func (e *EmbyService) SetSubtitleService(subtitle *SubtitleService) *EmbyService
 
 // ItemsParams 是 /Items 与 /Users/{uid}/Items 共用的查询参数。
 type ItemsParams struct {
+	EmbyCatalogueFilter
 	UserID              string
 	ParentID            string
 	IDs                 []string
@@ -198,6 +199,19 @@ type embyPeopleCacheEntry struct {
 // episode as a separate movie card.
 func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	ctx = WithContentRatingPolicy(ctx, e.mediaVisibility(ctx, p.UserID).ContentRatingPolicy)
+	if len(p.IncludeItemTypes) == 1 && containsItemType(p.IncludeItemTypes, "Person") {
+		return e.Persons(ctx, p)
+	}
+	if embyIsPersonID(p.ParentID) {
+		if len(p.PersonIDs) > 0 && !containsItemType(p.PersonIDs, p.ParentID) {
+			return emptyItemsEnvelope(max(0, p.StartIndex)), nil
+		}
+		p.PersonIDs = []string{p.ParentID}
+		p.ParentID = ""
+	}
+	if err := e.resolvePersonFilter(ctx, &p); err != nil {
+		return nil, err
+	}
 	out, err := e.items(ctx, p)
 	if err != nil {
 		return nil, err
@@ -216,7 +230,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		return e.PlaylistItems(ctx, id, p)
 	}
 	if p.ParentID == EmbyPlaylistsFolderID || (containsItemType(p.IncludeItemTypes, "Playlist") && !containsSupportedEmbyItemType(p.IncludeItemTypes)) {
-		if p.AnyProviderIDEquals != "" {
+		if p.AnyProviderIDEquals != "" || p.catalogueFiltered() {
 			return emptyItemsEnvelope(p.StartIndex), nil
 		}
 		return e.playlistList(ctx, p)
@@ -240,7 +254,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 			if err != nil {
 				return nil, err
 			}
-			if item != nil && providerIDs.matchesItem(item) {
+			if item != nil && providerIDs.matchesItem(item) && p.matchesItem(item) {
 				items = append(items, item)
 			}
 		}
@@ -248,7 +262,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	}
 
 	if containsOnlyFolderItemTypes(p.IncludeItemTypes) {
-		if p.AnyProviderIDEquals != "" {
+		if p.AnyProviderIDEquals != "" || p.catalogueFiltered() {
 			return emptyItemsEnvelope(p.StartIndex), nil
 		}
 		if p.ParentID == "" {
@@ -262,7 +276,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
 	}
 
-	if p.ParentID == "" && p.SearchTerm == "" && p.AnyProviderIDEquals == "" && !p.Recursive && len(p.IncludeItemTypes) == 0 && len(p.Filters) == 0 {
+	if p.ParentID == "" && p.SearchTerm == "" && p.AnyProviderIDEquals == "" && !p.catalogueFiltered() && !p.Recursive && len(p.IncludeItemTypes) == 0 && len(p.Filters) == 0 {
 		return e.Views(ctx, p.UserID)
 	}
 
@@ -278,7 +292,7 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		if p.Recursive || containsItemType(p.IncludeItemTypes, "Episode") {
 			return e.episodeItems(ctx, series.Episodes, p)
 		}
-		if p.AnyProviderIDEquals != "" {
+		if p.AnyProviderIDEquals != "" || !p.matchesSeries(series) {
 			return emptyItemsEnvelope(p.StartIndex), nil
 		}
 		seasons := e.seasonsForSeries(series)
@@ -295,6 +309,10 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 		} else if episodic && !p.Recursive && !containsItemType(p.IncludeItemTypes, "Episode") {
 			return e.seriesItemsForLibrary(ctx, p.ParentID, p)
 		}
+	}
+
+	if p.catalogueFiltered() && p.ParentID == "" && len(p.IncludeItemTypes) == 0 {
+		p.IncludeItemTypes = []string{"Movie", "Series"}
 	}
 
 	if containsItemType(p.IncludeItemTypes, "Series") && !containsItemType(p.IncludeItemTypes, "Episode") {
