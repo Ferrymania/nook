@@ -51,6 +51,10 @@ func registerAuthedLibraryRoutes(authed *gin.RouterGroup, svc *service.Container
 	authed.POST("/libraries/:id/scrape", middleware.AdminRequired(), scrapeLibraryHandler(svc))
 
 	authed.GET("/libraries/:id/media", listMediaHandler(svc))
+	authed.GET("/libraries/:id/collections", listLibraryCollectionsHandler(svc))
+	authed.GET("/libraries/:id/collections/:collection_id", getLibraryCollectionHandler(svc))
+	authed.POST("/libraries/:id/collections", middleware.AdminRequired(), saveLibraryCollectionHandler(svc))
+	authed.POST("/libraries/:id/collections/:collection_id/items", middleware.AdminRequired(), saveLibraryCollectionHandler(svc))
 	authed.GET("/libraries/:id/facets", libraryFacetsHandler(svc))
 	authed.GET("/libraries/:id/random", libraryRandomHandler(svc))
 	authed.GET("/libraries/:id/series", listLibrarySeriesHandler(svc))

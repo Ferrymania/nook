@@ -13,6 +13,7 @@ import type { Media } from '../types'
 import { MediaDetailAdminPanel } from './MediaDetailAdminPanel'
 import { MediaDetailPoster } from './MediaDetailArtwork'
 import { MediaDetailMetadata } from './MediaDetailMetadata'
+import { MediaMovieCollections } from './MediaMovieCollections'
 import { mediaDetailScrapeMediaType } from './MediaDetailPageModel'
 
 interface MediaDetailPlaybackActionsProps {
@@ -162,6 +163,7 @@ export function MediaDetailMainContent({
             playlistLoading={playlistLoading}
           />
           <MediaVersionSwitcher media={media} />
+          <MediaMovieCollections key={media.id} media={media} isAdmin={isAdmin} />
         </div>
         {isAdmin && (
           <MediaDetailAdminPanel

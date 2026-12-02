@@ -194,6 +194,13 @@ func (e *EmbyService) Views(ctx context.Context, userID string) (map[string]any,
 	if folder["ChildCount"].(int) > 0 {
 		items = append(items, folder)
 	}
+	collections, err := e.collectionsFolder(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if collections["ChildCount"].(int) > 0 {
+		items = append(items, collections)
+	}
 	items = sortViewItemsByPinnedIDs(items, e.pinnedLibraryIDsForUser(ctx, userID))
 	return map[string]any{"Items": items, "TotalRecordCount": len(items), "StartIndex": 0}, nil
 }

@@ -42,7 +42,8 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 	}
 	type movieResult struct {
 		tmdbCertificates
-		OriginalLanguage    string `json:"original_language"`
+		Collection          tmdbCollectionReference `json:"belongs_to_collection"`
+		OriginalLanguage    string                  `json:"original_language"`
 		ProductionCountries []struct {
 			Iso3166_1 string `json:"iso_3166_1"`
 		} `json:"production_countries"`
@@ -61,6 +62,7 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 	}
 
 	var (
+		collection  tmdbCollectionReference
 		certificate model.ContentRating
 		languages   []string
 		countries   []string
@@ -95,6 +97,7 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 			return nil, errors.New("TMDb 内容分级查询失败")
 		}
 		certificate = r.tmdbCertificates.rating()
+		collection = r.Collection
 		// Original language
 		if r.OriginalLanguage != "" {
 			languages = append(languages, r.OriginalLanguage)
@@ -127,9 +130,10 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 	)
 
 	return &TMDbDetails{
-		ContentRating: certificate,
-		Languages:     languages,
-		Countries:     countries,
-		Genres:        genres,
+		ContentRating:   certificate,
+		MovieCollection: collection,
+		Languages:       languages,
+		Countries:       countries,
+		Genres:          genres,
 	}, nil
 }

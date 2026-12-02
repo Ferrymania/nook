@@ -44,7 +44,8 @@ type TMDbEpisodeDetails struct {
 // TMDbDetails holds extended metadata from the /movie/{id} or /tv/{id} endpoints.
 type TMDbDetails struct {
 	model.ContentRating
-	Languages []string `json:"languages"`
-	Countries []string `json:"countries"`
-	Genres    []string `json:"genres"`
+	MovieCollection tmdbCollectionReference `json:"-"`
+	Languages       []string                `json:"languages"`
+	Countries       []string                `json:"countries"`
+	Genres          []string                `json:"genres"`
 }

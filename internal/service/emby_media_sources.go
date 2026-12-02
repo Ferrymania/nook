@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
+	"github.com/Ferrymania/nook/internal/repository"
 )
 
 func (e *EmbyService) mediaSourcesForItem(ctx context.Context, m *model.Media, asEmbedded, directOnly bool) []map[string]any {
@@ -37,6 +38,7 @@ func (e *EmbyService) mediaVersionSiblings(ctx context.Context, m *model.Media) 
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
 		Where("library_id IN ?", libraryIDs).
 		Where("season_num = ? AND episode_num = ? AND episode_fraction = ?", m.SeasonNum, m.EpisodeNum, m.EpisodeFraction)
+	q = repository.ApplyContentRatingPolicy(q, contentRatingPolicyFromContext(ctx))
 	if m.TMDbID > 0 {
 		q = q.Where("tm_db_id = ?", m.TMDbID)
 	} else if m.BangumiID > 0 {

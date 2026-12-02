@@ -226,6 +226,12 @@ func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any,
 	if p.StartIndex < 0 {
 		p.StartIndex = 0
 	}
+	if IsEmbyMovieCollection(p.ParentID) {
+		return e.collectionMembers(ctx, p)
+	}
+	if p.ParentID == EmbyCollectionsFolderID || (containsItemType(p.IncludeItemTypes, "BoxSet") && !containsSupportedEmbyItemType(p.IncludeItemTypes)) {
+		return e.collectionList(ctx, p)
+	}
 	if id, ok := DecodeEmbyPlaylistID(p.ParentID); ok {
 		return e.PlaylistItems(ctx, id, p)
 	}

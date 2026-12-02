@@ -10,6 +10,7 @@ import {
   EMPTY_LIBRARY_FILTERS,
   hasActiveFilters,
   parseLibraryFilters,
+  serializeLibraryFilters,
   withFilterParams,
   type LibraryFilterParams,
 } from '../utils/libraryFilters'
@@ -21,6 +22,7 @@ import { MediaFavouriteButton } from '../components/MediaFavouriteButton'
 import { LibraryPageHeader } from './LibraryPageHeader'
 import { LibraryFilterBar } from './LibraryFilterBar'
 import { LibraryMediaSections } from './LibraryMediaSections'
+import { LibraryMovieTabs } from './LibraryMovieTabs'
 import { LibrarySeriesDetailSection } from './LibrarySeriesDetailSection'
 import { useLibraryData } from './useLibraryData'
 import { useLibraryScanStatus } from './useLibraryScanStatus'
@@ -60,9 +62,10 @@ export function LibraryPage() {
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null)
 
   // 筛选状态放在 URL：可分享、刷新保持、浏览器返回可撤销。
+  const filterSearch = serializeLibraryFilters(parseLibraryFilters(location.search))
   const libraryFilters = useMemo(
-    () => parseLibraryFilters(location.search),
-    [location.search],
+    () => parseLibraryFilters(filterSearch),
+    [filterSearch],
   )
 
   // 旧书签不再保留已经移除的未匹配筛选，其余查询条件照常保留。
@@ -275,6 +278,22 @@ export function LibraryPage() {
     )
   }
 
+  const mediaSections = (
+    <LibraryMediaSections
+      isSeries={isSeries}
+      items={items}
+      seriesCards={seriesCards}
+      selectedSeries={selectedSeries}
+      loading={loading}
+      hasMore={hasMore}
+      loadingMore={loadingMore}
+      onLoadMore={handleLoadMore}
+      cardActions={cardActions}
+      onSeriesClick={handleSeriesClick}
+      emptyMessage={hasActiveFilters(libraryFilters) ? '没有符合当前筛选条件的媒体' : undefined}
+    />
+  )
+
   return (
     <div className="space-y-6">
       {!selectedSeries && (
@@ -313,19 +332,11 @@ export function LibraryPage() {
         randomBusy={randomBusy}
       />
 
-      <LibraryMediaSections
-        isSeries={isSeries}
-        items={items}
-        seriesCards={seriesCards}
-        selectedSeries={selectedSeries}
-        loading={loading}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={handleLoadMore}
-        cardActions={cardActions}
-        onSeriesClick={handleSeriesClick}
-        emptyMessage={hasActiveFilters(libraryFilters) ? '没有符合当前筛选条件的媒体' : undefined}
-      />
+      {library?.type === 'movie' && library.enabled && !selectedSeries ? (
+        <LibraryMovieTabs key={id} libraryID={id} filters={libraryFilters} isAdmin={role === 'admin'} cardActions={cardActions}>
+          {mediaSections}
+        </LibraryMovieTabs>
+      ) : mediaSections}
 
       <LibrarySeriesDetailSection
         selectedSeries={selectedSeries}

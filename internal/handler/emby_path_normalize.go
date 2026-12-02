@@ -86,6 +86,7 @@ var embyStaticSegments = map[string]struct{}{
 	"danmu":                  {},
 	"raw":                    {},
 	"mediasegments":          {},
+	"collections":            {},
 	"officialratings":        {},
 	"credits":                {},
 	"artists":                {},
