@@ -112,6 +112,10 @@ func (c *Container) Boot() {
 		c.Log.Warn("api config seed failed", zap.Error(err))
 	}
 
+	if c.Emby != nil {
+		helper.Go(c.Log, "service.indexPeople", func() { c.Emby.indexPeople(c.stopCtx) })
+	}
+
 	// 启动调度器定时任务
 	c.Scheduler.Start(c.stopCtx)
 

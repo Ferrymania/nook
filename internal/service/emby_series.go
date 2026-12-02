@@ -209,7 +209,6 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 		if !ok {
 			group = &embySeriesGroup{
 				ID:                  seriesID,
-				ContentRating:       row.ContentRating,
 				ContentRatingPolicy: contentRatingPolicyFromContext(ctx),
 				LibraryID:           row.LibraryID,
 				Name:                e.seriesNameForMedia(ctx, &row),
@@ -271,6 +270,14 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 			}
 			return group.Episodes[i].CreatedAt.Before(group.Episodes[j].CreatedAt)
 		})
+		// Use the first rated episode in playback order when no series-level
+		// certificate is available. Query sort order must not change the rating.
+		for _, episode := range group.Episodes {
+			if strings.TrimSpace(episode.OfficialRating) != "" {
+				group.ContentRating = episode.ContentRating
+				break
+			}
+		}
 		groups = append(groups, group)
 	}
 	metadata, err := seriesMetadataForGroups(ctx, e.repo, groups)
@@ -280,6 +287,9 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 	for i := range groups {
 		if row, ok := metadata[seriesMetadataStorageID(groups[i].ID)]; ok {
 			groups[i].PosterURL, groups[i].BackdropURL = row.PosterURL, row.BackdropURL
+			if strings.TrimSpace(row.OfficialRating) != "" && groups[i].AllowsContentRating(row.ContentRatingLevel) {
+				groups[i].ContentRating = row.ContentRating
+			}
 			groups[i].Overview, groups[i].Rating, groups[i].Year = row.Overview, row.Rating, row.Year
 			if row.TMDbID > 0 {
 				groups[i].TMDbID = row.TMDbID

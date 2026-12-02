@@ -38,7 +38,7 @@ func (e *EmbyService) movieLibraryHasEpisodicContent(ctx context.Context, librar
 func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	cacheKey := e.embyItemsCacheKey(ctx, "movie-library-items-v1", p)
 	var cached embyItemsCacheValue
-	if e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
+	if !p.catalogueFiltered() && e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
 		e.rememberArtworkRefs(cached.Artwork)
 		return map[string]any{
 			"Items":            cached.Items,
@@ -89,14 +89,16 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		}
 	}
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
-	seriesGroups := providerIDs.filterSeries(e.seriesGroupsFromMedia(ctx, episodicRows))
+	ctx = e.withPayloadCache(ctx)
+	e.prefetchPayloadCache(ctx, episodicRows)
+	seriesGroups := p.filterSeries(providerIDs.filterSeries(e.seriesGroupsFromMedia(ctx, episodicRows)))
 
 	// 真正的电影 -> Movie 项(剔除剧集结构行)。
 	movieQ := apply(e.repo.DB.WithContext(ctx).Model(&model.Media{}))
 	if movieQ == nil {
 		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
 	}
-	movieQ = e.filterMovieItems(ctx, providerIDs.applyToMedia(movieQ)).
+	movieQ = e.filterMovieItems(ctx, p.applyMedia(providerIDs.applyToMedia(movieQ))).
 		Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit)
 	var movieRows []model.Media
 	if err := movieQ.Find(&movieRows).Error; err != nil {
@@ -185,7 +187,7 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		}
 	}
 	out := map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": p.StartIndex}
-	if e.cache != nil {
+	if !p.catalogueFiltered() && e.cache != nil {
 		e.cache.SetJSON(ctx, cacheKey, embyItemsCacheValue{
 			Items:            items,
 			TotalRecordCount: int64(total),

@@ -14,13 +14,13 @@ import (
 func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string]any, error) {
 	cacheKey := e.embyItemsCacheKey(ctx, "items", p)
 	var cached embyItemsCacheValue
-	if e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
+	if !p.catalogueFiltered() && e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
 		return map[string]any{"Items": cached.Items, "TotalRecordCount": cached.TotalRecordCount, "StartIndex": cached.StartIndex}, nil
 	}
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{})
 	q = e.applyUserMediaVisibility(ctx, q, p.UserID)
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
-	q = providerIDs.applyToMedia(q)
+	q = p.applyMedia(providerIDs.applyToMedia(q))
 	if p.ParentID != "" {
 		q = q.Where("library_id IN ? OR series_id = ?", e.mergedLibraryIDs(ctx, p.ParentID), p.ParentID)
 	}
@@ -71,7 +71,8 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 
 	collapseVersions := e.shouldCollapseMediaVersions(ctx, p)
 	var total int64
-	if providerIDs == nil || !collapseVersions {
+	exactPage := providerIDs != nil || p.catalogueFiltered()
+	if !exactPage || !collapseVersions {
 		if err := q.Count(&total).Error; err != nil {
 			return nil, err
 		}
@@ -103,7 +104,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 
 	fetchLimit := p.Limit
 	fetchOffset := p.StartIndex
-	if collapseVersions && providerIDs != nil {
+	if collapseVersions && exactPage {
 		// An exact lookup can match multiple files for the same work. Count
 		// and page the matching items after grouping their versions.
 		fetchOffset, fetchLimit = 0, -1
@@ -120,7 +121,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	}
 	if collapseVersions {
 		rows = e.collapseMediaVersionRows(ctx, rows)
-		if providerIDs != nil {
+		if exactPage {
 			total = int64(len(rows))
 		}
 		rows = pageSlice(rows, p.StartIndex, p.Limit)
@@ -130,7 +131,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 		return nil, err
 	}
 	out := map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": p.StartIndex}
-	if e.cache != nil {
+	if !p.catalogueFiltered() && e.cache != nil {
 		e.cache.SetJSON(ctx, cacheKey, embyItemsCacheValue{Items: items, TotalRecordCount: total, StartIndex: p.StartIndex}, time.Duration(e.mediaCacheTTLSeconds())*time.Second)
 	}
 	return out, nil
@@ -163,6 +164,9 @@ func (e *EmbyService) episodeItems(ctx context.Context, rows []model.Media, p It
 	// sort.SliceStable 同样会就地重排：先拷贝一份，避免把 memo 分组里的剧集顺序
 	// 按每次请求的分页/筛选结果固定下来。
 	rows = append([]model.Media(nil), rows...)
+	if p.catalogueFiltered() {
+		rows = slices.DeleteFunc(rows, func(row model.Media) bool { return !p.matchesMedia(&row) })
+	}
 	if providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals); providerIDs != nil {
 		rows = slices.DeleteFunc(rows, func(row model.Media) bool {
 			return !providerIDs.matchesIDs(embyMediaProviderIDs(&row))
@@ -264,7 +268,7 @@ func (e *EmbyService) collapseMediaVersionRows(ctx context.Context, rows []model
 func (e *EmbyService) seriesItemsForLibrary(ctx context.Context, libraryID string, p ItemsParams) (map[string]any, error) {
 	cacheKey := e.embyItemsCacheKey(ctx, "series-items-v1", p)
 	var cached embyItemsCacheValue
-	if e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
+	if !p.catalogueFiltered() && e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
 		e.rememberArtworkRefs(cached.Artwork)
 		return map[string]any{
 			"Items":            cached.Items,
@@ -294,7 +298,10 @@ func (e *EmbyService) seriesItemsForLibrary(ctx context.Context, libraryID strin
 	if err := q.Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	ctx = e.withPayloadCache(ctx)
+	e.prefetchPayloadCache(ctx, rows)
 	groups := e.seriesGroupsFromMedia(ctx, rows)
+	groups = p.filterSeries(groups)
 	groups = parseEmbyProviderIDFilter(p.AnyProviderIDEquals).filterSeries(groups)
 	sortSeriesGroups(groups, p)
 	total := len(groups)
@@ -304,7 +311,7 @@ func (e *EmbyService) seriesItemsForLibrary(ctx context.Context, libraryID strin
 		items = append(items, e.seriesPayload(group))
 	}
 	out := map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": p.StartIndex}
-	if e.cache != nil {
+	if !p.catalogueFiltered() && e.cache != nil {
 		e.cache.SetJSON(ctx, cacheKey, embyItemsCacheValue{
 			Items:            items,
 			TotalRecordCount: int64(total),

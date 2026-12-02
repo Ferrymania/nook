@@ -30,7 +30,18 @@ func parseEmbyItemsParams(c *gin.Context) service.ItemsParams {
 		}
 		return out
 	}
+	var hasRating *bool
+	if v, err := strconv.ParseBool(firstQueryValue(c, "HasOfficialRating", "hasOfficialRating", "hasofficialrating", "HasParentalRating", "hasParentalRating", "hasparentalrating")); err == nil {
+		hasRating = &v
+	}
 	return service.ItemsParams{
+		EmbyCatalogueFilter: service.EmbyCatalogueFilter{
+			OfficialRatings:   strings.FieldsFunc(firstQueryValue(c, "OfficialRatings", "officialRatings", "officialratings"), func(r rune) bool { return r == '|' || r == ',' }),
+			HasOfficialRating: hasRating,
+			Person:            firstQueryValue(c, "Person", "person"),
+			PersonIDs:         splitOpt(firstQueryValue(c, "PersonIds", "personIds", "personids")),
+			PersonTypes:       splitOpt(firstQueryValue(c, "PersonTypes", "personTypes", "persontypes")),
+		},
 		UserID:              uid,
 		ParentID:            firstQueryValue(c, "ParentId", "parentId", "parentid"),
 		IDs:                 splitOpt(firstQueryValue(c, "Ids", "ids")),

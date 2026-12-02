@@ -38,6 +38,7 @@ func AllModels() []interface{} {
 		&LibraryRoot{},
 		&Series{},
 		&Media{},
+		&EmbyWorkPeople{},
 		&PlaybackHistory{},
 		&MediaSegment{},
 		&MediaSegmentFetch{},
