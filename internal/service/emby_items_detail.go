@@ -36,6 +36,12 @@ func (e *EmbyService) item(ctx context.Context, mediaID, userID string) (map[str
 	if e == nil {
 		return nil, nil
 	}
+	if mediaID == EmbyCollectionsFolderID {
+		return e.collectionsFolder(ctx, userID)
+	}
+	if IsEmbyMovieCollection(mediaID) {
+		return e.collectionItem(ctx, userID, mediaID)
+	}
 	if embyIsPersonID(mediaID) {
 		return e.Person(ctx, mediaID, userID)
 	}

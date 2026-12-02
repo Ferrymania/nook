@@ -10,11 +10,16 @@ import (
 )
 
 func (e *EmbyService) ItemCounts(ctx context.Context, userID string) (map[string]any, error) {
+	collections, err := e.collectionSummaries(ctx, ItemsParams{UserID: userID})
+	if err != nil {
+		return nil, err
+	}
 	cacheKey := e.embyItemsCacheKey(ctx, "counts-v1", ItemsParams{UserID: userID})
 	var cached embyCountsCacheValue
 	if e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
 		return map[string]any{
 			"MovieCount":   cached.MovieCount,
+			"BoxSetCount":  len(collections),
 			"SeriesCount":  int(cached.SeriesCount),
 			"EpisodeCount": cached.EpisodeCount,
 			"ItemCount":    cached.ItemCount,
@@ -56,6 +61,7 @@ func (e *EmbyService) ItemCounts(ctx context.Context, userID string) (map[string
 	}
 	return map[string]any{
 		"MovieCount":   movieCount,
+		"BoxSetCount":  len(collections),
 		"SeriesCount":  seriesCount,
 		"EpisodeCount": episodeCount,
 		"ItemCount":    itemCount,

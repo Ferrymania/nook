@@ -114,6 +114,7 @@ func (c *Container) Boot() {
 
 	if c.Emby != nil {
 		helper.Go(c.Log, "service.indexPeople", func() { c.Emby.indexPeople(c.stopCtx) })
+		helper.Go(c.Log, "service.indexMovieCollections", func() { c.Emby.indexMovieCollections(c.stopCtx) })
 	}
 
 	// 启动调度器定时任务

@@ -183,6 +183,17 @@ func embyAddToPlaylistInfoHandler(svc *service.Container) gin.HandlerFunc {
 }
 func embyDeletePlaylistHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if id := c.Param("id"); service.IsEmbyMovieCollection(id) {
+			if !embyCollectionWriteAllowed(c) {
+				return
+			}
+			if err := svc.Emby.DeleteCollection(c.Request.Context(), embyEffectiveUserID(c), id); err != nil {
+				embyCollectionError(c, err)
+				return
+			}
+			c.Status(http.StatusNoContent)
+			return
+		}
 		id, ok := service.DecodeEmbyPlaylistID(c.Param("id"))
 		if !ok {
 			embyError(c, 404, "playlist not found")
@@ -197,6 +208,24 @@ func embyDeletePlaylistHandler(svc *service.Container) gin.HandlerFunc {
 }
 func embyRenamePlaylistHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if id := c.Param("id"); service.IsEmbyMovieCollection(id) {
+			if !embyCollectionWriteAllowed(c) {
+				return
+			}
+			var req struct {
+				Name string `json:"Name"`
+			}
+			if c.ShouldBindJSON(&req) != nil {
+				embyCollectionError(c, service.ErrCollectionInvalid)
+				return
+			}
+			if err := svc.Emby.RenameCollection(c.Request.Context(), embyEffectiveUserID(c), id, req.Name); err != nil {
+				embyCollectionError(c, err)
+				return
+			}
+			c.Status(http.StatusNoContent)
+			return
+		}
 		id, ok := service.DecodeEmbyPlaylistID(c.Param("id"))
 		if !ok {
 			embyError(c, 404, "playlist not found")

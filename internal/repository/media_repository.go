@@ -39,6 +39,11 @@ type MediaQueryFilter struct {
 	UnwatchedUserID string
 }
 
+// FilteredQuery builds the shared media query for callers that need further SQL composition.
+func (r *MediaRepository) FilteredQuery(ctx context.Context, filter MediaQueryFilter) *gorm.DB {
+	return applyMediaQueryFilter(r.db.WithContext(ctx).Model(&model.Media{}), filter)
+}
+
 func applyMediaQueryFilter(q *gorm.DB, filter MediaQueryFilter) *gorm.DB {
 	q = ApplyContentRatingPolicy(q, filter.ContentRatingPolicy)
 	if len(filter.AllowedLibraryIDs) > 0 {

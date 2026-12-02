@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -11,6 +12,7 @@ import (
 
 func (s *ScraperService) fetchAndSaveTMDbExtendedMetadata(ctx context.Context, mediaID string, tmdbID int, mediaType string) {
 	detailCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tmdbDetailsTimeout)
+	checkedAt := time.Now()
 	details, err := s.tmdb.GetDetails(detailCtx, tmdbID, mediaType)
 	cancel()
 	if err != nil {
@@ -22,6 +24,11 @@ func (s *ScraperService) fetchAndSaveTMDbExtendedMetadata(ctx context.Context, m
 	}
 	if details == nil {
 		return
+	}
+	if mediaType == "movie" {
+		if err := saveTMDbMovieCollection(ctx, s.repo.DB, s.tmdb, tmdbID, details.MovieCollection, checkedAt); err != nil {
+			s.log.Warn("save TMDb movie collection failed", zap.Int("tmdb_id", tmdbID), zap.Error(err))
+		}
 	}
 	if m, err := s.repo.Media.FindByID(ctx, mediaID); err == nil && m != nil {
 		lib, _ := s.repo.Library.FindByID(ctx, m.LibraryID)
