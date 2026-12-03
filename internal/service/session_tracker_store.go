@@ -73,6 +73,7 @@ func (s *SessionTrackerService) upsert(ctx context.Context, in realtimeSessionIn
 		UserID:           userID,
 		UserName:         strings.TrimSpace(in.UserName),
 		DeviceID:         in.DeviceID,
+		BrowserDeviceID:  in.BrowserDeviceID,
 		DeviceName:       in.DeviceName,
 		Client:           in.Client,
 		RemoteEndPoint:   in.RemoteEndPoint,

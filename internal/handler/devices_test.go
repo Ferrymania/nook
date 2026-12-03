@@ -7,12 +7,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ferrymania/nook/internal/testutil"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/middleware"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
@@ -206,5 +209,123 @@ func TestSavingMaskedTokenKeepsRealValue(t *testing.T) {
 	}
 	if got != real {
 		t.Fatalf("stored token = %q, want the original value preserved", got)
+	}
+}
+
+func TestBrowserDevicesPersistAndRemainSeparateFromPlayers(t *testing.T) {
+	router, svc := newDeviceTestEnv(t)
+	seedDeviceUsers(t, svc)
+	ctx := t.Context()
+	if err := svc.Repo.DB.AutoMigrate(&model.RefreshToken{}, &model.AccessLog{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Secrets: config.SecretsConfig{JWTSecret: "browser-device-test"}}
+	svc.Auth = service.NewAuthService(cfg, svc.Log, svc.Repo, service.NewTokenService(cfg, svc.Log, svc.Repo), nil)
+	svc.Audit = service.NewAuditService(svc.Log, svc.Repo)
+	const password = "test-password"
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Repo.User.UpdateFields(ctx, "user-a", map[string]any{"password_hash": string(hash)}); err != nil {
+		t.Fatal(err)
+	}
+	router.POST("/api/auth/login", loginHandler(svc))
+
+	request := func(method, path, userID string, browser *http.Cookie, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://nook.test"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-User", userID)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/120.0 Safari/537.36")
+		if browser != nil {
+			req.AddCookie(browser)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	findBrowserCookie := func(w *httptest.ResponseRecorder) *http.Cookie {
+		t.Helper()
+		for _, cookie := range w.Result().Cookies() {
+			if cookie.Name == browserDeviceCookie {
+				return cookie
+			}
+		}
+		t.Fatalf("browser cookie missing: status=%d body=%s", w.Code, w.Body)
+		return nil
+	}
+	const loginBody = `{"username":"user-a","password":"test-password"}`
+	w := request(http.MethodPost, "/api/auth/login", "", nil, loginBody)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login status = %d: %s", w.Code, w.Body)
+	}
+	first := findBrowserCookie(w)
+	if !first.HttpOnly || !first.Secure || first.Path != "/api" {
+		t.Fatalf("browser cookie attributes = %+v", first)
+	}
+	if w := request(http.MethodPost, "/api/auth/login", "", first, loginBody); w.Code != http.StatusOK {
+		t.Fatalf("repeat login status = %d: %s", w.Code, w.Body)
+	}
+
+	svc.Device.RecordLogin(ctx, "user-a", "player-a", "Chrome · Mac", "SenPlayer", "192.0.2.2")
+	browserID := "browser:" + first.Value
+	tracker := service.NewSessionTrackerService(svc.Log)
+	svc.Device.SetSessionTracker(tracker)
+	tracker.RecordPlaybackState(ctx, "user-a", "user-a", "web:movie-session", "", service.BrowserClientName, "192.0.2.1", service.PlaybackState{
+		ItemID: "movie", BrowserDeviceID: browserID,
+	})
+
+	list := func(userID string, browser *http.Cookie) ([]devicePayload, *httptest.ResponseRecorder) {
+		t.Helper()
+		w := request(http.MethodGet, "/api/me/devices", userID, browser, "")
+		var payload deviceListPayload
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("list status = %d, err = %v: %s", w.Code, err, w.Body)
+		}
+		return payload.Devices, w
+	}
+	rows, _ := list("user-a", first)
+	var current devicePayload
+	for _, row := range rows {
+		if row.Current {
+			current = row
+		}
+	}
+	if len(rows) != 2 || current.DeviceID != browserID || current.DeviceName != "Chrome · Mac" || current.Client != service.BrowserClientName || !current.Playing {
+		t.Fatalf("login and playback should share one browser row: %+v", rows)
+	}
+
+	rows, w = list("user-a", nil)
+	second := findBrowserCookie(w)
+	if len(rows) != 3 || second.Value == first.Value {
+		t.Fatalf("browser without a cookie should get its own row: %+v", rows)
+	}
+
+	// A fresh service and tracker still show both browser records.
+	svc.Device = service.NewDeviceService(svc.Log, svc.Repo)
+	rows, _ = list("user-a", second)
+	if len(rows) != 3 {
+		t.Fatalf("record lost after restart: %+v", rows)
+	}
+	rows, _ = list("user-b", second)
+	if len(rows) != 1 || !rows[0].Current {
+		t.Fatalf("browser list leaked other account's devices: %+v", rows)
+	}
+	n, err := svc.Repo.UserDevice.CountActiveClients(ctx, "user-a", time.Now().Add(-time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("player limit counts browsers: %d, %v", n, err)
+	}
+	if err := svc.Device.KickDevice(ctx, "user-a", browserID); err == nil {
+		t.Fatal("browser accepted a player-only kick")
+	}
+	if err := svc.Device.KickAllDevices(ctx, "user-a"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = list("user-a", first)
+	for _, row := range rows {
+		if row.Kicked == row.Browser {
+			t.Fatalf("bulk kick must only mark player devices: %+v", rows)
+		}
 	}
 }

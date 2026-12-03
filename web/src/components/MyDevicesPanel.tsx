@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Loader2, LogOut, MonitorSmartphone, RefreshCw, Smartphone, Tv } from 'lucide-react'
+import { Loader2, LogOut, Monitor, MonitorSmartphone, RefreshCw, Smartphone, Tv } from 'lucide-react'
 
 import { devicesAPI, type DeviceInfo } from '../api/devices'
 
@@ -51,7 +51,7 @@ export function MyDevicesPanel() {
     setKickingAll(true)
     try {
       await devicesAPI.kickAllMine()
-      toast.success('全部设备已下线')
+      toast.success('全部播放器客户端已下线')
       await load()
     } catch {
       toast.error('操作失败')
@@ -69,7 +69,7 @@ export function MyDevicesPanel() {
             我的设备
           </h2>
           <p className="mt-1 text-xs leading-5 text-(--app-muted)">
-            发现陌生设备时请踢下线并修改密码。
+            发现陌生设备时，可在「资料与安全」中选择改密后退出所有设备。
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -85,11 +85,11 @@ export function MyDevicesPanel() {
           <button
             type="button"
             onClick={() => void kickAll()}
-            disabled={kickingAll || devices.length === 0}
+            disabled={kickingAll || !devices.some((device) => !device.browser)}
             className="inline-flex items-center gap-2 rounded-xl border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-500 transition-colors hover:bg-rose-50 disabled:opacity-40"
           >
             {kickingAll ? <Loader2 size={16} className="animate-spin" /> : <LogOut size={16} />}
-            全部下线
+            全部客户端下线
           </button>
         </div>
       </div>
@@ -115,6 +115,11 @@ export function MyDevicesPanel() {
                   <span className="truncate">
                     {device.device_name || device.client || '未知设备'}
                   </span>
+                  {device.current && (
+                    <span className="rounded-md bg-(--app-hover) px-1.5 py-0.5 text-[10px] font-medium text-(--app-muted)">
+                      当前浏览器
+                    </span>
+                  )}
                   {device.playing && (
                     <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-500">
                       播放中
@@ -134,14 +139,16 @@ export function MyDevicesPanel() {
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void kick(device)}
-                disabled={busyId === (device.device_id || device.id)}
-                className="shrink-0 rounded-xl border border-(--app-border) px-3 py-1.5 text-xs font-semibold text-(--app-muted) transition-colors hover:border-rose-300 hover:text-rose-500 disabled:opacity-40"
-              >
-                {busyId === (device.device_id || device.id) ? '下线中…' : '踢下线'}
-              </button>
+              {!device.browser && (
+                <button
+                  type="button"
+                  onClick={() => void kick(device)}
+                  disabled={busyId === (device.device_id || device.id)}
+                  className="shrink-0 rounded-xl border border-(--app-border) px-3 py-1.5 text-xs font-semibold text-(--app-muted) transition-colors hover:border-rose-300 hover:text-rose-500 disabled:opacity-40"
+                >
+                  {busyId === (device.device_id || device.id) ? '下线中…' : '踢下线'}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -151,6 +158,7 @@ export function MyDevicesPanel() {
 }
 
 function deviceIcon(device: DeviceInfo) {
+  if (device.browser) return <Monitor size={16} className="shrink-0 text-brand-500" />
   const client = (device.client || '').toLowerCase()
   if (client.includes('tv') || client.includes('infuse') || client.includes('emby')) {
     return <Tv size={16} className="shrink-0 text-brand-500" />

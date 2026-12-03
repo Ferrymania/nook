@@ -45,8 +45,9 @@ func recordProgressHandler(svc *service.Container) gin.HandlerFunc {
 		}
 		if svc.Sessions != nil && req.SessionID != "" && req.IsPaused != nil {
 			svc.Sessions.RecordPlaybackState(c.Request.Context(), toString(uid), "",
-				"web:"+req.SessionID, "", "Nook Web", c.ClientIP(), service.PlaybackState{
-					ItemID: req.MediaID, PositionTicks: req.PositionMs * 10000, RuntimeTicks: req.DurationMs * 10000,
+				"web:"+req.SessionID, "", service.BrowserClientName, c.ClientIP(), service.PlaybackState{
+					BrowserDeviceID: browserDeviceID(c),
+					ItemID:          req.MediaID, PositionTicks: req.PositionMs * 10000, RuntimeTicks: req.DurationMs * 10000,
 					IsPaused: *req.IsPaused, Stopped: req.Stopped != nil && *req.Stopped, Sequence: req.Sequence,
 				})
 		}

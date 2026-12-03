@@ -24,6 +24,7 @@ func RealtimeDeletionGuardWindow() time.Duration {
 // information reported by Emby clients through AuthenticateByName and
 // /Sessions/Playing/* without requiring Playback Reporting persistence.
 type RealtimeSession struct {
+	BrowserDeviceID  string     `json:"-"`
 	ID               string     `json:"id"`
 	UserID           string     `json:"user_id"`
 	UserName         string     `json:"user_name,omitempty"`
@@ -43,15 +44,17 @@ type RealtimeSession struct {
 
 // PlaybackState is a client report, independent of ordinary login/browsing activity.
 type PlaybackState struct {
-	ItemID        string
-	PositionTicks int64
-	RuntimeTicks  int64
-	IsPaused      bool
-	Stopped       bool
-	Sequence      int64
+	BrowserDeviceID string
+	ItemID          string
+	PositionTicks   int64
+	RuntimeTicks    int64
+	IsPaused        bool
+	Stopped         bool
+	Sequence        int64
 }
 
 type realtimeSessionInput struct {
+	BrowserDeviceID  string
 	UserID           string
 	UserName         string
 	DeviceID         string
@@ -129,6 +132,7 @@ func (s *SessionTrackerService) RecordPlaybackState(ctx context.Context, userID,
 		DeviceName:       deviceName,
 		Client:           client,
 		RemoteEndPoint:   remoteEndPoint,
+		BrowserDeviceID:  state.BrowserDeviceID,
 		ItemID:           state.ItemID,
 		PositionTicks:    state.PositionTicks,
 		RuntimeTicks:     state.RuntimeTicks,

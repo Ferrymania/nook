@@ -60,6 +60,17 @@ func (s *DeviceService) isProtected(ctx context.Context, u *model.User) bool {
 	return UserIsProtectedAccount(ctx, s.repo, u)
 }
 
+const BrowserClientName = "Nook Web"
+
+// RecordBrowser persists a browser independently of player device limits.
+func (s *DeviceService) RecordBrowser(ctx context.Context, userID, deviceID, deviceName, ip string) error {
+	now := s.now()
+	return s.repo.UserDevice.UpsertBrowser(ctx, &model.UserDevice{
+		UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: BrowserClientName,
+		LastIP: ip, FirstSeenAt: now, LastSeenAt: now, Browser: true,
+	})
+}
+
 // RecordLogin records (or refreshes) a login channel at authentication time and
 // runs the logged-in terminal count check. It is safe to call
 // on every Emby/Jellyfin AuthenticateByName request.

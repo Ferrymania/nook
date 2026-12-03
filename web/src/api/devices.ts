@@ -13,6 +13,8 @@ export interface DeviceInfo {
   last_ip?: string
   last_seen_at?: string
   last_play_at?: string
+  browser?: boolean
+  current?: boolean
   kicked: boolean
   online: boolean
   playing: boolean
