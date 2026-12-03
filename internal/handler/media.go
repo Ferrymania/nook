@@ -530,17 +530,11 @@ func paginateSlice[T any](items []T, page, size int) []T {
 	if size <= 0 {
 		size = 50
 	}
-	if len(items) == 0 {
+	if len(items) == 0 || page-1 > (len(items)-1)/size {
 		return []T{}
 	}
 	start := (page - 1) * size
-	if start >= len(items) {
-		return []T{}
-	}
-	end := start + size
-	if end > len(items) {
-		end = len(items)
-	}
+	end := start + min(size, len(items)-start)
 	return items[start:end]
 }
 
@@ -559,16 +553,27 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 			}
 			all := service.GroupMediaSeriesItems(localItems)
 
-			if c.Query("page") != "" || c.Query("page_size") != "" {
+			includePeople := c.Query("include_people") == "1"
+			if includePeople || c.Query("page") != "" || c.Query("page_size") != "" {
 				page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 				size, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
-				paged := paginateSlice(all, page, size)
-				c.JSON(http.StatusOK, gin.H{
-					"items":     paged,
+				response := gin.H{
 					"total":     len(all),
 					"page":      page,
 					"page_size": size,
-				})
+				}
+				if includePeople {
+					page, size = normalizePeoplePage(page, size, 50)
+					people, total, err := svc.Emby.SearchLibraryPeople(ctx, visibility, q, peoplePageOffset(page, size), size)
+					if err != nil {
+						writeInternalOrCanceled(c, err)
+						return
+					}
+					response["page"], response["page_size"] = page, size
+					response["people"], response["people_total"] = people, total
+				}
+				response["items"] = paginateSlice(all, page, size)
+				c.JSON(http.StatusOK, response)
 				return
 			}
 

@@ -31,6 +31,7 @@ func registerAuthedSearchRoutes(authed *gin.RouterGroup, svc *service.Container)
 	authed.GET("/search", searchUnifiedHandler(svc))
 	authed.GET("/search/advanced", searchAdvancedHandler(svc))
 	authed.GET("/search/tmdb", searchTMDbHandler(svc))
+	authed.GET("/people/:id", libraryPersonWorksHandler(svc))
 }
 
 func registerAuthedStatsExtraRoutes(authed *gin.RouterGroup, svc *service.Container) {
