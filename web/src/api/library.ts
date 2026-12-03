@@ -1,6 +1,7 @@
 import { api, BATCH_REQUEST_TIMEOUT, LONG_REQUEST_TIMEOUT } from './client'
 import type { Library, LibraryRoot, Media, PlaybackInfo, ScanResult } from '../types'
 import type { SeriesCard } from '../utils/groupSeries'
+import type { LibraryPerson } from './people'
 
 export interface SeriesEpisodesPage {
   items: Media[]
@@ -77,6 +78,8 @@ export interface MediaSearchPage {
   total?: number
   page?: number
   page_size?: number
+  people?: LibraryPerson[]
+  people_total?: number
 }
 
 export interface SeriesPage {
@@ -346,7 +349,7 @@ export const mediaAPI = {
       })
       .then((r) => r.data),
 
-  searchPage: (q: string, page = 1, pageSize = 50, options?: { groupVersions?: boolean; groupSeries?: boolean }) =>
+  searchPage: (q: string, page = 1, pageSize = 50, options?: { groupVersions?: boolean; groupSeries?: boolean; includePeople?: boolean }) =>
     api
       .get<MediaSearchPage>('/media', {
         params: {
@@ -355,6 +358,7 @@ export const mediaAPI = {
           page_size: pageSize,
           group_versions: options?.groupVersions === false ? 0 : undefined,
           ...(options?.groupSeries ? { group_series: 1 } : {}),
+          ...(options?.includePeople ? { include_people: 1 } : {}),
         },
         timeout: LONG_REQUEST_TIMEOUT,
       })

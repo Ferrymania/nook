@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ferrymania/nook/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func embyIsPersonID(id string) bool {
@@ -14,27 +15,56 @@ func embyIsPersonID(id string) bool {
 }
 
 func (e *EmbyService) Persons(ctx context.Context, p ItemsParams) (map[string]any, error) {
-	q := e.creditQuery(ctx, p)
-	if p.SearchTerm != "" {
-		q = q.Where("strpos(lower(credit->>'Name'),lower(?)) > 0", p.SearchTerm)
+	if p.Limit <= 0 || p.Limit > 500 {
+		p.Limit = 50
 	}
-	q = q.Select("credit->>'Id' AS id, min(credit->>'Name') AS name, max(credit->>'PrimaryImageTag') AS image_tag").Group("credit->>'Id'")
-	list := e.repo.DB.WithContext(ctx).Table("(?) AS persons", q)
-	var total int64
-	if err := list.Count(&total).Error; err != nil {
+	p.StartIndex = max(0, p.StartIndex)
+	items, total, err := e.listPersons(ctx, p)
+	if err != nil {
 		return nil, err
 	}
+	return map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": p.StartIndex}, nil
+}
+
+func (p ItemsParams) isMixedPersonSearch() bool {
+	return p.SearchTerm != "" && len(p.IncludeItemTypes) > 1 && containsItemType(p.IncludeItemTypes, "Person") &&
+		len(p.IDs) == 0 && p.AnyProviderIDEquals == "" && len(p.Filters) == 0
+}
+
+func (e *EmbyService) withPersonSearchResults(ctx context.Context, p ItemsParams, media map[string]any) (map[string]any, error) {
+	mediaItems, _ := media["Items"].([]map[string]any)
+	mediaTotal := len(mediaItems)
+	switch count := media["TotalRecordCount"].(type) {
+	case int:
+		mediaTotal = count
+	case int64:
+		mediaTotal = int(count)
+	}
+
+	// People follow the media results in the same pagination window. Use the
+	// full visible cast catalogue because Person is its own result type.
+	peoplePage := p
+	peoplePage.IncludeItemTypes = []string{"Person"}
+	peoplePage.StartIndex = max(0, p.StartIndex-mediaTotal)
+	peoplePage.Limit = max(0, p.Limit-len(mediaItems))
+	people, peopleTotal, err := e.listPersons(ctx, peoplePage)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(mediaItems)+len(people))
+	items = append(items, mediaItems...)
+	items = append(items, people...)
+	return map[string]any{"Items": items, "TotalRecordCount": int64(mediaTotal) + peopleTotal, "StartIndex": p.StartIndex}, nil
+}
+
+func (e *EmbyService) listPersons(ctx context.Context, p ItemsParams) ([]map[string]any, int64, error) {
 	order := "lower(name), id"
 	if strings.EqualFold(p.SortOrder, "Descending") {
 		order = "lower(name) DESC, id"
 	}
-	var rows []catalogueCredit
-	limit := p.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 50
-	}
-	if err := list.Order(order).Offset(max(0, p.StartIndex)).Limit(limit).Scan(&rows).Error; err != nil {
-		return nil, err
+	rows, total, err := queryPeoplePage(e.repo.DB.WithContext(ctx), e.creditQuery(ctx, p), p.SearchTerm, p.StartIndex, p.Limit, clause.Expr{SQL: order})
+	if err != nil {
+		return nil, 0, err
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
@@ -45,7 +75,26 @@ func (e *EmbyService) Persons(ctx context.Context, p ItemsParams) (map[string]an
 		}
 		items = append(items, person)
 	}
-	return map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": max(0, p.StartIndex)}, nil
+	return items, total, nil
+}
+
+func queryPeoplePage(db, credits *gorm.DB, search string, offset, limit int, order clause.Expr) ([]catalogueCredit, int64, error) {
+	if search != "" {
+		credits = credits.Where("strpos(lower(credit->>'Name'), lower(?)) > 0", search)
+	}
+	grouped := credits.Select("credit->>'Id' AS id, min(credit->>'Name') AS name, max(credit->>'PrimaryImageTag') AS image_tag").
+		Group("credit->>'Id'")
+	query := db.Table("(?) AS persons", grouped)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if limit == 0 || int64(offset) >= total {
+		return nil, total, nil
+	}
+	var rows []catalogueCredit
+	err := query.Clauses(clause.OrderBy{Expression: order}).Offset(offset).Limit(limit).Scan(&rows).Error
+	return rows, total, err
 }
 func (e *EmbyService) Person(ctx context.Context, nameOrID, userID string) (map[string]any, error) {
 	p := ItemsParams{UserID: userID, Limit: 1}

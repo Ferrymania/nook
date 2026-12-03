@@ -71,7 +71,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 
 	collapseVersions := e.shouldCollapseMediaVersions(ctx, p)
 	var total int64
-	exactPage := providerIDs != nil || p.catalogueFiltered()
+	exactPage := providerIDs != nil || p.catalogueFiltered() || p.isMixedPersonSearch()
 	if !exactPage || !collapseVersions {
 		if err := q.Count(&total).Error; err != nil {
 			return nil, err
@@ -105,8 +105,8 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	fetchLimit := p.Limit
 	fetchOffset := p.StartIndex
 	if collapseVersions && exactPage {
-		// An exact lookup can match multiple files for the same work. Count
-		// and page the matching items after grouping their versions.
+		// Count and page complete works after grouping their versions, so
+		// combined search uses the number of actual media cards.
 		fetchOffset, fetchLimit = 0, -1
 	} else if fetchLimit > 0 && collapseVersions {
 		// Duplicates across merged local/cloud libraries collapse into one Emby

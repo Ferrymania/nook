@@ -26,6 +26,7 @@ const FavouritesPage = lazy(FavouritesPageLoader)
 const PlaylistsPage = lazy(PlaylistsPageLoader)
 const PlaylistDetailPage = lazy(PlaylistDetailPageLoader)
 const MediaDetailPage = lazy(MediaDetailPageLoader)
+const PersonWorksPage = lazy(() => import('./pages/PersonWorksPage').then((m) => ({ default: m.PersonWorksPage })))
 const PlayerPage = lazy(PlayerPageLoader)
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })))
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })))
@@ -120,6 +121,7 @@ export const appRoutes: AppRoute[] = [
   { path: 'playlists', element: <PlaylistsPage /> },
   { path: 'playlist/:id', element: <PlaylistDetailPage /> },
   { path: 'media/:id', element: <MediaDetailPage /> },
+  { path: 'people/:id', element: <PersonWorksPage /> },
   { path: 'play/:id', element: <PlayerPage /> },
   { path: 'profile', element: <ProfilePage /> },
   { path: 'history', element: <WatchHistoryPage /> },

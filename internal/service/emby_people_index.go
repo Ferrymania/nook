@@ -113,12 +113,16 @@ type catalogueCredit struct{ SourceKey, ID, Name, PersonType, Role, ImageTag str
 
 func (e *EmbyService) creditQuery(ctx context.Context, p ItemsParams) *gorm.DB {
 	// Distinct work keys keep episodes and versions from multiplying the cast.
-	media := e.catalogueMedia(ctx, p)
-	media = p.applyRating(media).Select("DISTINCT " + embyIndexedKeySQL)
-	q := e.repo.DB.WithContext(ctx).Table("emby_work_people AS w").
+	media := p.applyRating(e.catalogueMedia(ctx, p))
+	return indexedCredits(e.repo.DB.WithContext(ctx), media, p.EmbyCatalogueFilter)
+}
+
+func indexedCredits(db, media *gorm.DB, filter EmbyCatalogueFilter) *gorm.DB {
+	media = media.Select("DISTINCT " + embyIndexedKeySQL)
+	q := db.Table("emby_work_people AS w").
 		Joins("CROSS JOIN LATERAL jsonb_array_elements(w.people) AS credit").
 		Where("w.source_key IN (?)", media)
-	return filterCreditQuery(q, p.EmbyCatalogueFilter)
+	return filterCreditQuery(q, filter)
 }
 func (e *EmbyService) catalogueCredits(ctx context.Context, p ItemsParams) ([]catalogueCredit, error) {
 	q := e.creditQuery(ctx, p)

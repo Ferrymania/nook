@@ -202,6 +202,10 @@ func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any,
 	if len(p.IncludeItemTypes) == 1 && containsItemType(p.IncludeItemTypes, "Person") {
 		return e.Persons(ctx, p)
 	}
+	p.StartIndex = max(0, p.StartIndex)
+	if p.Limit <= 0 || p.Limit > 500 {
+		p.Limit = 50
+	}
 	if embyIsPersonID(p.ParentID) {
 		if len(p.PersonIDs) > 0 && !containsItemType(p.PersonIDs, p.ParentID) {
 			return emptyItemsEnvelope(max(0, p.StartIndex)), nil
@@ -216,16 +220,16 @@ func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any,
 	if err != nil {
 		return nil, err
 	}
+	if p.isMixedPersonSearch() {
+		out, err = e.withPersonSearchResults(ctx, p, out)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return e.withUserDataEnvelope(ctx, p.UserID, out)
 }
 
 func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any, error) {
-	if p.Limit <= 0 || p.Limit > 500 {
-		p.Limit = 50
-	}
-	if p.StartIndex < 0 {
-		p.StartIndex = 0
-	}
 	if IsEmbyMovieCollection(p.ParentID) {
 		return e.collectionMembers(ctx, p)
 	}

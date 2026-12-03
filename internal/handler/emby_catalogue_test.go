@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/Ferrymania/nook/internal/config"
+	"github.com/Ferrymania/nook/internal/middleware"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 	"github.com/Ferrymania/nook/internal/service"
@@ -127,4 +129,116 @@ func TestEmbyCatalogueRatingsAndPeople(t *testing.T) {
 	}
 	get("/emby/Persons/person~tmdb~99/Credits", 404, nil)
 	get("/emby/Persons/person~tmdb~88/Credits", 404, nil)
+
+	t.Run("mixed search returns media and people on the same result list", func(t *testing.T) {
+		if err := db.Model(&model.Media{}).Where("id IN ?", []string{"a", "a2"}).
+			Update("original_name", "Actor Feature").Error; err != nil {
+			t.Fatal(err)
+		}
+		const search = "/emby/Users/user-1/Items?Recursive=true&SearchTerm=Actor&IncludeItemTypes="
+		for _, tc := range []struct {
+			path  string
+			total int
+			kinds []string
+		}{
+			{search + "Movie,Series,Person", 2, []string{"Movie", "Person"}},
+			{search + "Movie,Series,Person&Limit=1", 2, []string{"Movie"}},
+			{search + "Movie,Series,Person&Limit=1&StartIndex=1", 2, []string{"Person"}},
+			{search + "Movie,Series,Person&Limit=1&StartIndex=2", 2, nil},
+			{search + "Movie,Person&Limit=1&StartIndex=1", 2, []string{"Person"}},
+			{search + "Movie,Series", 1, []string{"Movie"}},
+			{search + "Person", 1, []string{"Person"}},
+			{"/Items?IncludeItemTypes=Movie,Series,Person&SearchTerm=Actor%20A", 1, []string{"Person"}},
+			{"/Items?IncludeItemTypes=Movie,Series,Person&SearchTerm=Restricted", 0, nil},
+			{"/Items?IncludeItemTypes=Movie,Series,Person&SearchTerm=Hidden", 0, nil},
+			{search + "Movie,Person&ParentId=private", 0, nil},
+		} {
+			items, total := fetchEpisodeItems(t, router, secret, tc.path)
+			if total != tc.total || len(items) != len(tc.kinds) || items == nil {
+				t.Errorf("%s: total=%d items=%v, want total=%d types=%v", tc.path, total, items, tc.total, tc.kinds)
+				continue
+			}
+			for i, kind := range tc.kinds {
+				if items[i]["Type"] != kind || (kind == "Person" && items[i]["Id"] != actor) {
+					t.Errorf("%s: item %d = %v, want %s", tc.path, i, items[i], kind)
+				}
+			}
+		}
+	})
+
+	t.Run("web search returns people and links to visible works", func(t *testing.T) {
+		const personID = "person~tmdb~18897"
+		const similarID = "person~tmdb~1000"
+		const people = `[{"Id":"` + personID + `","Name":"成龙","Type":"Actor","PrimaryImageTag":"tmdb:/actor.jpg?p2"}]`
+		if err := db.Exec("UPDATE emby_work_people SET people = CAST(? AS jsonb) WHERE source_key IN ?", people, []string{"tmdb:7:movie", "tmdb:7:tv"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		create(&model.EmbyWorkPeople{SourceKey: "media:b", People: []map[string]any{{"Id": similarID, "Name": "张成龙", "Type": "Actor"}}})
+		if err := db.Model(&model.Media{}).Where("id IN ?", []string{"a", "a2"}).Update("original_name", "望夫成龙").Error; err != nil {
+			t.Fatal(err)
+		}
+
+		log := zap.NewNop()
+		cfg := &config.Config{Secrets: config.SecretsConfig{TMDbImageProxy: "https://image.example/t/p"}}
+		svc := &service.Container{
+			Repo: repos, Media: service.NewMediaService(cfg, log, repos),
+			Emby: service.NewEmbyService(cfg, log, repos).SetTMDbProvider(service.NewTMDbProvider(cfg, log, nil)),
+		}
+		api := router.Group("/api", middleware.AuthRequired(secret))
+		registerAuthedMediaRoutes(api, svc)
+		registerAuthedSearchRoutes(api, svc)
+		request := func(path string, status int, out any) {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+signedTestToken(t, secret))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != status {
+				t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+			}
+			if out != nil {
+				if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		type searchResult struct {
+			Items       []model.Media
+			Total       int
+			People      []service.LibraryPerson
+			PeopleTotal int `json:"people_total"`
+		}
+		search := "/api/media?group_series=1&page_size=1&q=" + url.QueryEscape("成龙")
+		var first, second, legacy, hidden, restricted searchResult
+		request(search+"&include_people=1", 200, &first)
+		request(search+"&include_people=1&page=2", 200, &second)
+		request(search, 200, &legacy)
+		request("/api/media?group_series=1&include_people=1&q=Hidden", 200, &hidden)
+		request("/api/media?group_series=1&include_people=1&q=Restricted", 200, &restricted)
+		if first.Total != 1 || len(first.Items) != 1 || first.PeopleTotal != 2 || len(first.People) != 1 ||
+			first.People[0].ID != personID || first.People[0].ImageURL != "https://image.example/t/p/w300/actor.jpg" {
+			t.Fatalf("mixed search first page = %+v", first)
+		}
+		if second.PeopleTotal != 2 || len(second.People) != 1 || second.People[0].ID != similarID || len(second.Items) != 0 {
+			t.Fatalf("mixed search second page = %+v", second)
+		}
+		if len(legacy.Items) != 1 || legacy.People != nil || hidden.PeopleTotal != 0 || restricted.PeopleTotal != 0 {
+			t.Fatalf("search scope or media-only behavior changed: legacy=%+v hidden=%+v restricted=%+v", legacy, hidden, restricted)
+		}
+		var works struct {
+			Person service.LibraryPerson
+			Items  []model.Media
+			Total  int
+		}
+		request("/api/people/"+personID, 200, &works)
+		if works.Person.Name != "成龙" || works.Total != 2 || len(works.Items) != 2 {
+			t.Fatalf("filmography = %+v", works)
+		}
+		request("/api/people/"+personID+"?page_size=1&page=2", 200, &works)
+		if works.Total != 2 || len(works.Items) != 1 {
+			t.Fatalf("paged filmography = %+v", works)
+		}
+		request("/api/people/person~tmdb~99", 404, nil)
+		request("/api/people/person~tmdb~88", 404, nil)
+	})
 }
