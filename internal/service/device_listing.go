@@ -31,7 +31,7 @@ func (s *DeviceService) KickDevice(ctx context.Context, userID, deviceID string)
 	return nil
 }
 
-// KickAllDevices marks all devices for a user as kicked.
+// KickAllDevices marks all player devices for a user as kicked.
 func (s *DeviceService) KickAllDevices(ctx context.Context, userID string) error {
 	if err := s.repo.UserDevice.SetKickedByUser(ctx, userID, true); err != nil {
 		return err
@@ -58,9 +58,22 @@ func (s *DeviceService) ListDevices(ctx context.Context, userID string) ([]model
 	}
 	for _, sess := range s.sessions.ListByUser(ctx, userID) {
 		online := sess.LastActivityAt.After(now.Add(-realtimeSessionOnlineTTL))
-		idx, ok := byDevice[sess.DeviceID]
+		deviceID := firstNonEmptyString(sess.BrowserDeviceID, sess.DeviceID)
+		idx, ok := byDevice[deviceID]
 		if !ok {
 			idx, ok = byTerminal[sessionDeviceKey(sess)]
+		}
+		if ok && rows[idx].Browser {
+			row := &rows[idx]
+			if sess.LastActivityAt.After(row.LastSeenAt) {
+				row.LastSeenAt = sess.LastActivityAt
+				row.LastIP = firstNonEmptyString(sess.RemoteEndPoint, row.LastIP)
+			}
+			row.LastPlayAt = latestOptionalTime(row.LastPlayAt, sess.LastPlaybackAt)
+			row.Realtime = true
+			row.Online = row.Online || online
+			row.Playing = row.Playing || (sess.IsPlaying && online)
+			continue
 		}
 		if ok {
 			if sess.LastActivityAt.After(rows[idx].LastSeenAt) {
@@ -85,7 +98,7 @@ func (s *DeviceService) ListDevices(ctx context.Context, userID string) ([]model
 		}
 		row := model.UserDevice{
 			UserID:      userID,
-			DeviceID:    sess.DeviceID,
+			DeviceID:    deviceID,
 			DeviceName:  sess.DeviceName,
 			Client:      sess.Client,
 			Fingerprint: fingerprint(sess.Client, sess.DeviceName),
@@ -96,6 +109,7 @@ func (s *DeviceService) ListDevices(ctx context.Context, userID string) ([]model
 			Realtime:    true,
 			Online:      online,
 			Playing:     sess.IsPlaying && online,
+			Browser:     sess.Client == BrowserClientName || (sess.DeviceName == "Web" && sess.Client == "Web"),
 		}
 		row.ID = "rt:" + sess.ID
 		rows = append(rows, row)
@@ -147,6 +161,9 @@ func mergeUserDeviceRows(a, b model.UserDevice) model.UserDevice {
 }
 
 func userDeviceTerminalKey(row model.UserDevice) string {
+	if row.Browser {
+		return row.DeviceID
+	}
 	if key := strings.TrimSpace(row.Fingerprint); key != "" {
 		return key
 	}

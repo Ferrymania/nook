@@ -60,7 +60,7 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
     setKickingAll(true)
     try {
       await devicesAPI.kickAllForUser(user.id)
-      toast.success(`已下线 ${user.username} 的全部设备`)
+      toast.success(`已下线 ${user.username} 的全部播放器客户端`)
       await load(user.id)
     } catch {
       toast.error('操作失败')
@@ -150,14 +150,16 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
                       {device.last_seen_at && <span>最近活跃 {formatTime(device.last_seen_at)}</span>}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void kick(device)}
-                    disabled={busyId === (device.device_id || device.id)}
-                    className="shrink-0 rounded-xl border border-sand-200 px-3 py-1.5 text-[11px] font-semibold text-sand-500 transition-colors hover:border-rose-300 hover:text-rose-500 disabled:opacity-40"
-                  >
-                    {busyId === (device.device_id || device.id) ? '下线中…' : '踢下线'}
-                  </button>
+                  {!device.browser && (
+                    <button
+                      type="button"
+                      onClick={() => void kick(device)}
+                      disabled={busyId === (device.device_id || device.id)}
+                      className="shrink-0 rounded-xl border border-sand-200 px-3 py-1.5 text-[11px] font-semibold text-sand-500 transition-colors hover:border-rose-300 hover:text-rose-500 disabled:opacity-40"
+                    >
+                      {busyId === (device.device_id || device.id) ? '下线中…' : '踢下线'}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -175,12 +177,12 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
           </button>
           <button
             type="button"
-            disabled={kickingAll || devices.length === 0}
+            disabled={kickingAll || !devices.some((device) => !device.browser)}
             onClick={() => void kickAll()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-500 transition-colors hover:bg-rose-50 disabled:opacity-40"
           >
             {kickingAll ? <Loader2 size={13} className="animate-spin" /> : <LogOut size={13} />}
-            全部下线
+            全部客户端下线
           </button>
         </div>
       </div>

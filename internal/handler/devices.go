@@ -34,6 +34,8 @@ type devicePayload struct {
 	LastSeenAt string `json:"last_seen_at,omitempty"`
 	LastPlayAt string `json:"last_play_at,omitempty"`
 	Kicked     bool   `json:"kicked"`
+	Browser    bool   `json:"browser,omitempty"`
+	Current    bool   `json:"current,omitempty"`
 	Online     bool   `json:"online"`
 	Playing    bool   `json:"playing"`
 	Warnings   int    `json:"warnings"`
@@ -47,6 +49,7 @@ func toDevicePayload(d model.UserDevice) devicePayload {
 		Client:     d.Client,
 		LastIP:     d.LastIP,
 		Kicked:     d.Kicked,
+		Browser:    d.Browser,
 		Online:     d.Online,
 		Playing:    d.Playing,
 		Warnings:   d.Warnings,
@@ -70,10 +73,12 @@ func deviceDisplayName(name string) string {
 	return decoded
 }
 
-func deviceListResponse(devices []model.UserDevice) deviceListPayload {
+func deviceListResponse(devices []model.UserDevice, currentBrowserID string) deviceListPayload {
 	items := make([]devicePayload, 0, len(devices))
 	for _, d := range devices {
-		items = append(items, toDevicePayload(d))
+		item := toDevicePayload(d)
+		item.Current = d.Browser && currentBrowserID != "" && d.DeviceID == currentBrowserID
+		items = append(items, item)
 	}
 	return deviceListPayload{Devices: items}
 }
@@ -82,12 +87,16 @@ func deviceListResponse(devices []model.UserDevice) deviceListPayload {
 func myDevicesHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := sessionUserID(c)
+		currentBrowserID := ""
+		if c.GetString(middleware.CtxTokenPurpose) != model.EmbyTokenPurpose {
+			currentBrowserID = rememberBrowserDevice(c, svc, userID)
+		}
 		devices, err := svc.Device.ListDevices(c.Request.Context(), userID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, deviceListResponse(devices))
+		c.JSON(http.StatusOK, deviceListResponse(devices, currentBrowserID))
 	}
 }
 
@@ -140,7 +149,7 @@ func adminUserDevicesHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, deviceListResponse(devices))
+		c.JSON(http.StatusOK, deviceListResponse(devices, ""))
 	}
 }
 
