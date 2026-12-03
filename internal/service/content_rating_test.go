@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
@@ -57,6 +59,15 @@ func TestContentRatingFiltersCountsCachesAndDirectPlayback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for i, rating := range []model.ContentRating{
+		model.NewContentRating("18", "IE", "tmdb"),
+		model.NewContentRating("PG13", "SG", "tmdb"),
+	} {
+		m := model.Media{Base: model.Base{ID: fmt.Sprintf("regional-%d", i)}, Title: "Regional Movie", Path: fmt.Sprintf("/media/regional-%d.mkv", i), LibraryID: lib.ID, ContentRating: rating}
+		if err := repo.DB.Create(&m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	media := NewMediaService(&config.Config{}, zap.NewNop(), repo).SetRuntimeCache(NewRuntimeCacheService(&config.Config{}))
 	for _, limit := range []string{"PG-13", "R", "PG-13"} {
 		if err := repo.DB.Model(&u).Update("playback_settings", fmt.Sprintf(`{"content_rating_limit":%q,"hide_unrated":true}`, limit)).Error; err != nil {
@@ -64,9 +75,9 @@ func TestContentRatingFiltersCountsCachesAndDirectPlayback(t *testing.T) {
 		}
 		e.InvalidateUserVisibility(ctx, u.ID)
 		v := UserDefaultMediaVisibility(ctx, repo, u.ID)
-		want := int64(2)
+		want := int64(3)
 		if limit == "R" {
-			want = 4
+			want = 5
 		}
 		rows, total, err := media.ListMediaVisible(ctx, lib.ID, 1, 1, v)
 		if err != nil || total != want || len(rows) != 1 {
@@ -80,16 +91,32 @@ func TestContentRatingFiltersCountsCachesAndDirectPlayback(t *testing.T) {
 		if err != nil || counts[lib.ID] != want {
 			t.Fatalf("counts=%v err=%v", counts, err)
 		}
-		if limit == "PG-13" {
-			item, err := e.Item(ctx, "rating-2", u.ID)
-			if err != nil || item != nil {
-				t.Fatalf("blocked detail=%v err=%v", item, err)
+		for _, id := range []string{"regional-0", "rating-2"} {
+			if id == "rating-2" && limit == "R" {
+				continue
 			}
-			playback, err := e.PlaybackInfo(ctx, "rating-2", u.ID)
+			item, err := e.Item(ctx, id, u.ID)
+			if err != nil || item != nil {
+				t.Fatalf("blocked detail %s=%v err=%v", id, item, err)
+			}
+			playback, err := e.PlaybackInfo(ctx, id, u.ID)
 			if err != nil || playback != nil {
-				t.Fatalf("blocked playback=%v err=%v", playback, err)
+				t.Fatalf("blocked playback %s=%v err=%v", id, playback, err)
 			}
 		}
+	}
+	// An Irish adult certificate must still exceed PG-13 when unknown ratings are allowed.
+	if err := repo.DB.Model(&u).Update("playback_settings", `{"content_rating_limit":"PG-13","hide_unrated":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.InvalidateUserVisibility(ctx, u.ID)
+	v := UserDefaultMediaVisibility(ctx, repo, u.ID)
+	_, total, err := media.ListMediaVisible(ctx, lib.ID, 1, 1, v)
+	if err != nil || total != 4 {
+		t.Fatalf("PG-13 including unrated: total=%d err=%v", total, err)
+	}
+	if playback, err := e.PlaybackInfo(ctx, "regional-0", u.ID); err != nil || playback != nil {
+		t.Fatalf("Irish 18 playable with a PG-13 limit: %v, %v", playback, err)
 	}
 }
 
@@ -311,5 +338,122 @@ func embyTestPayloadInt(item map[string]any, key string) int {
 		return int(value)
 	default:
 		return 0
+	}
+}
+
+func TestContentRatingRegionalSelection(t *testing.T) {
+	results := []map[string]string{
+		{"iso_3166_1": "US", "rating": "NR"},
+		{"iso_3166_1": "IE", "rating": "18"},
+		{"iso_3166_1": "HK", "rating": "IIA"},
+		{"iso_3166_1": "HK", "rating": "III"},
+	}
+	check := func(countries []string, wantCountry, wantRating string) {
+		t.Helper()
+		var c tmdbCertificates
+		data, err := json.Marshal(map[string]any{"content_ratings": map[string]any{"results": results}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		got := c.rating(countries)
+		if got.OfficialRating != wantRating || got.RatingCountry != wantCountry {
+			t.Fatalf("got %s %s, want %s %s", got.RatingCountry, got.OfficialRating, wantCountry, wantRating)
+		}
+	}
+	check([]string{"IE"}, "IE", "18")
+	check(nil, "HK", "III")
+	results[1], results[3] = results[3], results[1]
+	check(nil, "HK", "III")
+	results = append(results, map[string]string{"iso_3166_1": "US", "rating": "R"})
+	check([]string{"IE"}, "US", "R")
+}
+
+func TestContentRatingRefreshLegacyLibrary(t *testing.T) {
+	s, api := newLibraryScrapeEnv(t)
+	ctx := t.Context()
+	db := s.repo.DB
+	movies := model.Library{Name: "Films", Type: "movie"}
+	shows := model.Library{Name: "Shows", Type: "tv"}
+	for _, lib := range []*model.Library{&movies, &shows} {
+		if err := db.Create(lib).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().UTC().Add(-14 * 24 * time.Hour)
+	ireland := model.NewContentRating("18", "IE", "tmdb")
+	ireland.ContentRatingCheckedAt = &old
+	unrated := model.NewContentRating("NR", "US", "tmdb")
+	unrated.ContentRatingCheckedAt = &old
+	add := func(lib model.Library, tmdbID int, name string, rating model.ContentRating) string {
+		t.Helper()
+		m := model.Media{Title: name, Path: "/" + name + ".mkv", LibraryID: lib.ID, TMDbID: tmdbID, ContentRating: rating}
+		if err := db.Create(&m).Error; err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	film := add(movies, 21, "Film", ireland)
+	otherVersion := add(movies, 21, "Film 4K", model.ContentRating{})
+	ep1 := add(shows, 21, "Show.S01E01", model.ContentRating{})
+	ep2 := add(shows, 21, "Show.S01E02", unrated)
+	nfo := add(shows, 21, "Show.S01E03", model.NewContentRating("G", "US", "nfo"))
+	edit := add(movies, 21, "Manual edit during lookup", model.ContentRating{})
+	empty := add(movies, 22, "Unknown", model.ContentRating{})
+	keep := add(movies, 22, "Existing fallback", ireland)
+	knownNR := add(movies, 22, "Explicit NR", unrated)
+	failed := add(movies, 23, "Offline", ireland)
+	series := model.Series{LibraryID: shows.ID, Title: "Show", TMDbID: 21}
+	if err := db.Create(&series).Error; err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	requests := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests[r.URL.Path]++
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/movie/21":
+			if err := db.Model(&model.Media{}).Where("id = ?", edit).Updates(contentRatingUpdates(model.NewContentRating("PG", "US", "manual"))).Error; err != nil {
+				t.Error(err)
+			}
+			fmt.Fprint(w, `{"release_dates":{"results":[{"iso_3166_1":"US","release_dates":[{"certification":"R"}]}]}}`)
+		case "/tv/21":
+			fmt.Fprint(w, `{"origin_country":["KR"],"content_ratings":{"results":[{"iso_3166_1":"US","rating":"NR"},{"iso_3166_1":"KR","rating":"15"}]}}`)
+		case "/movie/22":
+			fmt.Fprint(w, `{"release_dates":{"results":[]}}`)
+		case "/movie/23":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	setTestProvider(t, api, "tmdb", "test", server.URL, true)
+	for i := 0; i < 2; i++ {
+		if err := s.refreshDueContentRatings(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if requests["/movie/21"] != 1 || requests["/tv/21"] != 1 || requests["/movie/22"] != 1 || requests["/movie/23"] != 2 {
+		t.Fatalf("requests %v", requests)
+	}
+	for id, want := range map[string]string{film: "R", otherVersion: "R", ep1: "15", ep2: "15", nfo: "G", edit: "PG", empty: "", keep: "18", knownNR: "NR", failed: "18"} {
+		row, err := s.repo.Media.FindByID(ctx, id)
+		if err != nil || row == nil || row.OfficialRating != want || row.ContentRatingCheckedAt == nil {
+			t.Fatalf("media %s want %q, got %+v, err %v", id, want, row, err)
+		}
+		if id == failed && row.ContentRatingCheckedAt.After(old.Add(time.Second)) {
+			t.Fatal("failure treated as a completed check")
+		}
+	}
+	got, err := s.repo.Series.FindByID(ctx, series.ID)
+	if err != nil || got == nil || got.ContentRatingLevel != 40 || got.RatingCountry != "KR" {
+		t.Fatalf("series=%+v err=%v", got, err)
 	}
 }

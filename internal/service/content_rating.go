@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
@@ -30,20 +32,16 @@ func (c tmdbCertificates) failed() bool {
 	return (c.ReleaseDates.Success != nil && !*c.ReleaseDates.Success) || (c.ContentRatings.Success != nil && !*c.ContentRatings.Success)
 }
 
-func (c tmdbCertificates) rating() model.ContentRating {
-	if c.failed() {
+var unratedCertificates = []string{"", "NR", "UR", "UNRATED", "NOT RATED"}
+
+func (c tmdbCertificates) rating(productionCountries []string) model.ContentRating {
+	if c.failed() || (c.ReleaseDates.Results == nil && c.ContentRatings.Results == nil) {
 		return model.ContentRating{}
 	}
-	selected := model.NewContentRating("", "US", "tmdb")
+	var candidates []model.ContentRating
 	consider := func(raw, country string) {
-		if strings.TrimSpace(raw) == "" {
-			return
-		}
-		candidate := model.NewContentRating(raw, country, "tmdb")
-		// Prefer US, then the most restrictive certificate of that country. Preserve
-		// a foreign certificate as unknown when no supported US certificate exists.
-		if selected.OfficialRating == "" || (country == "US" && selected.RatingCountry != "US") || (country == selected.RatingCountry && candidate.ContentRatingLevel > selected.ContentRatingLevel) {
-			selected = candidate
+		if strings.TrimSpace(raw) != "" && strings.TrimSpace(country) != "" {
+			candidates = append(candidates, model.NewContentRating(raw, country, "tmdb"))
 		}
 	}
 	for _, row := range c.ReleaseDates.Results {
@@ -54,7 +52,28 @@ func (c tmdbCertificates) rating() model.ContentRating {
 	for _, row := range c.ContentRatings.Results {
 		consider(row.Rating, row.Country)
 	}
-	return selected
+	if len(candidates) == 0 {
+		return model.NewContentRating("", "", "tmdb")
+	}
+
+	priority := func(r model.ContentRating) int {
+		if slices.Contains(unratedCertificates, r.OfficialRating) {
+			return 3
+		}
+		if r.RatingCountry == "US" && r.ContentRatingLevel > 0 {
+			return 0
+		}
+		if slices.Contains(productionCountries, r.RatingCountry) {
+			return 1
+		}
+		return 2
+	}
+	return slices.MinFunc(candidates, func(a, b model.ContentRating) int {
+		return cmp.Or(cmp.Compare(priority(a), priority(b)),
+			cmp.Compare(a.RatingCountry, b.RatingCountry),
+			cmp.Compare(b.ContentRatingLevel, a.ContentRatingLevel),
+			cmp.Compare(a.OfficialRating, b.OfficialRating))
+	})
 }
 
 func contentRatingUpdates(r model.ContentRating) map[string]any {

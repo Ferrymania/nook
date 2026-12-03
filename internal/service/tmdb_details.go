@@ -77,7 +77,7 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 		if r.tmdbCertificates.failed() {
 			return nil, errors.New("TMDb 内容分级查询失败")
 		}
-		certificate = r.tmdbCertificates.rating()
+		certificate = r.rating(r.OriginCountry)
 		// Spoken languages
 		for _, l := range r.SpokenLanguages {
 			languages = append(languages, l.Iso639_1)
@@ -96,7 +96,6 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 		if r.tmdbCertificates.failed() {
 			return nil, errors.New("TMDb 内容分级查询失败")
 		}
-		certificate = r.tmdbCertificates.rating()
 		collection = r.Collection
 		// Original language
 		if r.OriginalLanguage != "" {
@@ -110,6 +109,7 @@ func (t *TMDbProvider) GetDetails(ctx context.Context, tmdbID int, mediaType str
 		for _, c := range r.ProductionCountries {
 			countries = append(countries, c.Iso3166_1)
 		}
+		certificate = r.rating(countries)
 		// Genres
 		for _, g := range r.Genres {
 			genres = append(genres, g.Name)
