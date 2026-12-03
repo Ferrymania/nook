@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
@@ -89,5 +90,39 @@ func TestOpenPostgresConfiguresPool(t *testing.T) {
 	defer pool.Close()
 	if !isPostgres(db) || pool.Stats().MaxOpenConnections != 3 {
 		t.Fatalf("incorrect PostgreSQL pool: %s %+v", db.Name(), pool.Stats())
+	}
+}
+
+func TestRegionalContentRatingMigration(t *testing.T) {
+	db, err := testutil.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Media{}, &model.Series{}, &model.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	rating := model.NewContentRating("18", "IE", "manual")
+	rating.ContentRatingLevel = 0
+	media := model.Media{ContentRating: rating, Path: "/movie", Title: "Movie"}
+	show := model.Series{ContentRating: rating, Title: "Show"}
+	if err := db.Create(&media).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&show).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := backfillRegionalRatingLevels(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []any{&model.Media{}, &model.Series{}} {
+		var got model.ContentRating
+		if err := db.Model(table).Select("rating_country, official_rating, content_rating_level, content_rating_source, content_rating_checked_at").Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.ContentRatingLevel != 50 || got.OfficialRating != "18" || got.ContentRatingSource != "manual" || got.ContentRatingCheckedAt == nil || got.ContentRatingCheckedAt.Sub(*rating.ContentRatingCheckedAt).Abs() >= time.Microsecond {
+			t.Fatalf("migration changed certificate or check time: %+v", got)
+		}
 	}
 }

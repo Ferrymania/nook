@@ -51,15 +51,14 @@ func (t *TMDbProvider) GetMovieMatch(ctx context.Context, tmdbID int) (*Match, e
 		return nil, err
 	}
 	m := &Match{
-		ContentRating: r.tmdbCertificates.rating(),
-		TMDbID:        r.ID,
-		MediaType:     "movie",
-		Title:         r.Title,
-		OriginalName:  r.OriginalTitle,
-		Overview:      r.Overview,
-		Rating:        r.VoteAverage,
-		ratingSource:  "tmdb",
-		Languages:     nonEmptyStrings(r.OriginalLanguage),
+		TMDbID:       r.ID,
+		MediaType:    "movie",
+		Title:        r.Title,
+		OriginalName: r.OriginalTitle,
+		Overview:     r.Overview,
+		Rating:       r.VoteAverage,
+		ratingSource: "tmdb",
+		Languages:    nonEmptyStrings(r.OriginalLanguage),
 	}
 	if m.Title == "" {
 		m.Title = r.OriginalTitle
@@ -89,6 +88,7 @@ func (t *TMDbProvider) GetMovieMatch(ctx context.Context, tmdbID int) (*Match, e
 		m.Languages = append(m.Languages, l.Iso639_1)
 	}
 	m.Genres = deduplicate(m.Genres)
+	m.ContentRating = r.rating(m.Countries)
 	m.Countries = deduplicate(m.Countries)
 	m.Languages = deduplicate(m.Languages)
 	return m, nil
@@ -137,7 +137,7 @@ func (t *TMDbProvider) GetTVMatch(ctx context.Context, tmdbID int) (*Match, erro
 		return nil, err
 	}
 	m := &Match{
-		ContentRating: r.tmdbCertificates.rating(),
+		ContentRating: r.rating(r.OriginCountry),
 		TMDbID:        r.ID,
 		MediaType:     "tv",
 		Title:         r.Name,

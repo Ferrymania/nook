@@ -15,31 +15,21 @@ type ContentRating struct {
 	ContentRatingCheckedAt *time.Time `json:"content_rating_checked_at,omitempty"`
 }
 
-// Only US certificates have an explicit comparison policy in this version.
-// TV-14 falls between PG-13 and R; TV-MA shares the highest adult-only tier.
+// These are Nook's comparison tiers for filtering, not official equivalences
+// between national schemes. Keep the raw country and certificate for display.
+var contentRatingLevels = map[string]map[string]int{
+	"US": {"G": 10, "TV-Y": 10, "TV-G": 10, "TV-Y7": 15, "TV-Y7-FV": 15, "PG": 20, "TV-PG": 20, "PG-13": 30, "TV-14": 35, "R": 40, "NC-17": 50, "TV-MA": 50},
+	"IE": {"G": 10, "PG": 20, "12": 30, "12A": 30, "15": 40, "15A": 40, "16": 40, "18": 50},
+	"KR": {"ALL": 10, "7": 15, "12": 30, "15": 40, "18": 50, "19": 50},
+	"SG": {"G": 10, "PG": 20, "PG13": 30, "NC16": 40, "M18": 50, "R21": 50},
+	"BR": {"L": 10, "10": 20, "12": 30, "14": 35, "16": 40, "18": 50},
+	"TW": {"0+": 10, "6+": 20, "12+": 30, "15+": 40, "18+": 50, "普遍級": 10, "保護級": 20, "輔12級": 30, "輔15級": 40, "限制級": 50},
+	"HK": {"I": 10, "IIA": 30, "IIB": 40, "III": 50},
+}
+
 func ContentRatingLevel(raw, country string) int {
 	raw, country = NormalizeContentRating(raw, country)
-	if country != "US" {
-		return 0
-	}
-	switch raw {
-	case "G", "TV-Y", "TV-G":
-		return 10
-	case "TV-Y7", "TV-Y7-FV":
-		return 15
-	case "PG", "TV-PG":
-		return 20
-	case "PG-13":
-		return 30
-	case "TV-14":
-		return 35
-	case "R":
-		return 40
-	case "NC-17", "TV-MA":
-		return 50
-	default:
-		return 0
-	}
+	return contentRatingLevels[country][raw]
 }
 
 func NormalizeContentRating(raw, country string) (string, string) {
@@ -54,8 +44,7 @@ func NormalizeContentRating(raw, country string) (string, string) {
 		country = "US"
 	}
 	if country == "" {
-		switch raw {
-		case "G", "PG", "PG-13", "R", "NC-17", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG", "TV-14", "TV-MA":
+		if contentRatingLevels["US"][raw] > 0 {
 			country = "US"
 		}
 	}

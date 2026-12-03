@@ -83,7 +83,7 @@ export function ProfilePlaybackSettings({ active }: { active: boolean }) {
                   {['G', 'PG', 'PG-13', 'R', 'NC-17'].map((rating) => <option key={rating} value={rating}>{rating}</option>)}
                 </select>
               </Field>
-              <p className="mt-2 text-xs leading-5 text-(--app-muted)">隐藏超过所选分级的内容，网页和连接 Nook 的客户端均生效。电视分级按对应等级比较；无法识别的分级按未分级处理。</p>
+              <p className="mt-2 text-xs leading-5 text-(--app-muted)">隐藏超过所选分级的内容，网页和连接 Nook 的客户端均生效。电视分级和支持的海外分级按对应等级筛选。</p>
             </div>
             <label className="flex min-h-12 items-center justify-between gap-4 py-3">
               <span><span className="block text-sm font-medium">隐藏未分级内容</span><span className="mt-1 block text-xs text-(--app-muted)">同时隐藏未获取或无法识别分级的媒体，默认关闭。</span></span>

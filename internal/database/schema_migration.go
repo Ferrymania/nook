@@ -6,6 +6,7 @@ import (
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
@@ -44,6 +45,9 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
+	if err := backfillRegionalRatingLevels(db); err != nil {
+		return err
+	}
 	if err := backfillSegmentTasks(db); err != nil {
 		return err
 	}
@@ -64,6 +68,34 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	}
 
 	return ensurePostgresSearchIndexes(db, cfg, log)
+}
+
+// Recompute stored filter levels before requests can read the upgraded library.
+func backfillRegionalRatingLevels(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		marker := model.Setting{Key: "media.regional_rating_levels_v1", Value: "true"}
+		insert := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&marker)
+		if insert.Error != nil || insert.RowsAffected == 0 {
+			return insert.Error
+		}
+		for _, table := range []any{&model.Media{}, &model.Series{}} {
+			var ratings []model.ContentRating
+			if err := tx.Unscoped().Model(table).Distinct("rating_country", "official_rating").
+				Where("content_rating_level = 0 AND official_rating <> ''").Scan(&ratings).Error; err != nil {
+				return err
+			}
+			for _, r := range ratings {
+				level := model.ContentRatingLevel(r.OfficialRating, r.RatingCountry)
+				if level > 0 {
+					if err := tx.Unscoped().Model(table).Where("rating_country = ? AND official_rating = ? AND content_rating_level = 0", r.RatingCountry, r.OfficialRating).
+						UpdateColumn("content_rating_level", level).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // On upgrade, retain exactly the images previously exposed as episode Primary.
