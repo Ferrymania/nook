@@ -56,7 +56,7 @@ export function LayoutMobileSidebar({ children, isOpen, onClose }: LayoutMobileS
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex lg:hidden">
+    <div className="nook-mobile-drawer fixed inset-0 z-50 flex lg:hidden">
       <div
         onClick={onClose}
         className="fixed inset-0 bg-black/15 backdrop-blur-xs animate-overlay-in"

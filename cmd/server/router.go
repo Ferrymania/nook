@@ -73,7 +73,7 @@ func serveSPA(r *gin.Engine, root fs.FS) {
 		c.Next()
 	})
 	brand.GET("/*filepath", serveFSDir(root, "brand"))
-	for _, rootFile := range []string{"/favicon.ico", "/favicon.svg", "/artwork-cache-sw.js"} {
+	for _, rootFile := range []string{"/favicon.ico", "/favicon.svg", "/artwork-cache-sw.js", "/manifest.webmanifest"} {
 		name := strings.TrimPrefix(rootFile, "/")
 		r.GET(rootFile, serveFSFile(root, name))
 		r.HEAD(rootFile, serveFSFile(root, name))
@@ -125,12 +125,14 @@ func serveFSFile(root fs.FS, name string) gin.HandlerFunc {
 
 // mimeTypeByName returns an HTTP content type guessed from a file extension.
 func mimeTypeByName(name string) string {
-	switch mime.TypeByExtension(filepath.Ext(name)) {
-	case "":
-		return "application/octet-stream"
-	default:
-		return mime.TypeByExtension(filepath.Ext(name))
+	ext := filepath.Ext(name)
+	if ext == ".webmanifest" {
+		return "application/manifest+json"
 	}
+	if contentType := mime.TypeByExtension(ext); contentType != "" {
+		return contentType
+	}
+	return "application/octet-stream"
 }
 
 func setNoCacheHeaders(c *gin.Context) {

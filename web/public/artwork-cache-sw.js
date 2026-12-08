@@ -17,6 +17,38 @@ const BYTE_TRIM_INTERVAL_MS = 2 * 60 * 1000
 let lastByteTrimAt = 0
 let trimInFlight = null
 
+// Limit the offline document to the web UI. API and playback links can also be
+// opened as browser navigations and must keep their normal response types.
+const APP_PAGE = /^\/(?:$|(?:login|change-password|libraries|favourites|playlists?|media|people|play|profile|history|poster-wall|settings|strm|scraper|segments|queue|admin)(?:\/|$)|library\/[\da-f-]{36}\/?$)/
+
+function offlinePage() {
+  // Ship the fallback with the installed worker so it needs no network assets.
+  return new Response(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>暂时无法连接 Nook</title>
+<style>
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font-family: system-ui, sans-serif; }
+  main { padding: 1.5rem; text-align: center; }
+  h1 { margin: 0 0 1.5rem; font-size: 1.25rem; }
+  a { display: inline-block; padding: .75rem 1.5rem; border-radius: 2rem; background: CanvasText; color: Canvas; text-decoration: none; }
+</style></head>
+<body><main><h1>暂时无法连接 Nook</h1><a href="">重试</a></main></body></html>`, {
+    status: 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  })
+}
+
+async function loadPage(request) {
+  try {
+    const response = await fetch(request)
+    if ([502, 503, 504].includes(response.status)) return offlinePage()
+    return response
+  } catch {
+    return offlinePage()
+  }
+}
+
 function isArtworkRequest(url) {
   if (url.origin !== self.location.origin) return false
   if (url.pathname === '/api/img') return true
@@ -44,6 +76,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
 
   const url = new URL(request.url)
+  if (request.mode === 'navigate' && url.origin === self.location.origin && APP_PAGE.test(url.pathname)) {
+    event.respondWith(loadPage(request))
+    return
+  }
   if (!isArtworkRequest(url)) return
 
   event.respondWith(cacheArtwork(request))

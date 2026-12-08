@@ -97,6 +97,10 @@ func TestServeSPAServesAssetsImmutableAndBypassesAPIRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "artwork-cache-sw.js"), []byte("self.addEventListener('fetch', () => {})"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	const manifest = `{"name":"Nook","start_url":"/"}`
+	if err := os.WriteFile(filepath.Join(webDir, "manifest.webmanifest"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	router := gin.New()
 	serveSPA(router, os.DirFS(webDir))
@@ -145,6 +149,12 @@ func TestServeSPAServesAssetsImmutableAndBypassesAPIRoutes(t *testing.T) {
 	}
 	if strings.Contains(brandResp.Body.String(), "index") {
 		t.Fatalf("brand asset should not serve SPA index: %q", brandResp.Body.String())
+	}
+
+	manifestResp := httptest.NewRecorder()
+	router.ServeHTTP(manifestResp, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if manifestResp.Code != http.StatusOK || manifestResp.Header().Get("Content-Type") != "application/manifest+json" || manifestResp.Body.String() != manifest {
+		t.Fatalf("manifest response = %d %s %q", manifestResp.Code, manifestResp.Header().Get("Content-Type"), manifestResp.Body.String())
 	}
 
 	swReq := httptest.NewRequest(http.MethodGet, "/artwork-cache-sw.js", nil)
