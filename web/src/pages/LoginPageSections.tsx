@@ -32,7 +32,7 @@ type LoginInputProps = {
 
 export function LoginPageShell({ children }: LoginPageShellProps) {
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gray-50/50 px-4">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-gray-50/50 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] pl-[max(1rem,env(safe-area-inset-left))]">
       <LoginBackground />
       {children}
     </div>

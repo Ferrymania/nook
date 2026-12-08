@@ -28,6 +28,7 @@ function applyTheme(mode: ThemeMode) {
   root.dataset.themeMode = mode
   root.dataset.theme = resolved
   root.style.colorScheme = resolved
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#000000' : '#fafafa')
 }
 
 export function initializeThemeMode() {

@@ -1,6 +1,18 @@
 /* Nook's shared appearance. Routes, data contracts and permission checks stay in
    their existing components. Player-specific layouts are deliberately excluded. */
 .nook-app { font-variant-numeric: tabular-nums; }
+.nook-app, .nook-mobile-drawer {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.nook-mobile-drawer, .nook-app[data-screen='player'] { padding-bottom: env(safe-area-inset-bottom); }
+.nook-app[data-screen='player'] { background: black; }
+.nook-bottom-nav { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+[data-player-stage]:fullscreen :is(.nook-player-topbar, .nook-player-controls) {
+  left: env(safe-area-inset-left);
+  right: env(safe-area-inset-right);
+}
+[data-player-stage]:fullscreen .nook-player-topbar { top: env(safe-area-inset-top); }
+[data-player-stage]:fullscreen .nook-player-controls { bottom: env(safe-area-inset-bottom); }
 .nook-app[data-screen='app'] .nook-workspace { padding-top: 28px; padding-inline: 28px; }
 .nook-app[data-screen='app'] .nook-canvas :is(h1.font-display, .page-heading),
 .nook-page-header h1 { font-size: 24px; font-weight: 600; line-height: 1.4; letter-spacing: -.02em; }
