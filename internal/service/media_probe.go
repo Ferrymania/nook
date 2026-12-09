@@ -40,17 +40,18 @@ type mediaProber interface {
 // MediaProbeService 用 ffprobe 提取媒体的基础信息（容器、每路轨道、内嵌章节）
 // 并落库缓存。
 //
-// 刮削阶段按管理员开关补齐信息，也支持手动探测；播放与详情接口只读取已保存的结果。
+// 刮削和播放上报可按库设置补齐信息，也支持管理员手动探测。
 //
 // 它**不参与片头/片尾判定**：章节标题绝大多数没有语义（生产库实测抽样 64 个
 // 文件，命中 0 个），拿它去猜跳过点只会给出错误的位置，时间轴数据仍然只信
 // TheIntroDB。
 type MediaProbeService struct {
-	log         *zap.Logger
-	repo        *repository.Container
-	probe       mediaProber
-	cache       *RuntimeCacheService
-	remoteSlots chan struct{}
+	log            *zap.Logger
+	repo           *repository.Container
+	probe          mediaProber
+	cache          *RuntimeCacheService
+	remoteSlots    chan struct{}
+	playbackProbes chan playbackProbeRequest
 	// resolve 把 strm 播放目标解析成最终直链（含绑定 UA 的请求头）。与转码、
 	// 内嵌字幕发现走同一条换链路径，否则会踩到网盘 CDN 的防盗链 403。
 	resolve func(ctx context.Context, raw, userAgent string) (*StrmPlayResult, error)
@@ -62,10 +63,11 @@ type MediaProbeService struct {
 // NewMediaProbeService is the constructor.
 func NewMediaProbeService(log *zap.Logger, repo *repository.Container, probe *FFprobeService) *MediaProbeService {
 	svc := &MediaProbeService{
-		log:         log,
-		repo:        repo,
-		inFlight:    make(map[string]struct{}),
-		remoteSlots: make(chan struct{}, 1),
+		log:            log,
+		repo:           repo,
+		inFlight:       make(map[string]struct{}),
+		remoteSlots:    make(chan struct{}, 1),
+		playbackProbes: make(chan playbackProbeRequest, 128),
 	}
 	if probe != nil {
 		svc.probe = probe
@@ -88,7 +90,7 @@ func (s *MediaProbeService) SetRuntimeCache(cache *RuntimeCacheService) *MediaPr
 	return s
 }
 
-// Ensure 在现有刮削工作协程中补齐缺失信息，不另建后台队列。
+// Ensure 补齐缺失的媒体轨信息，复用有效缓存和失败冷却。
 func (s *MediaProbeService) Ensure(ctx context.Context, m *model.Media) error {
 	return s.probeMedia(ctx, m, false)
 }
@@ -180,7 +182,9 @@ func (s *MediaProbeService) run(ctx context.Context, m *model.Media) (err error)
 	defer cancel()
 	defer func() {
 		if err != nil {
-			s.markFailure(ctx, m, err)
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				s.markFailure(ctx, m, err)
+			}
 			err = mediaProbeError{err}
 		}
 	}()

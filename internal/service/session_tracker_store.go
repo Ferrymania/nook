@@ -68,7 +68,25 @@ func (s *SessionTrackerService) upsert(ctx context.Context, in realtimeSessionIn
 		t := now
 		lastPlaybackAt = &t
 	}
+	// Emby may specify the chosen version only in its first report.
+	sourceID := in.MediaSourceID
+	sameItem := existing.IsPlaying && existing.ItemID == itemID
+	if sourceID == "" && sameItem {
+		sourceID = existing.probeSourceID
+	}
+	sourceID = firstNonEmptyString(sourceID, itemID)
+	queued := isPlaying && sameItem && existing.probeQueued && existing.probeSourceID == sourceID
+	if in.PlaybackUpdate && isPlaying && !isPaused && in.ItemID != "" && !queued {
+		select {
+		case s.playbackProbes <- playbackProbeRequest{userID: userID, mediaID: sourceID}:
+			queued = true
+		default:
+			// A full queue can retry on the next active progress report.
+		}
+	}
 	s.sessions[key] = RealtimeSession{
+		probeQueued:      queued,
+		probeSourceID:    sourceID,
 		ID:               key,
 		UserID:           userID,
 		UserName:         strings.TrimSpace(in.UserName),

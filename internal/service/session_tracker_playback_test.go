@@ -68,3 +68,71 @@ func TestPlaybackSessionIgnoresDelayedWebReports(t *testing.T) {
 		t.Fatalf("delayed progress resurrected stopped playback: %#v", got)
 	}
 }
+
+func TestActivePlaybackQueuesOneProbePerItem(t *testing.T) {
+	tracker := NewSessionTrackerService(zap.NewNop())
+	jobs := make(chan playbackProbeRequest, 1)
+	tracker.playbackProbes = jobs
+	report := func(item string, seq int64, paused, stopped bool) {
+		tracker.RecordPlaybackState(t.Context(), "user", "", "device", "", "", "", PlaybackState{
+			ItemID: item, Sequence: seq, IsPaused: paused, Stopped: stopped,
+		})
+	}
+	take := func(want string) {
+		t.Helper()
+		select {
+		case req := <-jobs:
+			if req.userID != "user" || req.mediaID != want {
+				t.Fatalf("unexpected probe request: %#v", req)
+			}
+		default:
+			t.Fatalf("expected a probe request for %q", want)
+		}
+	}
+
+	tracker.RecordActivity(t.Context(), "user", "", "device", "", "", "")
+	report("a", 2, true, false)
+	report("a", 1, false, false) // stale report
+	report("a", 3, false, true)
+	if len(jobs) != 0 {
+		t.Fatal("browsing, pause, stale or stopped report queued a probe")
+	}
+	report("a", 4, false, false)
+	take("a")
+	report("a", 5, false, false)
+	report("a", 6, true, false)
+	report("a", 7, false, false)
+	if len(jobs) != 0 {
+		t.Fatal("progress or resume queued a duplicate probe")
+	}
+	report("b", 8, false, false)
+	report("c", 9, false, false) // queue full until b is taken
+	take("b")
+	report("c", 10, false, false)
+	take("c")
+	report("c", 11, false, true)
+	report("c", 12, false, false)
+	take("c")
+}
+
+func TestPlaybackProbeFollowsSelectedEmbyVersion(t *testing.T) {
+	tracker := NewSessionTrackerService(zap.NewNop())
+	jobs := make(chan playbackProbeRequest, 4)
+	tracker.playbackProbes = jobs
+	for _, state := range []PlaybackState{
+		{ItemID: "movie", MediaSourceID: "4k", IsPaused: true},
+		{ItemID: "movie"},
+		{ItemID: "movie", MediaSourceID: "1080p"},
+		{ItemID: "movie"},
+	} {
+		tracker.RecordPlaybackState(t.Context(), "u", "", "device", "", "", "", state)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("expected a job for each selected version, got %d", len(jobs))
+	}
+	for _, want := range []string{"4k", "1080p"} {
+		if req := <-jobs; req.mediaID != want {
+			t.Fatalf("probed %q, want selected source %q", req.mediaID, want)
+		}
+	}
+}

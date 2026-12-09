@@ -137,7 +137,7 @@ func (b *serviceContainerBuilder) initContentServices() {
 	b.c.Transcoder.SetStrmPlayTargetResolver(b.c.Strm.ResolvePlayTarget)
 	b.c.Transcoder.SetProbe(b.c.FFprobe)
 	b.c.Subtitle.SetStrmPlayTargetResolver(b.c.Strm.ResolvePlayTarget)
-	// 技术信息在刮削阶段补齐，播放接口只读缓存；手动探测共用去重及远程并发限制。
+	// 刮削、播放上报和手动探测共用去重及远程并发限制。
 	b.c.MediaProbe = NewMediaProbeService(b.log, b.repos, b.c.FFprobe).
 		SetPlayTargetResolver(b.c.Strm.ResolvePlayTargetWithUA).
 		SetRuntimeCache(b.c.Cache)
@@ -181,6 +181,7 @@ func (b *serviceContainerBuilder) initIdentityServices() {
 	b.c.Token = NewTokenService(b.cfg, b.log, b.repos)
 	b.c.Auth = NewAuthService(b.cfg, b.log, b.repos, b.c.Token, b.c.Permissions)
 	b.c.Sessions = NewSessionTrackerService(b.log)
+	b.c.Sessions.playbackProbes = b.c.MediaProbe.playbackProbes
 	b.c.Device = NewDeviceService(b.log, b.repos)
 	b.c.Device.SetSessionTracker(b.c.Sessions)
 	// Telegram 仅供管理员查看站点状态、接收运维通知和控制同步。

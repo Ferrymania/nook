@@ -40,10 +40,13 @@ type RealtimeSession struct {
 	IsPaused         bool       `json:"is_paused"`
 	LastPlaybackAt   *time.Time `json:"last_playback_at,omitempty"`
 	PlaybackSequence int64      `json:"-"`
+	probeQueued      bool
+	probeSourceID    string
 }
 
 // PlaybackState is a client report, independent of ordinary login/browsing activity.
 type PlaybackState struct {
+	MediaSourceID   string
 	BrowserDeviceID string
 	ItemID          string
 	PositionTicks   int64
@@ -54,6 +57,7 @@ type PlaybackState struct {
 }
 
 type realtimeSessionInput struct {
+	MediaSourceID    string
 	BrowserDeviceID  string
 	UserID           string
 	UserName         string
@@ -80,7 +84,8 @@ type userRealtimeActivity struct {
 // not durable: process restart clears transient online status, while normal
 // login/playback requests repopulate it immediately.
 type SessionTrackerService struct {
-	log *zap.Logger
+	log            *zap.Logger
+	playbackProbes chan<- playbackProbeRequest
 
 	mu       sync.RWMutex
 	sessions map[string]RealtimeSession
@@ -134,6 +139,7 @@ func (s *SessionTrackerService) RecordPlaybackState(ctx context.Context, userID,
 		RemoteEndPoint:   remoteEndPoint,
 		BrowserDeviceID:  state.BrowserDeviceID,
 		ItemID:           state.ItemID,
+		MediaSourceID:    state.MediaSourceID,
 		PositionTicks:    state.PositionTicks,
 		RuntimeTicks:     state.RuntimeTicks,
 		IsPlaying:        !state.Stopped,

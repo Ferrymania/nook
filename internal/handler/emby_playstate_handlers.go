@@ -11,6 +11,7 @@ import (
 )
 
 type embyPlayingReq struct {
+	MediaSourceID string `json:"MediaSourceId"`
 	ItemId        string `json:"ItemId"`
 	ItemIDLower   string `json:"itemId"`
 	ID            string `json:"Id"`
@@ -85,7 +86,10 @@ func embyPlayingProgressHandler(svc *service.Container) gin.HandlerFunc {
 				clientInfo.DeviceName,
 				clientInfo.Client,
 				c.ClientIP(),
-				service.PlaybackState{ItemID: itemID, PositionTicks: pos, RuntimeTicks: runTime, IsPaused: paused, Stopped: stopped})
+				service.PlaybackState{
+					ItemID: itemID, PositionTicks: pos, RuntimeTicks: runTime, IsPaused: paused, Stopped: stopped,
+					MediaSourceID: embyFirstNonEmptyString(req.MediaSourceID, firstQueryValue(c, "MediaSourceId", "mediaSourceId")),
+				})
 		}
 		if svc.Device != nil && !stopped {
 			svc.Device.RecordPlayback(c.Request.Context(), uid,
