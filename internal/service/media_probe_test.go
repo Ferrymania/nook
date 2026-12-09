@@ -325,3 +325,49 @@ func TestMediaProbeSignatureHidesPlayTargetAndTracksFileChanges(t *testing.T) {
 		t.Fatal("strm signature must not be empty")
 	}
 }
+
+func TestPlaybackProbeRespectsLibraryAndViewerThenCachesResult(t *testing.T) {
+	svc, repos, m := newProbeFixture(t)
+	ctx := t.Context()
+	stub := &stubProber{result: chapterProbeResult()}
+	svc.probe = stub
+	lib := &model.Library{Base: model.Base{ID: m.LibraryID}, Name: "TV", Path: filepath.Dir(m.Path), AutoProbe: true}
+	if err := repos.Library.Create(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	user := &model.User{Username: "viewer", AllowedLibraryIDs: `["another-library"]`}
+	if err := repos.DB.Create(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	request := playbackProbeRequest{userID: user.ID, mediaID: m.ID}
+	check := func(wantCalls int) {
+		t.Helper()
+		if err := svc.probeOnPlayback(ctx, request); err != nil {
+			t.Fatal(err)
+		}
+		if got := stub.callCount(); got != wantCalls {
+			t.Fatalf("ffprobe runs = %d, want %d", got, wantCalls)
+		}
+	}
+	setAccess := func(ids string) {
+		t.Helper()
+		if err := repos.DB.Model(user).Update("allowed_library_ids", ids).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(0) // the viewer cannot access this library
+	setAccess("")
+	if err := repos.DB.Model(lib).Update("scrape_settings", `{"probe_on_playback":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(0) // an explicit opt-out overrides the default
+	if err := repos.DB.Model(lib).Update("scrape_settings", `{"language":"zh-CN"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(1) // legacy settings without this preference use the default
+	check(1)
+	row, err := repos.MediaProbe.Get(ctx, m.ID)
+	if err != nil || row == nil || row.VideoStreams != 1 || row.AudioStreams != 1 || row.SubtitleStreams != 1 {
+		t.Fatalf("missing saved playback tracks: %#v, %v", row, err)
+	}
+}

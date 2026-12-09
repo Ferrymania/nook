@@ -120,6 +120,9 @@ func TestLibraryScrapeDefaultsIgnoreRetiredGlobalSettings(t *testing.T) {
 		if !prefs.AutoOnScan || prefs.Language != "zh-CN" || strings.Join(prefs.Providers, ",") != "tmdb,bangumi,thetvdb,fanart" || prefs.DelayMinMS != 250 || prefs.DelayMaxMS != 500 || prefs.SegmentPrewarmEnabled == nil || *prefs.SegmentPrewarmEnabled {
 			t.Fatalf("retired settings affected defaults: %#v", prefs)
 		}
+		if prefs.ProbeOnPlayback == nil || !*prefs.ProbeOnPlayback {
+			t.Fatal("playback probing should default to on")
+		}
 		if !view.EpisodeImages {
 			t.Fatal("the active global episode-image preference must remain in use")
 		}
@@ -464,6 +467,30 @@ func TestLibraryScrapeIncrementalIngestUsesLibrarySwitchAndDeduplicates(t *testi
 		}
 		if count != want {
 			t.Fatalf("auto_on_scan=%v: queued %d tasks, want %d", enabled, count, want)
+		}
+	}
+}
+
+func TestSaveLibraryProbeOnPlayback(t *testing.T) {
+	s, _ := newLibraryScrapeEnv(t)
+	ctx := t.Context()
+	lib := &model.Library{Name: "Movies", Path: t.TempDir()}
+	if err := s.repo.Library.Create(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	settings := libraryScrapeSettings(lib)
+	on, off := true, false
+	for _, change := range []struct {
+		value *bool
+		want  bool
+	}{{nil, true}, {&off, false}, {nil, false}, {&on, true}} {
+		settings.ProbeOnPlayback = change.value
+		view, err := s.SaveLibraryScrapeSettings(ctx, lib.ID, settings, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := view.Settings.ProbeOnPlayback; got == nil || *got != change.want {
+			t.Fatalf("saved playback probe preference = %v, want %t", got, change.want)
 		}
 	}
 }

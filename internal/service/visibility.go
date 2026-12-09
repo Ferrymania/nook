@@ -11,44 +11,38 @@ import (
 
 // UserAccountMediaVisibility applies administrator-assigned library access.
 func UserAccountMediaVisibility(ctx context.Context, repo *repository.Container, userID string) MediaVisibility {
-	visibility := MediaVisibility{}
-	if repo == nil {
-		return visibility
+	if repo == nil || repo.User == nil || userID == "" {
+		return MediaVisibility{}
 	}
-	if userID == "" {
-		return visibility
-	}
+	user, _ := repo.User.FindByID(ctx, userID)
+	return accountMediaVisibility(user)
+}
 
-	if repo.User != nil {
-		user, err := repo.User.FindByID(ctx, userID)
-		if err == nil && user != nil && user.Role != "admin" {
-			if userAllowed := user.DecodeAllowedLibraryIDs(); len(userAllowed) > 0 {
-				visibility.AllowedLibraryIDs = userAllowed
-			}
-		}
+func accountMediaVisibility(user *model.User) MediaVisibility {
+	if user != nil && user.Role != "admin" {
+		return MediaVisibility{AllowedLibraryIDs: user.DecodeAllowedLibraryIDs()}
 	}
-
-	return visibility
+	return MediaVisibility{}
 }
 
 // UserDefaultMediaVisibility applies the same account preferences to web and
 // Emby-compatible clients. A user's selection can only narrow administrator access.
 func UserDefaultMediaVisibility(ctx context.Context, repo *repository.Container, userID string) MediaVisibility {
-	visibility := UserAccountMediaVisibility(ctx, repo, userID)
 	if repo == nil || repo.User == nil || userID == "" {
+		return MediaVisibility{}
+	}
+	user, _ := repo.User.FindByID(ctx, userID)
+	return defaultMediaVisibility(user)
+}
+
+func defaultMediaVisibility(user *model.User) MediaVisibility {
+	visibility := accountMediaVisibility(user)
+	if user == nil {
 		return visibility
 	}
-	if user, err := repo.User.FindByID(ctx, userID); err == nil && user != nil {
-		settings := user.DecodePlaybackSettings()
-		visibility.ContentRatingPolicy = model.ContentRatingPolicy{MaxContentRatingLevel: model.ContentRatingLevel(settings.ContentRatingLimit, "US"), HideUnrated: settings.HideUnrated}
-		if allowed := settings.AllowedLibraryIDs; len(allowed) > 0 {
-			if len(visibility.AllowedLibraryIDs) > 0 {
-				visibility.AllowedLibraryIDs = IntersectStrings(visibility.AllowedLibraryIDs, allowed)
-			} else {
-				visibility.AllowedLibraryIDs = allowed
-			}
-		}
-	}
+	settings := user.DecodePlaybackSettings()
+	visibility.ContentRatingPolicy = model.ContentRatingPolicy{MaxContentRatingLevel: model.ContentRatingLevel(settings.ContentRatingLimit, "US"), HideUnrated: settings.HideUnrated}
+	visibility.AllowedLibraryIDs = IntersectStrings(visibility.AllowedLibraryIDs, settings.AllowedLibraryIDs)
 	return visibility
 }
 

@@ -30,7 +30,8 @@ type LibraryScrapeSettings struct {
 	Language   string   `json:"language"`
 	DelayMinMS int      `json:"delay_min_ms"`
 	DelayMaxMS int      `json:"delay_max_ms"`
-	// A missing preference defaults to disabled.
+	// Unset playback probing defaults to enabled; segment prewarming defaults to disabled.
+	ProbeOnPlayback       *bool `json:"probe_on_playback,omitempty"`
 	SegmentPrewarmEnabled *bool `json:"segment_prewarm_enabled,omitempty"`
 }
 

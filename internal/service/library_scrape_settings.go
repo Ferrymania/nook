@@ -22,6 +22,14 @@ func librarySegmentPrewarmEnabled(lib *model.Library) bool {
 	return lib != nil && lib.ScrapeSettings != nil && lib.ScrapeSettings.SegmentPrewarmEnabled != nil && *lib.ScrapeSettings.SegmentPrewarmEnabled
 }
 
+func libraryProbeOnPlaybackEnabled(lib *model.Library) bool {
+	if lib == nil {
+		return false
+	}
+	settings := lib.ScrapeSettings
+	return settings == nil || settings.ProbeOnPlayback == nil || *settings.ProbeOnPlayback
+}
+
 // Unsaved libraries use fixed defaults; saved preferences belong to that library.
 func libraryScrapeSettings(lib *model.Library) model.LibraryScrapeSettings {
 	if lib != nil && lib.ScrapeSettings != nil {
@@ -134,6 +142,8 @@ func (s *ScraperService) libraryScrapeSettingsView(ctx context.Context, lib *mod
 	view := &LibraryScrapeSettingsView{EpisodeImages: parseBoolSetting(episodeImages, false), Settings: libraryScrapeSettings(lib), AutoProbe: lib.AutoProbe}
 	prewarmEnabled := librarySegmentPrewarmEnabled(lib)
 	view.Settings.SegmentPrewarmEnabled = &prewarmEnabled
+	probeOnPlayback := libraryProbeOnPlaybackEnabled(lib)
+	view.Settings.ProbeOnPlayback = &probeOnPlayback
 	for _, p := range defaultScrapeProviders {
 		cfg := s.scrapeProviderConfig(ctx, p)
 		optional := p == "bangumi"
@@ -158,8 +168,10 @@ func (s *ScraperService) SaveLibraryScrapeSettings(ctx context.Context, id strin
 	if err != nil {
 		return nil, err
 	}
-	// Older clients omit this new field; retain the effective preference instead
-	// of resetting it when they save unrelated scrape settings.
+	// Preserve preferences omitted by older clients.
+	if settings.ProbeOnPlayback == nil {
+		settings.ProbeOnPlayback = current.Settings.ProbeOnPlayback
+	}
 	if settings.SegmentPrewarmEnabled == nil {
 		settings.SegmentPrewarmEnabled = current.Settings.SegmentPrewarmEnabled
 	}

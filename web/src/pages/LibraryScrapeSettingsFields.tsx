@@ -29,6 +29,7 @@ export function LibraryScrapeSettingsFields({ data, onChange, showEpisodeImages 
             <div className="divide-y divide-(--app-border) overflow-hidden rounded-2xl border border-(--app-border)">
               <ScrapeSwitch label="扫描后自动刮削" description="扫描发现新增或变化的媒体后，自动补充影片资料。" checked={data.settings.auto_on_scan} onChange={value => updateSettings({ auto_on_scan: value })} />
               <ScrapeSwitch label="刮削时自动探测媒体信息" description="连续探测大量网盘媒体可能触发风控，建议按需开启。" title={PROBE_WARNING} warning checked={data.auto_probe} onChange={value => onChange({ ...data, auto_probe: value })} />
+              <ScrapeSwitch label="播放时补齐媒体轨信息" description="开始播放后，在后台探测缺少的音视频轨道和字幕信息。结果会在下次打开详情时显示。" checked={data.settings.probe_on_playback ?? true} onChange={value => updateSettings({ probe_on_playback: value })} />
             </div>
             <section>
               <h3 className="mb-2 text-sm font-semibold">片头／片尾时间点</h3>

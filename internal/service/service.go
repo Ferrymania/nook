@@ -129,6 +129,10 @@ func (c *Container) Boot() {
 		c.Telegram.Start(c.stopCtx)
 	}
 
+	if c.MediaProbe != nil {
+		helper.Go(c.Log, "service.playbackMediaProbes", func() { c.MediaProbe.runPlaybackProbes(c.stopCtx) })
+	}
+
 	// 启动刮削队列后台消费者
 	if c.Scraper != nil {
 		c.Scraper.Start(c.stopCtx)

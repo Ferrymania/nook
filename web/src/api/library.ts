@@ -27,6 +27,7 @@ export interface LibraryScrapeSettings {
   language: string
   delay_min_ms: number
   delay_max_ms: number
+  probe_on_playback: boolean
   segment_prewarm_enabled: boolean
 }
 export interface LibraryScrapeSettingsView {
