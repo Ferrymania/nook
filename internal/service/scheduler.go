@@ -3,8 +3,6 @@
 // SchedulerService runs recurring background jobs that keep the
 // library up-to-date without operator intervention:
 //
-//	library_scan      every 24 h  — optional full re-scan for local libraries;
-//	                                  filesystem watchers handle normal changes.
 //	transcode_cleanup every 24 h   — purge HLS transcode artefacts
 //	                                  older than 24 h.
 //	segment_prewarm   every 6 h    — fill IntroDB skip segments for queryable media.
@@ -30,12 +28,10 @@ import (
 type SchedulerService struct {
 	log        *zap.Logger
 	repo       *repository.Container
-	scanner    *ScannerService
 	transcoder *TranscoderService
 	hub        *Hub
 	tasks      *TaskTrackerService
 	cacheDir   string
-	now        func() time.Time
 
 	imagesPolicyProvider func() ImageCachePolicy
 
@@ -84,15 +80,10 @@ type scheduledJob struct {
 	started  time.Time
 }
 
-type schedulerManualRunKey struct{}
-
-const localLastPeriodicScanDateKey = "scan.last_periodic_date"
-
 // NewSchedulerService is the constructor.
 func NewSchedulerService(
 	log *zap.Logger,
 	repo *repository.Container,
-	scanner *ScannerService,
 	transcoder *TranscoderService,
 	hub *Hub,
 	cacheDir string,
@@ -100,11 +91,9 @@ func NewSchedulerService(
 	return &SchedulerService{
 		log:        log,
 		repo:       repo,
-		scanner:    scanner,
 		transcoder: transcoder,
 		hub:        hub,
 		cacheDir:   cacheDir,
-		now:        time.Now,
 		stopCh:     make(chan struct{}),
 	}
 }
@@ -112,11 +101,6 @@ func NewSchedulerService(
 // Start kicks off every job in its own goroutine and returns immediately.
 func (s *SchedulerService) Start(ctx context.Context) {
 	s.jobs = []*scheduledJob{
-		{
-			name:     "library_scan",
-			interval: 24 * time.Hour,
-			run:      s.jobScanLibraries,
-		},
 		{
 			name:     "transcode_cleanup",
 			interval: 24 * time.Hour,
@@ -138,10 +122,8 @@ func (s *SchedulerService) Start(ctx context.Context) {
 	}
 	for _, j := range s.jobs {
 		initialDelay := 15 * time.Second
-		if j.name == "library_scan" || j.name == "segment_prewarm" {
-			// 重启后不立即整库重扫/预热：更新窗口恰是登录高峰，
-			// 15 秒即全量 walk + ffprobe 曾把 CPU/磁盘打满导致无法登录。
-			// 首轮等满一个完整周期再跑，平时节奏不变。
+		if j.name == "segment_prewarm" {
+			// 片头预热等满一个周期，避开启动时的负载高峰。
 			initialDelay = j.interval
 		}
 		helper.Go(s.log, "scheduler.loop."+j.name, func() { s.loopWithInitialDelay(ctx, j, initialDelay) })

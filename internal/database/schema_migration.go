@@ -45,6 +45,9 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
+	if err := db.Where("key IN ?", []string{"scan.periodic_enabled", "scan.last_periodic_date"}).Delete(&model.Setting{}).Error; err != nil {
+		return fmt.Errorf("remove retired periodic scan settings: %w", err)
+	}
 	if err := seedIndexedCreditSeasons(db); err != nil {
 		return err
 	}

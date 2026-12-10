@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -43,7 +42,7 @@ func TestJobSegmentPrewarmSkippedWhenDisabled(t *testing.T) {
 	segments := NewMediaSegmentService(zap.NewNop(), repos).
 		SetIntroDB(NewIntroDBService(zap.NewNop()).SetBaseURL(server.URL)).
 		SetPrewarmGap(0)
-	scheduler := NewSchedulerService(zap.NewNop(), repos, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), repos, nil, nil, "")
 	scheduler.SetSegments(segments)
 
 	if err := scheduler.jobSegmentPrewarm(t.Context()); err != nil {
@@ -103,11 +102,12 @@ func TestJobSegmentPrewarmRespectsLibraryScopeAndKeepsPlaybackQueries(t *testing
 	if err := repos.Setting.Set(t.Context(), "segment.prewarm_enabled", "true"); err != nil {
 		t.Fatal(err)
 	}
-	scheduler := NewSchedulerService(zap.NewNop(), repos, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), repos, nil, nil, "")
 	scheduler.SetSegments(segments)
 	// Manual execution must not bypass the library preference.
-	ctx := context.WithValue(t.Context(), schedulerManualRunKey{}, true)
-	if err := scheduler.jobSegmentPrewarm(ctx); err != nil {
+	scheduler.Start(t.Context())
+	defer scheduler.Stop()
+	if err := scheduler.RunNow(t.Context(), "segment_prewarm"); err != nil {
 		t.Fatal(err)
 	}
 	if got := atomic.LoadInt32(calls); got != 1 {
