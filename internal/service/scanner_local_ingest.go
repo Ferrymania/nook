@@ -249,6 +249,9 @@ func (s *ScannerService) writeLocalScanMedia(in localScanWriteInput) {
 		s.log.Warn("upsert media failed", zap.String("path", in.path), zap.Error(err))
 		return
 	}
+	if s.onCatalogueChange != nil {
+		s.onCatalogueChange([]string{in.media.ID}, false)
+	}
 	if in.after != nil {
 		in.after()
 	}

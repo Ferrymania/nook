@@ -260,6 +260,9 @@ func (s *ScraperService) applyLocalMetadataMatch(ctx context.Context, m *model.M
 	}
 	s.writeMediaArtworkFilesAfterScrape(ctx, m, lib, options)
 	s.invalidateMediaCache(ctx)
+	if s.onCatalogueChange != nil {
+		s.onCatalogueChange([]string{m.ID}, options.ForceRematch || options.IncludeMatched)
+	}
 	s.hub.Publish("scrape", map[string]any{
 		"media_id":  m.ID,
 		"title":     next.Title,

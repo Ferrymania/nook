@@ -35,6 +35,7 @@ type ScraperService struct {
 	// existing file, and concurrent scrapes can target the same sidecar.
 	artworkWriteMu          sync.Mutex
 	sharedArtworkMu         sync.Mutex
+	onCatalogueChange       func([]string, bool)
 	onSeriesMetadataChanged func()
 }
 

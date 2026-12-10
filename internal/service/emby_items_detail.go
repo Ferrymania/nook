@@ -677,7 +677,7 @@ func (e *EmbyService) resolveMediaPeople(ctx context.Context, m *model.Media) []
 	if e.repo != nil && m.ID != "" {
 		var snapshot model.EmbyWorkPeople
 		// Prefer canonical provider credits to a file-specific fallback.
-		query := e.repo.DB.WithContext(ctx).Where("source_key IN ? AND refresh_at > ? AND jsonb_array_length(people)>0", []string{cacheKey, localKey}, time.Now()).
+		query := e.repo.DB.WithContext(ctx).Where("source_key IN ? AND jsonb_array_length(people)>0", []string{cacheKey, localKey}).
 			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN source_key=? THEN 0 ELSE 1 END", Vars: []any{cacheKey}}}).Limit(1).Find(&snapshot)
 		if query.Error == nil && len(snapshot.People) > 0 {
 			e.rememberMediaPeople(snapshot.SourceKey, snapshot.People)
@@ -693,14 +693,24 @@ func (e *EmbyService) resolveMediaPeople(ctx context.Context, m *model.Media) []
 			return people
 		}
 	}
+	checked := time.Now()
+	var seasons []int
+	var indexErr error
+	if e.repo != nil && m.ID != "" && cacheKey != localKey {
+		// Only mark seasons that were present before this provider lookup started.
+		seasons, indexErr = e.creditSeasons(ctx, m)
+	}
 	people, _ := e.fetchTMDbPeople(ctx, m)
 	if len(people) == 0 {
 		people = e.resolveNFOMediaPeople(m)
-		cacheKey = localKey
+		cacheKey, seasons, indexErr = localKey, nil, nil
 	}
 	if len(people) > 0 && e.repo != nil && m.ID != "" {
-		if err := e.saveWorkPeople(ctx, cacheKey, people, 7*24*time.Hour, false); err != nil && e.log != nil {
-			e.log.Debug("save detail credits", zap.Error(err))
+		if indexErr == nil {
+			indexErr = e.saveWorkPeople(ctx, model.EmbyWorkPeople{SourceKey: cacheKey, People: people, IndexedSeasons: seasons, CheckedAt: checked, RefreshAt: checked}, false)
+		}
+		if indexErr != nil && e.log != nil {
+			e.log.Debug("save detail credits", zap.Error(indexErr))
 		}
 	}
 	e.rememberMediaPeople(cacheKey, people)

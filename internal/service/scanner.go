@@ -66,6 +66,7 @@ type ScannerService struct {
 	localMediaProbeQueue chan localMediaProbeTask
 	localMediaProbeMu    sync.Mutex
 	localMediaProbing    map[string]struct{}
+	onCatalogueChange    func([]string, bool)
 	localScanMu          sync.Mutex
 	localScans           map[string]struct{}
 }
