@@ -157,7 +157,7 @@ func (b *serviceContainerBuilder) initAccessAndStorageServices() {
 	b.c.Emby.SetSubtitleService(b.c.Subtitle)
 	b.c.Emby.SetDiscovery(b.c.Discovery)
 	b.c.Scheduler = NewSchedulerService(
-		b.log, b.repos, b.c.Scan, b.c.Transcoder,
+		b.log, b.repos, b.c.Transcoder,
 		b.c.WSHub, b.cfg.Cache.CacheDir,
 	)
 	b.c.Scheduler.SetTaskTracker(b.c.Tasks)

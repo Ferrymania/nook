@@ -44,12 +44,12 @@ func (s *SchedulerService) RunNow(ctx context.Context, name string) error {
 	if j == nil {
 		return ErrSchedulerJobNotFound
 	}
-	return s.runOnce(context.WithValue(ctx, schedulerManualRunKey{}, true), j)
+	return s.runOnce(ctx, j)
 }
 
 // RunNowAsync triggers a named job in the background and returns immediately.
 // The job is detached from the HTTP request cancellation so a browser timeout,
-// route change, or reverse-proxy disconnect cannot kill long organize/scan work.
+// route change, or reverse-proxy disconnect cannot interrupt the job.
 func (s *SchedulerService) RunNowAsync(ctx context.Context, name string) error {
 	j := s.jobByName(name)
 	if j == nil {
@@ -59,7 +59,6 @@ func (s *SchedulerService) RunNowAsync(ctx context.Context, name string) error {
 	if ctx != nil {
 		runCtx = context.WithoutCancel(ctx)
 	}
-	runCtx = context.WithValue(runCtx, schedulerManualRunKey{}, true)
 	if err := s.beginRun(j); err != nil {
 		return err
 	}
@@ -139,7 +138,7 @@ func (s *SchedulerService) beginRun(j *scheduledJob) error {
 		return ErrSchedulerJobAlreadyRunning
 	}
 	j.running = true
-	j.started = s.currentTime()
+	j.started = time.Now()
 	return nil
 }
 
@@ -147,7 +146,7 @@ func (s *SchedulerService) runReserved(ctx context.Context, j *scheduledJob) err
 	// 任务 panic 转为 error，保证下方 running/lastErr 状态照常清理、调度循环存活。
 	err := helper.Recover(s.log, "scheduler.job."+j.name, func() error { return j.run(ctx) })
 	s.mu.Lock()
-	j.lastRun = s.currentTime()
+	j.lastRun = time.Now()
 	if err != nil {
 		j.lastErr = err.Error()
 	} else {
@@ -165,11 +164,4 @@ func (s *SchedulerService) runReserved(ctx context.Context, j *scheduledJob) err
 		})
 	}
 	return err
-}
-
-func (s *SchedulerService) currentTime() time.Time {
-	if s != nil && s.now != nil {
-		return s.now()
-	}
-	return time.Now()
 }

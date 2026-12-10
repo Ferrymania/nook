@@ -12,7 +12,7 @@ import (
 )
 
 func TestSchedulerRunNowAsyncSurvivesCallerCancellation(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	started := make(chan struct{})
 	release := make(chan struct{})
 	finished := make(chan struct{})
@@ -66,7 +66,7 @@ func TestSchedulerRunNowAsyncSurvivesCallerCancellation(t *testing.T) {
 }
 
 func TestSchedulerRunNowAsyncRejectsDuplicateRun(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	started := make(chan struct{})
 	release := make(chan struct{})
 	scheduler.jobs = []*scheduledJob{{
@@ -90,7 +90,7 @@ func TestSchedulerRunNowAsyncRejectsDuplicateRun(t *testing.T) {
 }
 
 func TestSchedulerStartDoesNotRegisterSubscriptionPullJob(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	scheduler.Start(ctx)
@@ -103,25 +103,22 @@ func TestSchedulerStartDoesNotRegisterSubscriptionPullJob(t *testing.T) {
 	}
 }
 
-func TestSchedulerStartDoesNotRegisterSourceOrganizeJob(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, nil, "")
+func TestSchedulerStartDoesNotRegisterRetiredJobs(t *testing.T) {
+	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	scheduler.Start(ctx)
 	defer scheduler.Stop()
 
-	for _, status := range scheduler.Status() {
-		if status.Name == "organize_source" {
-			t.Fatal("scheduler registered retired source organize job")
+	for _, name := range []string{"organize_source", "library_scan"} {
+		if err := scheduler.RunNow(ctx, name); !errors.Is(err, ErrSchedulerJobNotFound) {
+			t.Errorf("run retired job %q: got %v, want ErrSchedulerJobNotFound", name, err)
 		}
-	}
-	if err := scheduler.RunNow(ctx, "organize_source"); !errors.Is(err, ErrSchedulerJobNotFound) {
-		t.Fatalf("run retired organize job: got %v, want ErrSchedulerJobNotFound", err)
 	}
 }
 
 func TestSchedulerLoopWaitsIntervalAfterSlowRun(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, nil, "")
+	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 

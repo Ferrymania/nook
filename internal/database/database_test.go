@@ -93,6 +93,34 @@ func TestOpenPostgresConfiguresPool(t *testing.T) {
 	}
 }
 
+func TestUpgradeRemovesPeriodicLibraryScanSettings(t *testing.T) {
+	db, err := testutil.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	settings := []model.Setting{
+		{Key: "scan.periodic_enabled", Value: "true"},
+		{Key: "scan.last_periodic_date", Value: "2026-06-20"},
+		{Key: "playback.direct_only", Value: "false"},
+	}
+	if err := db.Create(&settings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var kept []model.Setting
+	if err := db.Where("key IN ?", []string{settings[0].Key, settings[1].Key, settings[2].Key}).Find(&kept).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 1 || kept[0].Key != "playback.direct_only" || kept[0].Value != "false" {
+		t.Fatalf("settings after upgrade = %+v", kept)
+	}
+}
+
 func TestRegionalContentRatingMigration(t *testing.T) {
 	db, err := testutil.Open(t)
 	if err != nil {
