@@ -26,7 +26,7 @@ func TestEmbyIndexBackfillsExistingPeopleAndKeepsLocalCreditsFileSpecific(t *tes
 	b := makeFile("edition-b", "Bob", 20)
 	c := makeFile("old-nfo", "Carol", 0)
 	for _, want := range []int{2, 2, 0} {
-		n, err := e.indexPeopleBatch(t.Context())
+		n, err := e.indexPeoplePage(t.Context(), catalogueIndexScope{}, false)
 		if err != nil || n != want {
 			t.Fatalf("indexed %d want %d: %v", n, want, err)
 		}
@@ -49,10 +49,10 @@ func TestEmbyIndexBackfillsExistingPeopleAndKeepsLocalCreditsFileSpecific(t *tes
 		t.Fatal(people)
 	}
 	remote := []map[string]any{newTMDbPerson(77, "New Actor", "Actor", "Lead", "")}
-	if err := e.saveWorkPeople(t.Context(), embyMediaPeopleCacheKey(&a), remote, time.Hour, false); err != nil {
+	if err := e.saveWorkPeople(t.Context(), model.EmbyWorkPeople{SourceKey: embyMediaPeopleCacheKey(&a), People: remote, CheckedAt: time.Now(), RefreshAt: time.Now()}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.saveWorkPeople(t.Context(), embyMediaPeopleCacheKey(&a), nil, time.Minute, true); err != nil {
+	if err := e.saveWorkPeople(t.Context(), model.EmbyWorkPeople{SourceKey: embyMediaPeopleCacheKey(&a), CheckedAt: time.Now(), RefreshAt: time.Now().Add(time.Minute)}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.resolvePersonFilter(t.Context(), &p); err != nil || len(p.workKeys) != 0 {

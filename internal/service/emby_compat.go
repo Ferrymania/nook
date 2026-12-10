@@ -61,6 +61,8 @@ type EmbyService struct {
 	libraryCoverMu    sync.Mutex
 	libraryCoverCache map[string]embyArtworkCacheEntry
 
+	catalogue catalogueIndexQueue
+
 	peopleMu    sync.RWMutex
 	peopleCache map[string]embyPeopleCacheEntry
 
@@ -81,7 +83,7 @@ type EmbyService struct {
 
 // NewEmbyService is the constructor.
 func NewEmbyService(cfg *config.Config, log *zap.Logger, repo *repository.Container) *EmbyService {
-	return &EmbyService{cfg: cfg, log: log, repo: repo}
+	return &EmbyService{cfg: cfg, log: log, repo: repo, catalogue: catalogueIndexQueue{wake: make(chan struct{}, 1)}}
 }
 
 // SetDiscovery 注入发现类查询服务（NextUp / Similar / Genres）。

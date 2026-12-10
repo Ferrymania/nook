@@ -45,6 +45,9 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
+	if err := seedIndexedCreditSeasons(db); err != nil {
+		return err
+	}
 	if err := backfillRegionalRatingLevels(db); err != nil {
 		return err
 	}
@@ -68,6 +71,22 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	}
 
 	return ensurePostgresSearchIndexes(db, cfg, log)
+}
+
+// Existing series credits already cover the seasons present at upgrade.
+func seedIndexedCreditSeasons(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		marker := model.Setting{Key: "media.indexed_credit_seasons_v1", Value: "true"}
+		insert := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&marker)
+		if insert.Error != nil || insert.RowsAffected == 0 {
+			return insert.Error
+		}
+		return tx.Exec(`UPDATE emby_work_people AS w SET indexed_seasons = s.seasons FROM (
+			SELECT tm_db_id, jsonb_agg(DISTINCT season_num) AS seasons FROM media
+			WHERE deleted_at IS NULL AND tm_db_id > 0 AND (season_num > 0 OR episode_num > 0)
+			GROUP BY tm_db_id
+		) s WHERE w.source_key = 'tmdb:' || s.tm_db_id || ':tv' AND w.indexed_seasons IS NULL`).Error
+	})
 }
 
 // Recompute stored filter levels before requests can read the upgraded library.

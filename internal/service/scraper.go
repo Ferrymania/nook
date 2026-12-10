@@ -272,6 +272,9 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 		s.writeScrapedMetadataFiles(ctx, m, lib, options)
 	}
 	s.invalidateMediaCache(ctx)
+	if s.onCatalogueChange != nil {
+		s.onCatalogueChange([]string{m.ID}, options.ForceRematch || options.IncludeMatched)
+	}
 	s.hub.Publish("scrape", map[string]any{
 		"media_id":   m.ID,
 		"title":      match.Title,

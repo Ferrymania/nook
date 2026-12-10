@@ -91,6 +91,13 @@ func (b *localMediaWriteBatch) Flush() {
 	}
 	if err := b.scanner.repo.DB.WithContext(b.ctx).CreateInBatches(&createMedia, b.limit).Error; err == nil {
 		b.res.Added += len(createMedia)
+		if b.scanner.onCatalogueChange != nil {
+			ids := make([]string, 0, len(createMedia))
+			for _, m := range createMedia {
+				ids = append(ids, m.ID)
+			}
+			b.scanner.onCatalogueChange(ids, false)
+		}
 		for _, item := range createItems {
 			if item.after != nil {
 				item.after()
@@ -109,6 +116,9 @@ func (b *localMediaWriteBatch) Flush() {
 			addScanError(b.res, item.path, err)
 			b.scanner.log.Warn("upsert media failed", zap.String("path", item.path), zap.Error(err))
 			continue
+		}
+		if b.scanner.onCatalogueChange != nil {
+			b.scanner.onCatalogueChange([]string{item.media.ID}, false)
 		}
 		if wasExisting {
 			b.res.Updated++
@@ -202,6 +212,13 @@ func (b *localMediaWriteBatch) flushUpserts(upsertItems []localMediaWriteItem) {
 	}
 	if err := b.scanner.repo.Media.UpsertBatchWithAliases(b.ctx, batchItems); err == nil {
 		b.res.Updated += len(upsertItems)
+		if b.scanner.onCatalogueChange != nil {
+			ids := make([]string, 0, len(upsertItems))
+			for _, item := range upsertItems {
+				ids = append(ids, item.media.ID)
+			}
+			b.scanner.onCatalogueChange(ids, false)
+		}
 		for _, item := range upsertItems {
 			if item.after != nil {
 				item.after()
@@ -227,6 +244,9 @@ func (b *localMediaWriteBatch) upsertExistingItem(item localMediaWriteItem) {
 		return
 	}
 	b.res.Updated++
+	if b.scanner.onCatalogueChange != nil {
+		b.scanner.onCatalogueChange([]string{item.media.ID}, false)
+	}
 	if item.after != nil {
 		item.after()
 	}
