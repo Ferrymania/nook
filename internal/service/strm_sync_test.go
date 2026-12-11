@@ -1017,7 +1017,7 @@ func TestStrmBatchEnqueueAndConcurrentClaim(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for {
-				batch, err := svc.repo.StrmDownload.ClaimPendingDownload(ctx, 10)
+				batch, _, err := svc.repo.StrmDownload.ClaimPendingDownload(ctx, 10)
 				if err != nil {
 					t.Errorf("concurrent ClaimPendingDownload failed: %v", err)
 					return
