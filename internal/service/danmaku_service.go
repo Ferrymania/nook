@@ -532,14 +532,12 @@ func (s *DanmakuService) FetchWithOptions(ctx context.Context, mediaID, keyword,
 		s.resultCachePut(key, res)
 		return res, nil
 	})
-	res, _ := value.(*DanmakuFetchResult)
+	shared, _ := value.(*DanmakuFetchResult)
+	res := cloneDanmakuFetchResult(shared)
 	if res != nil {
 		res.DanmakuRenderConfig = cfg
 	}
-	if err != nil {
-		return cloneDanmakuFetchResult(res), err
-	}
-	return cloneDanmakuFetchResult(res), nil
+	return res, err
 }
 
 // fetchWithOptionsUncached 是未命中缓存时执行的原始抓取流程。
