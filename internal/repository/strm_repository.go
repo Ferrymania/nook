@@ -122,6 +122,7 @@ func (r *StrmSyncPathRepository) Update(ctx context.Context, p *model.StrmSyncPa
 		"download_meta":       p.DownloadMeta,
 		"upload_meta":         p.UploadMeta,
 		"delete_dir":          p.DeleteDir,
+		"delete_orphan_nfo":   p.DeleteOrphanNFO,
 		"keep_ext":            p.KeepExt,
 		"cron":                p.Cron,
 		"enable_cron":         p.EnableCron,

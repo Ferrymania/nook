@@ -49,6 +49,8 @@ type StrmSyncPath struct {
 	DownloadMeta   bool   `gorm:"default:true" json:"download_meta"` // 同步时下载元数据文件（nfo/图片/字幕）
 	UploadMeta     bool   `json:"upload_meta"`                       // 同步时把本地元数据上传到远端
 	DeleteDir      bool   `json:"delete_dir"`                        // 清理多余文件时删除空目录
+	// 清理失效 STRM 时，删除没有其他媒体使用的同名 NFO。
+	DeleteOrphanNFO bool `gorm:"not null;default:false" json:"delete_orphan_nfo"`
 	// KeepExt=true 时为每个视频生成 name.mkv.strm / name.mp4.strm（保留全部版本）；
 	// false（默认）时同名不同扩展只择优生成一条 name.strm，避免互相覆盖与来回抖动。
 	KeepExt         bool       `json:"keep_ext"`

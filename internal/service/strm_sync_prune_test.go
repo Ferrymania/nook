@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Ferrymania/nook/internal/model"
+	"github.com/Ferrymania/nook/internal/service/cloud"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -95,14 +97,19 @@ func TestPruneLocalIncompleteOrCanceledScanDoesNotDelete(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			st := pruneTestState(t, true)
 			st.syncType = kind
+			st.p.DeleteOrphanNFO = true
 			st.scanIncomplete.Store(true)
 			path := filepath.Join(st.p.LocalPath, "gone/stale.strm")
 			writeFile(t, path, "keep")
+			writeFile(t, nfoPath(path), "keep")
 			if err := st.pruneLocal(); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("incomplete scan removed STRM: %v", err)
+			}
+			if _, err := os.Stat(nfoPath(path)); err != nil {
+				t.Fatalf("incomplete scan removed NFO: %v", err)
 			}
 			if st.rec.Pruned != 0 {
 				t.Fatalf("incomplete scan pruned=%d", st.rec.Pruned)
@@ -164,5 +171,117 @@ func TestPruneLocalLogsDeletedFileAndReason(t *testing.T) {
 	fields := entries[0].ContextMap()
 	if fields["path"] != path || fields["path_id"] != st.p.ID || fields["reason"] != "remote_video_missing" {
 		t.Fatalf("cleanup evidence missing: %+v", fields)
+	}
+}
+
+func TestPruneLocalMatchingNFO(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{model.StrmSyncTypeIncremental, model.StrmSyncTypeFull} {
+		t.Run(mode, func(t *testing.T) {
+			st := pruneTestState(t, false)
+			st.syncType = mode
+			st.p.DeleteOrphanNFO = true
+			st.seenVideo["v:keep/Film.mp4"] = true
+			files := []string{
+				"keep/Film.mkv.strm", "keep/Film.mp4.strm", "keep/Film.nfo", "keep/Film.mkv.nfo",
+				"gone/Film.mp4.strm", "gone/Film.mkv.strm", "gone/Film.NFO", "gone/Film.srt", "gone/poster.jpg",
+				"other/Film.strm", "other/film.mkv", "other/Film.nfo", "other/Film.nfo.bak",
+				"orphan/Unrelated.nfo", "series/tvshow.strm", "series/tvshow.nfo",
+				"Season 1/S01E01.strm", "Season 1/S01E01.nfo", "Season 1/S01E02.mkv",
+			}
+			for _, name := range files {
+				writeFile(t, filepath.Join(st.p.LocalPath, name), name)
+			}
+			if err := st.pruneLocal(); err != nil {
+				t.Fatal(err)
+			}
+			removed := []string{"keep/Film.mkv.strm", "keep/Film.mkv.nfo", "gone/Film.mp4.strm", "gone/Film.mkv.strm", "gone/Film.NFO", "other/Film.strm", "series/tvshow.strm", "Season 1/S01E01.strm", "Season 1/S01E01.nfo"}
+			for _, name := range files {
+				data, err := os.ReadFile(filepath.Join(st.p.LocalPath, name))
+				if slices.Contains(removed, name) {
+					if !os.IsNotExist(err) {
+						t.Errorf("expected %s to be removed, got %v", name, err)
+					}
+				} else if err != nil || string(data) != name {
+					t.Errorf("expected %s to be preserved: %v", name, err)
+				}
+			}
+			if st.rec.Pruned != int64(len(removed)) {
+				t.Errorf("pruned %d, want %d", st.rec.Pruned, len(removed))
+			}
+			delete(st.seenVideo, "v:keep/Film.mp4")
+			if err := st.pruneLocal(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(st.p.LocalPath, "keep/Film.nfo")); !os.IsNotExist(err) {
+				t.Errorf("NFO after last version was removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestPruneLocalNFOProtectsOtherOwners(t *testing.T) {
+	t.Parallel()
+	st := pruneTestState(t, false)
+	st.p.DeleteOrphanNFO = true
+	// The remote replacement exists but its STRM could not be written locally.
+	remote := filepath.Join(st.p.LocalPath, "versions/Film.mp4.strm")
+	st.seenVideoTarget = map[string]cloud.FileEntry{remote: {}}
+	files := []string{"versions/Film.mkv.strm", "versions/Film.nfo", "versions/Other.nfo", "fallback/Film.strm", "fallback/Film.nfo", "fallback/AnotherCut.mkv"}
+	for _, name := range files {
+		writeFile(t, filepath.Join(st.p.LocalPath, name), name)
+	}
+	target := filepath.Join(t.TempDir(), "outside.nfo")
+	writeFile(t, target, "outside")
+	link := filepath.Join(st.p.LocalPath, "Symbol.nfo")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(st.p.LocalPath, "Symbol.strm"), "stale")
+	if err := st.pruneLocal(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, target, filepath.Join(st.p.LocalPath, "versions/Film.nfo"), filepath.Join(st.p.LocalPath, "fallback/Film.nfo")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("expected %s to survive: %v", path, err)
+		}
+	}
+}
+
+func TestSyncPathPersistsOrphanNFOChoice(t *testing.T) {
+	t.Parallel()
+	svc := testStrmService(t)
+	ctx := t.Context()
+	p, err := svc.CreateSyncPath(ctx, &model.StrmSyncPath{
+		Name: "movies", Provider: model.StrmProviderLocal,
+		RemotePath: t.TempDir(), LocalPath: t.TempDir(), Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(p.LocalPath, "Film.strm")
+	for _, enabled := range []bool{false, true, false} {
+		if p.DeleteOrphanNFO != enabled {
+			p.DeleteOrphanNFO = enabled
+			if _, err := svc.UpdateSyncPath(ctx, p.ID, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeFile(t, link, "old link")
+		writeFile(t, nfoPath(link), "locally scraped")
+		done, err := svc.StartSyncWithResult(ctx, p.ID, model.StrmSyncTypeIncremental)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := <-done; result.Status != model.StrmSyncRecordDone {
+			t.Fatalf("sync failed: %s", result.Message)
+		}
+		if _, err := os.Stat(link); !os.IsNotExist(err) {
+			t.Fatalf("expected stale link removed: %v", err)
+		}
+		_, err = os.Stat(nfoPath(link))
+		if (enabled && !os.IsNotExist(err)) || (!enabled && err != nil) {
+			t.Errorf("delete_orphan_nfo=%v: unexpected NFO after sync: %v", enabled, err)
+		}
 	}
 }

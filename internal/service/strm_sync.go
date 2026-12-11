@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -430,6 +431,10 @@ func (st *strmSyncState) run() error {
 	st.flushPreferredVideos()
 	st.flushPendingDownloads()
 	st.flushProgress()
+	// Clean up before looking for local metadata to upload.
+	if err := st.pruneLocal(); err != nil {
+		return err
+	}
 	if st.cfg.UploadMeta && st.provider != nil {
 		// 115 上传需要父目录 cid，先用 dirCache 构建「路径 → cid」反向索引
 		if st.p.Provider == model.StrmProvider115 {
@@ -449,9 +454,6 @@ func (st *strmSyncState) run() error {
 			return err
 		}
 		st.flushPendingUploads()
-	}
-	if err := st.pruneLocal(); err != nil {
-		return err
 	}
 	st.flushProgress()
 	_ = st.ctx.Err()
@@ -1656,7 +1658,7 @@ func (st *strmSyncState) walkLocalSource() error {
 	}
 	return filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if path == srcRoot {
 			return nil
@@ -1671,7 +1673,7 @@ func (st *strmSyncState) walkLocalSource() error {
 		}
 		rel, err := filepath.Rel(srcRoot, path)
 		if err != nil {
-			return nil
+			return err
 		}
 		rel = filepath.ToSlash(rel)
 		if st.isExcluded(rel) {
@@ -1679,7 +1681,7 @@ func (st *strmSyncState) walkLocalSource() error {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return nil
+			return err
 		}
 		ext := strings.ToLower(filepath.Ext(rel))
 		if !st.isVideoExt(ext, info.Size()) {
@@ -1928,9 +1930,8 @@ func (st *strmSyncState) taskExists(kind, syncPathID, localPath string) bool {
 	return count > 0
 }
 
-// pruneLocal removes only stale STRM files after a complete remote scan. Local
-// metadata is not a mirror of the remote tree: scraped artwork, NFOs, subtitles
-// and user files must not be removed because their parent is absent remotely.
+// pruneLocal cleans up stale STRMs after a complete scan. A missing remote
+// directory alone never qualifies local metadata for removal.
 func (st *strmSyncState) pruneLocal() error {
 	if err := st.ctx.Err(); err != nil {
 		return err
@@ -1944,16 +1945,13 @@ func (st *strmSyncState) pruneLocal() error {
 		return errors.New("同步清理目录不能为空")
 	}
 	localRoot := filepath.Clean(st.p.LocalPath)
-	var dirs, strmFiles []string
+	var dirs, staleLinks, liveMedia []string
 	err := filepath.WalkDir(localRoot, func(path string, d os.DirEntry, walkErr error) error {
 		if err := st.ctx.Err(); err != nil {
 			return err
 		}
 		if walkErr != nil {
 			return walkErr // Incomplete local discovery must not lead to deletion.
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil // Do not follow or remove files owned through other paths.
 		}
 		if d.IsDir() {
 			if d.Name() == sharedSeriesArtworkFolder {
@@ -1964,8 +1962,22 @@ func (st *strmSyncState) pruneLocal() error {
 			}
 			return nil
 		}
-		if strings.EqualFold(filepath.Ext(d.Name()), ".strm") && d.Type().IsRegular() {
-			strmFiles = append(strmFiles, path)
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if ext == ".strm" && d.Type().IsRegular() {
+			rel, err := filepath.Rel(localRoot, path)
+			if err != nil {
+				return err
+			}
+			if !st.seenVideo["v:"+filepath.ToSlash(strings.TrimSuffix(rel, filepath.Ext(rel)))] {
+				staleLinks = append(staleLinks, path)
+				return nil
+			}
+		}
+		if st.p.DeleteOrphanNFO {
+			_, media := videoExtensions[ext]
+			if media || slices.Contains(st.cfg.VideoExt, strings.TrimPrefix(ext, ".")) {
+				liveMedia = append(liveMedia, path)
+			}
 		}
 		return nil
 	})
@@ -1973,43 +1985,36 @@ func (st *strmSyncState) pruneLocal() error {
 		return fmt.Errorf("读取同步清理目录失败：%w", err)
 	}
 
-	for _, path := range strmFiles {
+	var sidecars map[string][]string
+	if st.p.DeleteOrphanNFO && len(staleLinks) > 0 {
+		sidecars, err = st.orphanNFOsByLastLink(staleLinks, liveMedia)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, path := range staleLinks {
 		if err := st.ctx.Err(); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(localRoot, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		st.mu.Lock()
-		existsRemotely := st.seenVideo["v:"+strings.TrimSuffix(rel, filepath.Ext(rel))]
-		st.mu.Unlock()
-		if existsRemotely {
-			continue
-		}
-		// Recheck the entry: a new link must not be treated as a discovered file.
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		if err := os.Remove(path); err != nil {
-			if os.IsNotExist(err) {
+		if len(sidecars[path]) > 0 {
+			// Leave the last stale STRM for a retry if its NFO cannot be removed.
+			info, err := os.Lstat(path)
+			if os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
 				continue
 			}
-			return fmt.Errorf("清理失效 STRM 失败 %s：%w", path, err)
+			if err != nil {
+				return err
+			}
+			for _, nfo := range sidecars[path] {
+				if err := st.removePrunedFile(nfo, "orphan_nfo"); err != nil {
+					return err
+				}
+			}
 		}
-		st.mu.Lock()
-		st.rec.Pruned++
-		st.mu.Unlock()
-		st.s.log.Info("strm local cleanup removed file", zap.String("path_id", st.p.ID),
-			zap.String("path", path), zap.String("reason", "remote_video_missing"))
+		if err := st.removePrunedFile(path, "remote_video_missing"); err != nil {
+			return err
+		}
 	}
 
 	if st.cfg.DeleteDir {
@@ -2044,6 +2049,32 @@ func (st *strmSyncState) pruneLocal() error {
 				zap.String("path", dir), zap.String("reason", "empty_directory"))
 		}
 	}
+	return nil
+}
+
+// removePrunedFile only unlinks regular files, including when a sidecar was
+// replaced by a symlink after the directory was inspected.
+func (st *strmSyncState) removePrunedFile(path, reason string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case os.IsNotExist(err):
+		return nil
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("清理文件失败 %s：%w", path, err)
+	}
+	st.mu.Lock()
+	st.rec.Pruned++
+	st.mu.Unlock()
+	st.s.log.Info("strm local cleanup removed file", zap.String("path_id", st.p.ID),
+		zap.String("path", path), zap.String("reason", reason))
 	return nil
 }
 

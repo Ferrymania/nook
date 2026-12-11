@@ -5,6 +5,7 @@ import {
   Cloud,
   Folder,
   HardDrive,
+  Info,
   Loader2,
   Save,
   X,
@@ -598,6 +599,7 @@ export function StrmSyncPathDialog({
     download_meta: existing?.download_meta ?? true,
     upload_meta: existing?.upload_meta ?? false,
     delete_dir: existing?.delete_dir ?? false,
+    delete_orphan_nfo: existing?.delete_orphan_nfo ?? false,
     keep_ext: existing?.keep_ext ?? false,
     cron: existing?.cron ?? '',
     enable_cron: existing?.enable_cron ?? false,
@@ -844,6 +846,12 @@ export function StrmSyncPathDialog({
             <div className="grid gap-2 md:grid-cols-2">
               <ToggleRow label="下载元数据" checked={form.download_meta ?? true} onChange={(v) => set('download_meta', v)} />
               <ToggleRow label="上传元数据" checked={form.upload_meta ?? false} onChange={(v) => set('upload_meta', v)} />
+              <ToggleRow
+                label="清理失效 STRM 时删除同名 NFO"
+                hint="多个版本共用时，保留到最后一个版本移除。"
+                checked={form.delete_orphan_nfo ?? false}
+                onChange={(v) => set('delete_orphan_nfo', v)}
+              />
               <ToggleRow label="清理空目录" checked={form.delete_dir ?? false} onChange={(v) => set('delete_dir', v)} />
               <ToggleRow
                 label="保留视频扩展名（多版本）"
@@ -903,17 +911,58 @@ export function StrmSyncPathDialog({
   )
 }
 
-function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
+function ToggleRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  const hintID = useId()
+  const [open, setOpen] = useState(false)
+  const row = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const dismissOutside = (event: PointerEvent) => {
+      if (!row.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [open])
+
+  const control = (
     <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-100">
       <input
         type="checkbox"
         className="h-4 w-4 accent-primary-400"
+        aria-describedby={hint ? hintID : undefined}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
       {label}
     </label>
+  )
+  if (!hint) return control
+
+  return (
+    <div ref={row} className="relative flex w-fit max-w-full items-center gap-1"
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true) }}
+      onPointerLeave={(e) => { if (e.pointerType === 'mouse' && !e.currentTarget.querySelector(':focus-visible')) setOpen(false) }}
+      onFocus={(e) => { if (e.target.matches(':focus-visible')) setOpen(true) }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+      {control}
+      <button type="button" aria-label={label + '说明'} aria-expanded={open} aria-controls={hintID}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--app-muted) hover:text-(--app-text)"
+        onClick={() => setOpen((value) => !value)}>
+        <Info size={14} aria-hidden="true" />
+      </button>
+      <span id={hintID} role="tooltip" hidden={!open}
+        className="absolute bottom-full left-0 z-10 w-max max-w-full rounded-lg bg-(--app-tooltip-bg) px-2.5 py-1.5 text-xs leading-5 text-(--app-tooltip-text) shadow-md">
+        {hint}
+      </span>
+    </div>
   )
 }
 
