@@ -272,37 +272,45 @@ func (r *StrmDownloadTaskRepository) CountByStatus(ctx context.Context) (map[str
 	return out, nil
 }
 
+func nextStrmRetry(tasks *gorm.DB) (*time.Time, error) {
+	var result struct{ NextTryAt *time.Time }
+	err := tasks.Select("MIN(next_try_at) AS next_try_at").
+		Where("status = ?", model.StrmTaskPending).Scan(&result).Error
+	return result.NextTryAt, err
+}
+
 // ClaimPendingDownload picks the oldest pending task and marks it running.
-// Returns (nil, nil) when the queue is empty.
-func (r *StrmDownloadTaskRepository) ClaimPendingDownload(ctx context.Context, limit int) ([]model.StrmDownloadTask, error) {
+// When no task is ready, also return the earliest persisted retry deadline.
+func (r *StrmDownloadTaskRepository) ClaimPendingDownload(ctx context.Context, limit int) ([]model.StrmDownloadTask, *time.Time, error) {
 	strmClaimMu.Lock()
 	defer strmClaimMu.Unlock()
 
 	var rows []model.StrmDownloadTask
-	err := func() error {
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Where("status = ? AND (next_try_at IS NULL OR next_try_at <= ?)", model.StrmTaskPending, time.Now()).
-				Order("created_at asc").Limit(limit).Find(&rows).Error; err != nil {
-				return err
-			}
-			if len(rows) == 0 {
-				return nil
-			}
-			ids := make([]string, 0, len(rows))
-			now := time.Now()
-			for i := range rows {
-				ids = append(ids, rows[i].ID)
-				rows[i].Status = model.StrmTaskRunning
-				rows[i].StartedAt = &now
-			}
-			return tx.Model(&model.StrmDownloadTask{}).Where("id IN ?", ids).
-				Updates(map[string]any{"status": model.StrmTaskRunning, "started_at": now}).Error
-		})
-	}()
+	var next *time.Time
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("status = ? AND (next_try_at IS NULL OR next_try_at <= ?)", model.StrmTaskPending, time.Now()).
+			Order("created_at asc").Limit(limit).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			var err error
+			next, err = nextStrmRetry(tx.Model(&model.StrmDownloadTask{}))
+			return err
+		}
+		ids := make([]string, 0, len(rows))
+		now := time.Now()
+		for i := range rows {
+			ids = append(ids, rows[i].ID)
+			rows[i].Status = model.StrmTaskRunning
+			rows[i].StartedAt = &now
+		}
+		return tx.Model(&model.StrmDownloadTask{}).Where("id IN ?", ids).
+			Updates(map[string]any{"status": model.StrmTaskRunning, "started_at": now}).Error
+	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rows, nil
+	return rows, next, nil
 }
 
 func (r *StrmDownloadTaskRepository) Update(ctx context.Context, t *model.StrmDownloadTask) error {
@@ -615,36 +623,37 @@ func (r *StrmUploadTaskRepository) CountByStatus(ctx context.Context) (map[strin
 }
 
 // ClaimPendingUpload picks the oldest pending task and marks it running.
-// Returns (nil, nil) when the queue is empty.
-func (r *StrmUploadTaskRepository) ClaimPendingUpload(ctx context.Context, limit int) ([]model.StrmUploadTask, error) {
+// When no task is ready, also return the earliest persisted retry deadline.
+func (r *StrmUploadTaskRepository) ClaimPendingUpload(ctx context.Context, limit int) ([]model.StrmUploadTask, *time.Time, error) {
 	strmClaimMu.Lock()
 	defer strmClaimMu.Unlock()
 
 	var rows []model.StrmUploadTask
-	err := func() error {
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Where("status = ? AND (next_try_at IS NULL OR next_try_at <= ?)", model.StrmTaskPending, time.Now()).
-				Order("created_at asc").Limit(limit).Find(&rows).Error; err != nil {
-				return err
-			}
-			if len(rows) == 0 {
-				return nil
-			}
-			ids := make([]string, 0, len(rows))
-			now := time.Now()
-			for i := range rows {
-				ids = append(ids, rows[i].ID)
-				rows[i].Status = model.StrmTaskRunning
-				rows[i].StartedAt = &now
-			}
-			return tx.Model(&model.StrmUploadTask{}).Where("id IN ?", ids).
-				Updates(map[string]any{"status": model.StrmTaskRunning, "started_at": now}).Error
-		})
-	}()
+	var next *time.Time
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("status = ? AND (next_try_at IS NULL OR next_try_at <= ?)", model.StrmTaskPending, time.Now()).
+			Order("created_at asc").Limit(limit).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			var err error
+			next, err = nextStrmRetry(tx.Model(&model.StrmUploadTask{}))
+			return err
+		}
+		ids := make([]string, 0, len(rows))
+		now := time.Now()
+		for i := range rows {
+			ids = append(ids, rows[i].ID)
+			rows[i].Status = model.StrmTaskRunning
+			rows[i].StartedAt = &now
+		}
+		return tx.Model(&model.StrmUploadTask{}).Where("id IN ?", ids).
+			Updates(map[string]any{"status": model.StrmTaskRunning, "started_at": now}).Error
+	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rows, nil
+	return rows, next, nil
 }
 
 func (r *StrmUploadTaskRepository) Update(ctx context.Context, t *model.StrmUploadTask) error {

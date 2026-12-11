@@ -1,7 +1,7 @@
 // STRM 元数据下载/上传队列 worker。
 //
 // 下载队列：远端网盘 → 本地输出目录（nfo/图片/字幕）；上传队列：本地 → 远端。
-// 任务持久化在 DB，worker 轮询认领；失败按指数退避重试，超过上限标记 failed。
+// 任务持久化在 DB，入队后通知 worker 认领；失败按退避时间重试。
 package service
 
 import (
@@ -37,22 +37,9 @@ const (
 func (s *StrmService) downloadWorker(ctx context.Context) {
 	const claimBatch = 12 // 每次批量认领的任务数
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.stopCh:
-			return
-		default:
-		}
-		tasks, err := s.repo.StrmDownload.ClaimPendingDownload(ctx, claimBatch)
-		if err != nil {
-			s.log.Warn("claim strm download task failed", zap.Error(err))
-			sleepContext(ctx, 3*time.Second)
-			continue
-		}
+		tasks := nextStrmBatch(ctx, s, &s.downloadQueue, claimBatch, s.repo.StrmDownload.ClaimPendingDownload)
 		if len(tasks) == 0 {
-			sleepContext(ctx, 2*time.Second)
-			continue
+			return
 		}
 		// 处于 WAF 冷却的 115 任务先退回，剩余任务在派发前按账号批量换链：
 		// downurl 支持逗号分隔多个 pick_code，整批任务一次请求即可完成解析，
@@ -173,8 +160,12 @@ func (s *StrmService) requeueDownloadTask(task *model.StrmDownloadTask) {
 			task.NextTryAt = &next
 		}
 	}
-	if err := s.repo.StrmDownload.Update(context.Background(), task); err != nil {
+	if ok, err := s.repo.StrmDownload.UpdateIfRunning(context.Background(), task.ID, map[string]any{
+		"status": task.Status, "started_at": nil, "next_try_at": task.NextTryAt,
+	}); err != nil {
 		s.log.Warn("requeue strm download task failed", zap.Error(err), zap.String("id", task.ID))
+	} else if ok {
+		s.downloadQueue.notify()
 	}
 }
 
@@ -238,22 +229,9 @@ func (s *StrmService) processDownloadTask(ctx context.Context, task *model.StrmD
 // uploadWorker 上传队列 worker：认领 → WebDAV/OpenList 上传 → 收尾。
 func (s *StrmService) uploadWorker(ctx context.Context) {
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.stopCh:
-			return
-		default:
-		}
-		tasks, err := s.repo.StrmUpload.ClaimPendingUpload(ctx, 1)
-		if err != nil {
-			s.log.Warn("claim strm upload task failed", zap.Error(err))
-			sleepContext(ctx, 3*time.Second)
-			continue
-		}
+		tasks := nextStrmBatch(ctx, s, &s.uploadQueue, 1, s.repo.StrmUpload.ClaimPendingUpload)
 		if len(tasks) == 0 {
-			sleepContext(ctx, 2*time.Second)
-			continue
+			return
 		}
 		for i := range tasks {
 			t := &tasks[i]
@@ -478,6 +456,8 @@ func (s *StrmService) downloadTaskFailWithRetry(task *model.StrmDownloadTask, me
 		s.log.Warn("fail strm download task failed", zap.Error(err), zap.String("id", task.ID))
 	} else if !ok {
 		s.log.Info("strm download task already closed elsewhere, skip retry overwrite", zap.String("id", task.ID))
+	} else if task.Status == model.StrmTaskPending {
+		s.downloadQueue.notify()
 	}
 }
 
@@ -496,6 +476,8 @@ func (s *StrmService) uploadTaskFailWithRetry(task *model.StrmUploadTask, messag
 		s.log.Warn("fail strm upload task failed", zap.Error(err), zap.String("id", task.ID))
 	} else if !ok {
 		s.log.Info("strm upload task already closed elsewhere, skip retry overwrite", zap.String("id", task.ID))
+	} else if task.Status == model.StrmTaskPending {
+		s.uploadQueue.notify()
 	}
 }
 
@@ -753,12 +735,8 @@ func (s *StrmService) RetryDownloadTask(ctx context.Context, id string) error {
 	if task.Status != model.StrmTaskFailed && task.Status != model.StrmTaskCanceled {
 		return errors.New("只有失败/已取消的任务可以重试")
 	}
-	task.Status = model.StrmTaskPending
-	task.Error = ""
-	task.RetryCount = 0
-	task.NextTryAt = nil
-	task.FinishedAt = nil
-	return s.repo.StrmDownload.Update(ctx, task)
+	_, err = s.downloadQueue.notifyRetried(s.repo.StrmDownload.RetryBatch(ctx, []string{id}))
+	return err
 }
 
 // CancelUploadTask 取消一个排队/进行中的上传任务。
@@ -786,12 +764,8 @@ func (s *StrmService) RetryUploadTask(ctx context.Context, id string) error {
 	if task.Status != model.StrmTaskFailed && task.Status != model.StrmTaskCanceled {
 		return errors.New("只有失败/已取消的任务可以重试")
 	}
-	task.Status = model.StrmTaskPending
-	task.Error = ""
-	task.RetryCount = 0
-	task.NextTryAt = nil
-	task.FinishedAt = nil
-	return s.repo.StrmUpload.Update(ctx, task)
+	_, err = s.uploadQueue.notifyRetried(s.repo.StrmUpload.RetryBatch(ctx, []string{id}))
+	return err
 }
 
 // ─── 下载队列批量操作（handler 使用） ─────────────────────────────────────────
@@ -812,7 +786,7 @@ func (s *StrmService) BatchActionDownloadTasks(ctx context.Context, action strin
 	case "delete":
 		return s.repo.StrmDownload.DeleteBatch(ctx, ids)
 	case "retry":
-		return s.repo.StrmDownload.RetryBatch(ctx, ids)
+		return s.downloadQueue.notifyRetried(s.repo.StrmDownload.RetryBatch(ctx, ids))
 	case "cancel":
 		return s.repo.StrmDownload.CancelBatch(ctx, ids)
 	default:
@@ -826,7 +800,7 @@ func (s *StrmService) BatchActionUploadTasks(ctx context.Context, action string,
 	case "delete":
 		return s.repo.StrmUpload.DeleteBatch(ctx, ids)
 	case "retry":
-		return s.repo.StrmUpload.RetryBatch(ctx, ids)
+		return s.uploadQueue.notifyRetried(s.repo.StrmUpload.RetryBatch(ctx, ids))
 	case "cancel":
 		return s.repo.StrmUpload.CancelBatch(ctx, ids)
 	default:
@@ -876,12 +850,12 @@ func (s *StrmService) ClearFinishedUploadTasks(ctx context.Context) (int64, erro
 
 // RetryAllFailedDownloadTasks 批量重试所有失败下载任务，返回重新入队数量。
 func (s *StrmService) RetryAllFailedDownloadTasks(ctx context.Context) (int64, error) {
-	return s.repo.StrmDownload.RetryAllFailed(ctx)
+	return s.downloadQueue.notifyRetried(s.repo.StrmDownload.RetryAllFailed(ctx))
 }
 
 // RetryAllFailedUploadTasks 批量重试所有失败上传任务，返回重新入队数量。
 func (s *StrmService) RetryAllFailedUploadTasks(ctx context.Context) (int64, error) {
-	return s.repo.StrmUpload.RetryAllFailed(ctx)
+	return s.uploadQueue.notifyRetried(s.repo.StrmUpload.RetryAllFailed(ctx))
 }
 
 // CancelPendingDownloadTasks 批量取消所有排队下载任务，返回取消数量。

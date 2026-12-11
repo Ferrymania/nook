@@ -1535,7 +1535,9 @@ func (st *strmSyncState) flushPendingDownloads() {
 
 	if err := st.s.repo.StrmDownload.CreateInBatches(st.ctx, batch, 100); err != nil {
 		st.s.log.Warn("batch enqueue strm download tasks failed", zap.Error(err))
+		return
 	}
+	st.s.downloadQueue.notify()
 }
 
 func (st *strmSyncState) flushPendingUploads() {
@@ -1550,7 +1552,9 @@ func (st *strmSyncState) flushPendingUploads() {
 
 	if err := st.s.repo.StrmUpload.CreateInBatches(st.ctx, batch, 100); err != nil {
 		st.s.log.Warn("batch enqueue strm upload tasks failed", zap.Error(err))
+		return
 	}
+	st.s.uploadQueue.notify()
 }
 
 // handleMeta 元数据入下载队列。本地已存在时：开启上传元数据则一律跳过（以本地

@@ -106,6 +106,9 @@ type StrmService struct {
 	syncPathMu         sync.Mutex // 名称、输出目录冲突检查与配置写入串行执行
 	apiRateMu          sync.Mutex // 115 接口速率的保存与生效串行执行
 
+	downloadQueue strmTaskQueue
+	uploadQueue   strmTaskQueue
+
 	downloadSem115  chan struct{} // 115 换直链+下载并发上限（风控兜底）
 	downloadSemDAV  chan struct{} // WebDAV/OpenList 元数据下载并发上限
 	downloadSemOnce sync.Once
@@ -188,6 +191,8 @@ func NewStrmService(cfg *config.Config, log *zap.Logger, repos *repository.Conta
 			},
 		},
 		stopCh:           make(chan struct{}),
+		downloadQueue:    newStrmTaskQueue("download"),
+		uploadQueue:      newStrmTaskQueue("upload"),
 		baseCtx:          context.Background(),
 		running:          map[string]context.CancelFunc{},
 		oauthSessions:    map[string]*strm115AuthSession{},
@@ -218,12 +223,6 @@ func (s *StrmService) Start(ctx context.Context) {
 	if uploadThreads > 4 {
 		uploadThreads = 4
 	}
-	for i := 0; i < downloadThreads; i++ {
-		helper.Go(s.log, "strm.downloadWorker", func() { s.downloadWorker(ctx) })
-	}
-	for i := 0; i < uploadThreads; i++ {
-		helper.Go(s.log, "strm.uploadWorker", func() { s.uploadWorker(ctx) })
-	}
 	// 队列任务自愈：进程崩溃/停机遗留的 running 任务重置为 pending，
 	// 否则永久卡死并会通过 GetActiveLocalPathMap 阻塞该文件的重复下载。
 	if n, err := s.repo.StrmDownload.ResetRunningToPending(ctx); err == nil && n > 0 {
@@ -235,6 +234,12 @@ func (s *StrmService) Start(ctx context.Context) {
 		s.log.Warn("strm upload tasks reset from running to pending after restart", zap.Int64("count", n))
 	} else if err != nil {
 		s.log.Warn("reset running strm upload tasks failed", zap.Error(err))
+	}
+	for i := 0; i < downloadThreads; i++ {
+		helper.Go(s.log, "strm.downloadWorker", func() { s.downloadWorker(ctx) })
+	}
+	for i := 0; i < uploadThreads; i++ {
+		helper.Go(s.log, "strm.uploadWorker", func() { s.uploadWorker(ctx) })
 	}
 	helper.Go(s.log, "strm.cronLoop", func() { s.cronLoop(ctx) })
 	helper.Go(s.log, "strm.queueCleanupLoop", func() { s.queueCleanupLoop(ctx) })
