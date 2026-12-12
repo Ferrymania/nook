@@ -62,6 +62,10 @@ func updateSettingHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		service.ApplyRuntimeSetting(svc.Cfg, req.Key, req.Value)
+		switch req.Key {
+		case service.SettingTelegramEnabled, service.SettingTelegramBotToken, service.SettingTelegramAdminChatID:
+			svc.Telegram.ReloadSettings(c.Request.Context())
+		}
 		if err := applyHTTPSetting(svc, req.Key, req.Value); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return

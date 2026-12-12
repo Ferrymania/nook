@@ -21,7 +21,7 @@ import (
 const (
 	cloudDownloadInputLifetime  = 5 * time.Minute
 	cloudDownloadDraftLifetime  = 15 * time.Minute
-	cloudDownloadWorkerTick     = 30 * time.Second
+	cloudDownloadRetryDelay     = 30 * time.Second
 	cloudDownloadResultPageSize = 8
 )
 
@@ -294,7 +294,11 @@ func (s *TelegramService) createCloudDownloadDraft(ctx context.Context, token st
 		s.controlReply(ctx, token, chatID, "保存下载任务失败，请稍后重试。", nil)
 		return
 	}
-	if !inserted || !s.adminControlAllowed(ctx, token, message.Chat, message.From.ID) {
+	if !inserted {
+		return
+	}
+	signalTelegramWorker(s.cloudDownloadWake) // Schedule expiry even if sending fails.
+	if !s.adminControlAllowed(ctx, token, message.Chat, message.From.ID) {
 		return
 	}
 	var result telegramMessage
@@ -332,6 +336,7 @@ func (s *TelegramService) handleCloudDownloadCallback(ctx context.Context, token
 			return
 		}
 		s.reportCloudDownload(ctx, token, task.ID, time.Now())
+		signalTelegramWorker(s.cloudDownloadWake) // A failed edit may need a retry.
 		return
 	}
 	if task.Status != model.CloudDownloadDraft {
@@ -374,10 +379,7 @@ func (s *TelegramService) queueCloudDownload(ctx context.Context, token string, 
 		return
 	}
 	if changed {
-		select {
-		case s.cloudDownloadWake <- struct{}{}:
-		default:
-		}
+		signalTelegramWorker(s.cloudDownloadWake)
 	}
 }
 

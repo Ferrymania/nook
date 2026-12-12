@@ -27,53 +27,58 @@ var cloudDownloadPollDelays = [...]time.Duration{
 }
 
 func (s *TelegramService) telegramCloudDownloadLoop(ctx context.Context) {
-	ticker := time.NewTicker(cloudDownloadWorkerTick)
-	defer ticker.Stop()
-	var nextCleanup time.Time
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		case <-s.cloudDownloadWake:
-		}
-		cfg := s.config(ctx)
-		if !cfg.Enabled || cfg.BotToken == "" || telegramPrivateAdminID(cfg.AdminID) == 0 {
+	for ctx.Err() == nil {
+		changed := s.settingsSignal()
+		next, err := s.checkCloudDownloads(ctx)
+		if err != nil {
+			s.warn("check cloud download tasks failed", "admin", err)
+			waitTelegramWorker(ctx, changed, nil, time.Now().Add(cloudDownloadRetryDelay))
 			continue
 		}
-		now := time.Now()
-		if now.After(nextCleanup) {
-			if err := s.repo.TelegramCloudDownload.DeleteExpiredDrafts(ctx, now.Add(-cloudDownloadDraftLifetime)); err != nil {
-				s.warn("clean expired cloud download drafts failed", "admin", err)
-			}
-			nextCleanup = now.Add(time.Hour)
-		}
-		s.runCloudDownloads(ctx, cfg.BotToken, telegramPrivateAdminID(cfg.AdminID), now)
+		waitTelegramWorker(ctx, changed, s.cloudDownloadWake, next)
 	}
 }
 
-func (s *TelegramService) runCloudDownloads(ctx context.Context, token string, chatID int64, now time.Time) {
+func (s *TelegramService) checkCloudDownloads(ctx context.Context) (time.Time, error) {
+	cfg, err := s.loadConfig(ctx)
+	chatID := telegramPrivateAdminID(cfg.AdminID)
+	if err != nil || !cfg.Enabled || cfg.BotToken == "" || chatID == 0 {
+		return time.Time{}, err
+	}
+	tasks := s.repo.TelegramCloudDownload
+	now := time.Now()
+	if err := tasks.DeleteExpiredDrafts(ctx, now.Add(-cloudDownloadDraftLifetime)); err != nil {
+		return time.Time{}, err
+	}
+	if err := s.runCloudDownloads(ctx, cfg.BotToken, chatID, now); err != nil {
+		return time.Time{}, err
+	}
+	return tasks.NextWake(ctx, cloudDownloadBotKey(cfg.BotToken), chatID, cloudDownloadDraftLifetime)
+}
+
+func (s *TelegramService) runCloudDownloads(ctx context.Context, token string, chatID int64, now time.Time) error {
 	tasks, err := s.repo.TelegramCloudDownload.Due(ctx, cloudDownloadBotKey(token), chatID, now)
 	if err != nil {
-		s.warn("load cloud download tasks failed", "admin", err)
-		return
+		return err
 	}
+	var firstErr error
 	pages := make(map[string]*cloudDownloadTaskPages)
 	for _, task := range tasks {
 		if ctx.Err() != nil || !s.adminControlAllowed(ctx, token, telegramChat{ID: chatID, Type: "private"}, chatID) {
-			return
+			return errors.New("cloud download authorization changed")
 		}
 		jobCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		err := s.runCloudDownload(jobCtx, token, &task, now, pages)
 		cancel()
-		if err != nil && ctx.Err() == nil {
-			s.warn("process cloud download failed", "admin", err)
+		if err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
+	return firstErr
 }
 
 func (s *TelegramService) runCloudDownload(ctx context.Context, token string, task *model.TelegramCloudDownload, now time.Time, pages map[string]*cloudDownloadTaskPages) error {
-	delay := cloudDownloadWorkerTick
+	delay := cloudDownloadRetryDelay
 	switch task.Status {
 	case model.CloudDownloadQueued:
 		delay = cloudDownloadPollDelays[0]
@@ -190,7 +195,7 @@ func (s *TelegramService) saveCloudDownloadItems(ctx context.Context, task *mode
 		fields["submitted_at"] = now
 	}
 	if status == model.CloudDownloadDone || status == model.CloudDownloadFailed {
-		fields["check_after"] = now.Add(cloudDownloadWorkerTick)
+		fields["check_after"] = now.Add(cloudDownloadRetryDelay)
 	}
 	return s.repo.TelegramCloudDownload.Update(ctx, task, fields)
 }

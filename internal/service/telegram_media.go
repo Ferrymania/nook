@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Ferrymania/nook/internal/helper"
@@ -46,38 +45,67 @@ func (s *TelegramService) StartMediaNotifications(ctx context.Context) {
 		if err := s.initializeMediaNotifications(ctx); err != nil {
 			s.warn("telegram media notification initialization failed", "admin", err)
 		}
-		helper.Go(s.log, "telegram.mediaNotifications", func() {
-			for ctx.Err() == nil {
-				advanced, err := s.processMediaNotification(ctx, time.Now())
-				delay := 10 * time.Second
-				if advanced {
-					delay = time.Second // Also bounds Telegram sends during large imports.
-				}
-				if err != nil {
-					s.warn("telegram media notification failed", "admin", err)
-					delay = time.Minute
-					var apiErr *telegramAPIError
-					if errors.As(err, &apiErr) && time.Duration(apiErr.RetryAfter)*time.Second > delay {
-						delay = time.Duration(apiErr.RetryAfter) * time.Second
-					}
-				}
-				if !sleepCtx(ctx, delay) {
-					return
-				}
-			}
-		})
+		helper.Go(s.log, "telegram.mediaNotifications", func() { s.mediaNotificationLoop(ctx) })
 	})
+}
+
+type telegramMediaStep uint8
+
+const (
+	mediaDisabled telegramMediaStep = iota
+	mediaIdle
+	mediaPending
+	mediaAdvanced
+)
+
+func (s *TelegramService) mediaNotificationLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		changed := s.settingsSignal()
+		select {
+		case <-s.mediaWake: // The upcoming query covers all earlier inserts.
+		default:
+		}
+		step, err := s.processMediaNotification(ctx, time.Now())
+		if err != nil {
+			s.warn("telegram media notification failed", "admin", err)
+			delay := time.Minute
+			var apiErr *telegramAPIError
+			if errors.As(err, &apiErr) {
+				delay = max(delay, time.Duration(apiErr.RetryAfter)*time.Second)
+			}
+			waitTelegramWorker(ctx, changed, nil, time.Now().Add(delay))
+			continue
+		}
+		switch step {
+		case mediaDisabled:
+			waitTelegramWorker(ctx, changed, nil, time.Time{})
+		case mediaIdle:
+			waitTelegramWorker(ctx, changed, s.mediaWake, time.Time{})
+		case mediaPending:
+			// Metadata and episode grouping can become ready without another insert.
+			waitTelegramWorker(ctx, changed, nil, time.Now().Add(telegramMediaSettleTime))
+		case mediaAdvanced:
+			sleepCtx(ctx, time.Second) // Rate limit even during large imports.
+		}
+	}
 }
 
 func (s *TelegramService) initializeMediaNotifications(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, telegramMediaInitTimeout)
 	defer cancel()
-	cfg, err := s.mediaNotificationConfig(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = s.mediaNotificationCursor(ctx, cfg, time.Now())
+	_, _, err := s.mediaNotificationState(ctx, time.Now())
 	return err
+}
+
+func (s *TelegramService) mediaNotificationState(ctx context.Context, now time.Time) (telegramConfig, telegramMediaCursor, error) {
+	s.mediaCursorMu.Lock()
+	defer s.mediaCursorMu.Unlock()
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return cfg, telegramMediaCursor{}, err
+	}
+	cursor, err := s.mediaNotificationCursor(ctx, cfg, now)
+	return cfg, cursor, err
 }
 
 func telegramMediaDestination(cfg telegramConfig) string {
@@ -87,20 +115,8 @@ func telegramMediaDestination(cfg telegramConfig) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.BotToken+"\x00"+cfg.AdminID)))
 }
 
-func (s *TelegramService) mediaNotificationConfig(ctx context.Context) (telegramConfig, error) {
-	values := make([]string, 3)
-	for i, key := range []string{SettingTelegramEnabled, SettingTelegramBotToken, SettingTelegramAdminChatID} {
-		value, err := s.repo.Setting.Get(ctx, key)
-		if err != nil {
-			return telegramConfig{}, err
-		}
-		values[i] = strings.TrimSpace(value)
-	}
-	return telegramConfig{Enabled: parseBoolSetting(values[0], false), BotToken: values[1], AdminID: values[2]}, nil
-}
-
 func (s *TelegramService) checkMediaNotificationDestination(ctx context.Context, cfg telegramConfig) error {
-	current, err := s.mediaNotificationConfig(ctx)
+	current, err := s.loadConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -118,19 +134,22 @@ func (s *TelegramService) saveMediaNotificationCursor(ctx context.Context, curso
 	return s.repo.Setting.Set(ctx, telegramMediaCursorKey, string(raw))
 }
 
-func (s *TelegramService) mediaNotificationCursor(ctx context.Context, cfg telegramConfig, now time.Time) (telegramMediaCursor, error) {
-	raw, err := s.repo.Setting.Get(ctx, telegramMediaCursorKey)
-	if err != nil {
-		return telegramMediaCursor{}, err
-	}
+func (s *TelegramService) readMediaNotificationCursor(ctx context.Context) (telegramMediaCursor, error) {
 	var cursor telegramMediaCursor
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &cursor); err != nil {
-			return cursor, err
-		}
+	raw, err := s.repo.Setting.Get(ctx, telegramMediaCursorKey)
+	if err == nil && raw != "" {
+		err = json.Unmarshal([]byte(raw), &cursor)
+	}
+	return cursor, err
+}
+
+func (s *TelegramService) mediaNotificationCursor(ctx context.Context, cfg telegramConfig, now time.Time) (telegramMediaCursor, error) {
+	cursor, err := s.readMediaNotificationCursor(ctx)
+	if err != nil {
+		return cursor, err
 	}
 	destination := telegramMediaDestination(cfg)
-	if raw != "" && destination != "" && cursor.Destination == destination {
+	if !cursor.CreatedAt.IsZero() && cursor.Destination == destination {
 		return cursor, nil
 	}
 	var latest model.Media
@@ -141,7 +160,7 @@ func (s *TelegramService) mediaNotificationCursor(ctx context.Context, cfg teleg
 	next := telegramMediaCursor{CreatedAt: latest.CreatedAt, MediaID: latest.ID, Destination: destination}
 	if latest.ID == "" {
 		next.CreatedAt = now.UTC()
-		if raw != "" && cursor.MediaID == "" {
+		if !cursor.CreatedAt.IsZero() && cursor.MediaID == "" {
 			next.CreatedAt = cursor.CreatedAt
 		}
 	}
@@ -153,16 +172,26 @@ func (s *TelegramService) mediaNotificationCursor(ctx context.Context, cfg teleg
 	return next, nil
 }
 
-func (s *TelegramService) processMediaNotification(ctx context.Context, now time.Time) (bool, error) {
+func (s *TelegramService) processMediaNotification(ctx context.Context, now time.Time) (telegramMediaStep, error) {
 	ctx, cancel := context.WithTimeout(ctx, telegramMediaPassTimeout)
 	defer cancel()
-	cfg, err := s.mediaNotificationConfig(ctx)
-	if err != nil {
-		return false, err
-	}
-	cursor, err := s.mediaNotificationCursor(ctx, cfg, now)
+	changed := s.settingsSignal()
+	cfg, cursor, err := s.mediaNotificationState(ctx, now)
 	if err != nil || cursor.Destination == "" {
-		return false, err
+		return mediaDisabled, err
+	}
+	// An in-flight send must not overwrite a new recipient's baseline.
+	commit := func(next telegramMediaCursor) (telegramMediaStep, error) {
+		s.mediaCursorMu.Lock()
+		defer s.mediaCursorMu.Unlock()
+		if changed != s.settingsSignal() {
+			// Re-saving identical settings must not replay a delivered message.
+			saved, err := s.readMediaNotificationCursor(ctx)
+			if err != nil || saved.Destination != cursor.Destination || saved.MediaID != cursor.MediaID || !saved.CreatedAt.Equal(cursor.CreatedAt) {
+				return mediaIdle, err
+			}
+		}
+		return mediaAdvanced, s.saveMediaNotificationCursor(ctx, next)
 	}
 	loadRows := func(limit int) ([]model.Media, error) {
 		var rows []model.Media
@@ -172,47 +201,47 @@ func (s *TelegramService) processMediaNotification(ctx context.Context, now time
 	}
 	rows, err := loadRows(1)
 	if err != nil {
-		return false, err
+		return mediaIdle, err
 	}
 	if len(rows) > 0 && (rows[0].EpisodeNum > 0 || len(cursor.SentAhead) > 0) {
 		rows, err = loadRows(telegramMediaBatchLimit)
 		if err != nil {
-			return false, err
+			return mediaIdle, err
 		}
 	}
 	if len(rows) == 0 {
-		return false, nil
+		return mediaIdle, nil
 	}
 	// A deleted intervening row can expose already-notified episodes at the
 	// head. Advance through those without sending a duplicate message.
 	next := advanceTelegramMediaCursor(cursor, rows, nil)
 	if next.MediaID != cursor.MediaID || !next.CreatedAt.Equal(cursor.CreatedAt) {
-		return true, s.saveMediaNotificationCursor(ctx, next)
+		return commit(next)
 	}
 	m := rows[0]
 	// Let the short insert transaction and its metadata work settle. Pending
 	// scrapes get up to five minutes; failed/disabled scraping still notifies
 	// using the available metadata rather than blocking the queue forever.
 	if !telegramMediaReady(m, now) {
-		return false, nil
+		return mediaPending, nil
 	}
 	lib, err := s.repo.Library.FindByID(ctx, m.LibraryID)
 	if err != nil {
-		return false, err
+		return mediaIdle, err
 	}
 	group := []model.Media{m}
 	if lib != nil {
 		var ready bool
 		group, ready = telegramMediaGroup(rows, cursor, *lib, now)
 		if !ready {
-			return false, nil
+			return mediaPending, nil
 		}
 		// Use series-level artwork/overview when available, while preserving
 		// the new episodes' own import time and IDs for notification progress.
 		if telegramMediaSeriesKey(m, *lib) != "" {
 			series, err := s.repo.Series.FindByID(ctx, seriesMetadataStorageID(scrapedSeriesPublicID(&m, m.Title)))
 			if err != nil {
-				return false, err
+				return mediaIdle, err
 			}
 			if series != nil {
 				m.Title = firstNonEmpty(series.Title, m.Title)
@@ -235,12 +264,11 @@ func (s *TelegramService) processMediaNotification(ctx context.Context, now time
 		}
 		caption := formatTelegramMediaNotification(m, *lib, people, group...)
 		if err := s.checkMediaNotificationDestination(ctx, cfg); err != nil {
-			return false, err
+			return mediaIdle, err
 		}
 		if err := s.sendMediaNotification(ctx, cfg, m.PosterURL, caption); err != nil {
-			return false, err
+			return mediaIdle, err
 		}
 	}
-	cursor = advanceTelegramMediaCursor(cursor, rows, group)
-	return true, s.saveMediaNotificationCursor(ctx, cursor)
+	return commit(advanceTelegramMediaCursor(cursor, rows, group))
 }

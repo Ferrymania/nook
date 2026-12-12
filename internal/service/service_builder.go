@@ -103,6 +103,12 @@ func (b *serviceContainerBuilder) initProviderServices() {
 	b.c.APIConfig.onChange = b.c.Scraper.lookupCache.clear
 }
 
+// Scan callbacks run after commit, including for batched writes.
+func (c *Container) onMediaScanned(ids []string, force bool) {
+	c.Emby.catalogue.enqueue(ids, force)
+	signalTelegramWorker(c.Telegram.mediaWake)
+}
+
 func (b *serviceContainerBuilder) initContentServices() {
 	b.c.Transcoder = NewTranscoderService(b.cfg, b.log, b.repos, b.c.WSHub)
 	b.c.Scan = NewScannerService(b.cfg, b.log, b.repos, b.c.WSHub, b.c.FFprobe, b.c.Scraper)
@@ -111,7 +117,7 @@ func (b *serviceContainerBuilder) initContentServices() {
 	b.c.NFO = NewNFOService(b.log, b.repos)
 	b.c.Storage = NewStorageService(b.log, b.repos)
 	b.c.Emby = NewEmbyService(b.cfg, b.log, b.repos).SetTMDbProvider(b.c.TMDb)
-	b.c.Scan.onCatalogueChange = b.c.Emby.catalogue.enqueue
+	b.c.Scan.onCatalogueChange = b.c.onMediaScanned
 	b.c.Scraper.onCatalogueChange = b.c.Emby.catalogue.enqueue
 	b.c.Scraper.onSeriesMetadataChanged = b.c.Emby.invalidateSeriesMetadata
 	// 发现类查询（NextUp / Similar / Genres）：Emby 兼容层与媒体库筛选共用。

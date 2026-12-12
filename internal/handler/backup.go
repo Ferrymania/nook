@@ -47,6 +47,7 @@ func restoreBackupHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		svc.Telegram.ReloadSettings(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{"message": "restored — restart the server to apply"})
 	}
 }
