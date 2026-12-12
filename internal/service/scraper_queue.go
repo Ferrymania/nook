@@ -45,30 +45,59 @@ func (s *ScraperService) Start(ctx context.Context) {
 	go s.queueWorker(ctx)
 }
 
-func (s *ScraperService) queueWorker(ctx context.Context) {
-	const claimBatch = 4
-	sem := make(chan struct{}, 2) // 最大并发刮削数：2
+// 入队提交后通知。队列内容保存在数据库，一次唤醒就能处理多批任务。
+func (s *ScraperService) notifyScrapeQueue() {
+	select {
+	case s.queueWake <- struct{}{}:
+	default:
+	}
+}
 
-	for {
+func (s *ScraperService) notifyScrapeRetries(count int64, err error) (int64, error) {
+	if err == nil && count > 0 {
+		s.notifyScrapeQueue()
+	}
+	return count, err
+}
+
+func (s *ScraperService) nextScrapeBatch(ctx context.Context, claim func(context.Context, int) ([]model.ScrapeTask, error)) []model.ScrapeTask {
+	const claimBatch = 4
+	for ctx.Err() == nil {
+		// 只在查询前合并已有通知，查询期间入队的通知要保留到下方等待时。
 		select {
-		case <-ctx.Done():
-			return
+		case <-s.queueWake:
 		default:
 		}
 
-		tasks, err := s.repo.ScrapeTask.ClaimPending(ctx, claimBatch)
+		tasks, err := claim(ctx, claimBatch)
 		if err != nil {
-			if s.log != nil {
+			if s.log != nil && ctx.Err() == nil {
 				s.log.Warn("claim pending scrape task failed", zap.Error(err))
 			}
 			sleepContext(ctx, 3*time.Second)
 			continue
 		}
-		if len(tasks) == 0 {
-			sleepContext(ctx, 2*time.Second)
-			continue
+		if len(tasks) > 0 {
+			return tasks
 		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.queueWake:
+		case <-time.After(time.Minute): // 兜底检查其他进程写入或遗漏的任务。
+		}
+	}
+	return nil
+}
 
+func (s *ScraperService) queueWorker(ctx context.Context) {
+	sem := make(chan struct{}, 2) // 最大并发刮削数：2
+
+	for {
+		tasks := s.nextScrapeBatch(ctx, s.repo.ScrapeTask.ClaimPending)
+		if len(tasks) == 0 {
+			return
+		}
 		var wg sync.WaitGroup
 		for i := range tasks {
 			wg.Add(1)
@@ -218,6 +247,7 @@ func (s *ScraperService) EnqueueMedia(ctx context.Context, mediaID string, optio
 	if err := s.repo.ScrapeTask.Create(ctx, task); err != nil {
 		return nil, err
 	}
+	s.notifyScrapeQueue()
 	return task, nil
 }
 
@@ -273,9 +303,13 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 		})
 	}
 
+	if len(tasks) == 0 {
+		return 0, nil
+	}
 	if err := s.repo.ScrapeTask.CreateBatch(ctx, tasks); err != nil {
 		return 0, err
 	}
+	s.notifyScrapeQueue()
 	return len(tasks), nil
 }
 
@@ -371,7 +405,11 @@ func (s *ScraperService) RetryScrapeTask(ctx context.Context, id string) error {
 	task.RetryCount = 0
 	task.StartedAt = nil
 	task.FinishedAt = nil
-	return s.repo.ScrapeTask.Update(ctx, task)
+	if err := s.repo.ScrapeTask.Update(ctx, task); err != nil {
+		return err
+	}
+	s.notifyScrapeQueue()
+	return nil
 }
 
 func (s *ScraperService) DeleteScrapeTask(ctx context.Context, id string) error {
@@ -383,7 +421,7 @@ func (s *ScraperService) BatchActionScrapeTasks(ctx context.Context, action stri
 	case "delete":
 		return s.repo.ScrapeTask.DeleteBatch(ctx, ids)
 	case "retry":
-		return s.repo.ScrapeTask.RetryBatch(ctx, ids)
+		return s.notifyScrapeRetries(s.repo.ScrapeTask.RetryBatch(ctx, ids))
 	case "cancel":
 		return s.repo.ScrapeTask.CancelBatch(ctx, ids)
 	default:
@@ -408,7 +446,7 @@ func (s *ScraperService) ClearFailedScrapeTasks(ctx context.Context) (int64, err
 }
 
 func (s *ScraperService) RetryAllFailedScrapeTasks(ctx context.Context) (int64, error) {
-	return s.repo.ScrapeTask.RetryAllFailed(ctx)
+	return s.notifyScrapeRetries(s.repo.ScrapeTask.RetryAllFailed(ctx))
 }
 
 func (s *ScraperService) CancelPendingScrapeTasks(ctx context.Context) (int64, error) {

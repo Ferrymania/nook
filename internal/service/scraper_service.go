@@ -25,6 +25,8 @@ type ScraperService struct {
 	images  *ImageProxy
 	probe   *MediaProbeService
 
+	queueWake chan struct{}
+
 	// Caches provider-chain results keyed by media kind/query/year. Per-instance
 	// so services with different provider config never share results.
 	lookupCache  *scrapeLookupCache
@@ -53,6 +55,7 @@ func NewScraperService(
 	return &ScraperService{
 		cfg: cfg, log: log, repo: repo,
 		tmdb: tmdb, bangumi: bangumi, thetvdb: thetvdb, fanart: fanart, hub: hub,
+		queueWake:   make(chan struct{}, 1),
 		lookupCache: newScrapeLookupCache(),
 	}
 }
