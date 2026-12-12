@@ -15,10 +15,13 @@ import (
 var scrapeClaimMu sync.Mutex
 
 // ScrapeTaskRepository persists model.ScrapeTask.
-type ScrapeTaskRepository struct{ db *gorm.DB }
+type ScrapeTaskRepository struct {
+	db *gorm.DB
+	queueChanges
+}
 
 func (r *ScrapeTaskRepository) Create(ctx context.Context, t *model.ScrapeTask) error {
-	return r.db.WithContext(ctx).Create(t).Error
+	return r.afterWrite(r.db.WithContext(ctx).Create(t))
 }
 
 func (r *ScrapeTaskRepository) CreateBatch(ctx context.Context, tasks []model.ScrapeTask) error {
@@ -26,7 +29,7 @@ func (r *ScrapeTaskRepository) CreateBatch(ctx context.Context, tasks []model.Sc
 		return nil
 	}
 
-	return r.db.WithContext(ctx).CreateInBatches(tasks, 100).Error
+	return r.afterWrite(r.db.WithContext(ctx).CreateInBatches(tasks, 100))
 }
 
 func (r *ScrapeTaskRepository) FindByID(ctx context.Context, id string) (*model.ScrapeTask, error) {
@@ -80,7 +83,7 @@ func (r *ScrapeTaskRepository) ResetRunningToPending(ctx context.Context) (int64
 			"error":      "服务重启，任务已重置",
 			"started_at": nil,
 		})
-	return res.RowsAffected, res.Error
+	return res.RowsAffected, r.afterWrite(res)
 }
 
 func (r *ScrapeTaskRepository) List(ctx context.Context, status string, page, pageSize int) ([]model.ScrapeTask, int64, error) {
@@ -173,11 +176,14 @@ func (r *ScrapeTaskRepository) ClaimPending(ctx context.Context, limit int) ([]m
 	if err != nil {
 		return nil, err
 	}
+	if len(rows) > 0 {
+		r.NotifyChange()
+	}
 	return rows, nil
 }
 
 func (r *ScrapeTaskRepository) Update(ctx context.Context, t *model.ScrapeTask) error {
-	return r.db.WithContext(ctx).Model(&model.ScrapeTask{}).Where("id = ?", t.ID).Updates(map[string]any{
+	return r.afterWrite(r.db.WithContext(ctx).Model(&model.ScrapeTask{}).Where("id = ?", t.ID).Updates(map[string]any{
 		"status":        t.Status,
 		"error":         t.Error,
 		"provider":      t.Provider,
@@ -189,11 +195,11 @@ func (r *ScrapeTaskRepository) Update(ctx context.Context, t *model.ScrapeTask) 
 		"started_at":    t.StartedAt,
 		"finished_at":   t.FinishedAt,
 		"updated_at":    time.Now(),
-	}).Error
+	}))
 }
 
 func (r *ScrapeTaskRepository) Delete(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.ScrapeTask{}).Error
+	return r.afterWrite(r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.ScrapeTask{}))
 }
 
 func (r *ScrapeTaskRepository) DeleteBatch(ctx context.Context, ids []string) (int64, error) {
@@ -204,7 +210,7 @@ func (r *ScrapeTaskRepository) DeleteBatch(ctx context.Context, ids []string) (i
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.ScrapeTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -226,7 +232,7 @@ func (r *ScrapeTaskRepository) RetryBatch(ctx context.Context, ids []string) (in
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -247,7 +253,7 @@ func (r *ScrapeTaskRepository) CancelBatch(ctx context.Context, ids []string) (i
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -257,7 +263,7 @@ func (r *ScrapeTaskRepository) ClearDone(ctx context.Context) (int64, error) {
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.ScrapeTaskDone).Delete(&model.ScrapeTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -268,7 +274,7 @@ func (r *ScrapeTaskRepository) ClearFinished(ctx context.Context) (int64, error)
 		res := r.db.WithContext(ctx).Unscoped().Where("status IN ?", []string{model.ScrapeTaskDone, model.ScrapeTaskFailed, model.ScrapeTaskCanceled}).
 			Delete(&model.ScrapeTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -278,7 +284,7 @@ func (r *ScrapeTaskRepository) ClearCanceled(ctx context.Context) (int64, error)
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.ScrapeTaskCanceled).Delete(&model.ScrapeTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -288,7 +294,7 @@ func (r *ScrapeTaskRepository) ClearFailed(ctx context.Context) (int64, error) {
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.ScrapeTaskFailed).Delete(&model.ScrapeTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -307,7 +313,7 @@ func (r *ScrapeTaskRepository) RetryAllFailed(ctx context.Context) (int64, error
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -325,7 +331,7 @@ func (r *ScrapeTaskRepository) CancelPending(ctx context.Context) (int64, error)
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }

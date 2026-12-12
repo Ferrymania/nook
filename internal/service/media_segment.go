@@ -307,6 +307,7 @@ func (s *MediaSegmentService) refreshOnce(ctx context.Context, m *model.Media, t
 	}); err != nil {
 		return nil, true, err
 	}
+	s.repo.SegmentTask.NotifyChange()
 	s.propagateIntroToSeason(fetchCtx, m, rows)
 	return rows, true, nil
 }

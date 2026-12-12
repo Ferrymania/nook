@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import toast from 'react-hot-toast'
 import {
   AlertCircle,
@@ -18,9 +18,10 @@ import {
   X,
 } from 'lucide-react'
 
+import { useQueuePage } from '../hooks/useQueuePage'
 import { ARTWORK, imageURL } from '../api/client'
 import { scraperAPI } from '../api/scraper'
-import type { ScrapeQueueSnapshot, ScrapeTask, ScrapeTaskStatus } from '../types/scraper'
+import type { ScrapeTask, ScrapeTaskStatus } from '../types/scraper'
 import { QueuePagination, QueueSearch, QueueStatusFilters, QueueTableMessage, type QueueFilter } from './LibraryQueueControls'
 import { apiErrorMessage, formatTime, taskStatusMeta } from './StrmManagePage'
 import { ScrapeDetailModal } from './scraper-queue/ScrapeDetailModal'
@@ -45,56 +46,15 @@ const TYPE_ICONS: Record<string, ReactNode> = {
 const PAGE_SIZE = 50
 
 export function ScraperQueuePanel() {
-  const [snapshot, setSnapshot] = useState<ScrapeQueueSnapshot | null>(null)
   const [filter, setFilter] = useState<'all' | ScrapeTaskStatus>('all')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
-  const [totalPages, setTotalPages] = useState(1)
-  const [loading, setLoading] = useState(true)
   const [batchBusy, setBatchBusy] = useState(false)
   const { selectedIds, setSelectedIds, reset: clearSelection, toggleRow: toggleSelectRow, toggleAll: toggleAllIds } = useTaskSelection()
   const [detailTask, setDetailTask] = useState<ScrapeTask | null>(null)
-  // 轮询/翻页/切筛选并发时用递增序号丢弃过期响应
-  const refreshSeqRef = useRef(0)
-  const [pollFailures, setPollFailures] = useState(0)
-
-  const refresh = useCallback(
-    async () => {
-      const seq = ++refreshSeqRef.current
-      try {
-        const status = filter === 'all' ? undefined : filter
-        const data = await scraperAPI.queue(status, page, PAGE_SIZE)
-        // 序号不符说明已有更新的请求发出（翻页/切筛选/轮询并发），丢弃旧响应
-        if (seq !== refreshSeqRef.current) return
-        setPollFailures(0)
-        const tp = Math.max(1, Math.ceil((data.total ?? data.tasks.length) / PAGE_SIZE))
-        if (page > tp) {
-          setPage(tp)
-          return
-        }
-        setTotalPages(tp)
-        setSnapshot(data)
-      } catch {
-        // 保留旧数据；连续失败 ≥3 次时页头徽标切换为「连接失败，重试中」
-        if (seq === refreshSeqRef.current) setPollFailures((n) => n + 1)
-      } finally {
-        setLoading(false)
-      }
-    },
-    [filter, page],
-  )
-
-  useEffect(() => {
-    refresh().catch(() => undefined)
-  }, [refresh])
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.hidden) return
-      refresh().catch(() => undefined)
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [refresh])
+  const load = useCallback((signal: AbortSignal) =>
+    scraperAPI.queue(filter === 'all' ? undefined : filter, page, PAGE_SIZE, signal), [filter, page])
+  const { snapshot, refresh, loading, failures, live, totalPages } = useQueuePage('scraper', load, page, setPage)
 
   useEffect(() => {
     clearSelection()
@@ -213,7 +173,7 @@ export function ScraperQueuePanel() {
       <div className="library-queue-description">
         <p>媒体元数据识别与海报、剧照下载进度（TMDb / Bangumi / TheTVDB）</p>
         <div role="status">
-          {pollFailures >= 3 ? (
+          {failures >= 3 ? (
             <span className="library-queue-badge" data-tone="danger">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
               连接失败，重试中
@@ -221,7 +181,7 @@ export function ScraperQueuePanel() {
           ) : (
             <span className="library-queue-badge" data-tone="success">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-              实时同步
+              {live ? '实时同步' : '定时刷新'}
             </span>
           )}
         </div>

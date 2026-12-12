@@ -32,6 +32,7 @@ export interface ScrapeQueueCounts {
 }
 
 export interface ScrapeQueueSnapshot {
+  version: number
   counts: ScrapeQueueCounts
   tasks: ScrapeTask[]
   total: number

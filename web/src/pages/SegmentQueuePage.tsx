@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Database, ListVideo, Loader2, MinusCircle, RefreshCw, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
-import { segmentQueueAPI, type SegmentTask, type SegmentTaskStatus, type SegmentQueueSnapshot } from '../api/segments'
+import { useQueuePage } from '../hooks/useQueuePage'
+import { segmentQueueAPI, type SegmentTask, type SegmentTaskStatus } from '../api/segments'
 import { QueuePagination, QueueSearch, QueueStatusFilters, QueueTableMessage, type QueueFilter } from './LibraryQueueControls'
 import { apiErrorMessage, formatTime } from './StrmManagePage'
 
@@ -32,7 +33,6 @@ function spanText(span: NonNullable<SegmentTask['segments']>[number]) {
 }
 
 export function SegmentQueuePanel() {
-  const [snapshot, setSnapshot] = useState<SegmentQueueSnapshot | null>(null)
   const [filter, setFilter] = useState<'all' | SegmentTaskStatus>('all')
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
@@ -40,45 +40,20 @@ export function SegmentQueuePanel() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState('')
-  const sequence = useRef(0)
-  const request = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const timer = setTimeout(() => { setQuery(input.trim()); setPage(1) }, 300)
     return () => clearTimeout(timer)
   }, [input])
 
-  const refresh = useCallback(async (manual = false) => {
-    const current = ++sequence.current
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    if (manual) setRefreshing(true)
-    try {
-      const data = await segmentQueueAPI.list(filter, query, page, controller.signal)
-      if (current !== sequence.current || controller.signal.aborted) return
-      const max = Math.max(1, Math.ceil(data.total / 50))
-      if (page > max) { setPage(max); return }
-      setSnapshot(data)
-      setError('')
-    } catch (err) {
-      if (current === sequence.current && !controller.signal.aborted) setError(apiErrorMessage(err))
-    } finally {
-      if (current === sequence.current) setRefreshing(false)
-    }
-  }, [filter, query, page])
-
-  const cancelRefresh = useCallback(() => {
-    sequence.current++
-    request.current?.abort()
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-    const timer = setInterval(() => { if (!document.hidden) void refresh() }, 3000)
-    return () => { clearInterval(timer); cancelRefresh() }
-  }, [refresh, cancelRefresh])
+  const load = useCallback((signal: AbortSignal) =>
+    segmentQueueAPI.list(filter, query, page, signal), [filter, query, page])
+  const { snapshot, refresh, error: loadError, totalPages: pages } = useQueuePage('segment', load, page, setPage)
+  const error = loadError ? apiErrorMessage(loadError) : ''
+  const manualRefresh = async () => {
+    setRefreshing(true)
+    try { await refresh() } finally { setRefreshing(false) }
+  }
 
   const action = async (task: SegmentTask, kind: 'retry' | 'remove') => {
     if (busy) return
@@ -97,7 +72,6 @@ export function SegmentQueuePanel() {
     finally { setBusy(null); void refresh() }
   }
   const total = Object.values(snapshot?.counts ?? {}).reduce((sum, count) => sum + (count || 0), 0)
-  const pages = Math.max(1, Math.ceil((snapshot?.total ?? 0) / 50))
 
   return (
     <section className="space-y-6" aria-label="片头片尾队列">
@@ -124,7 +98,7 @@ export function SegmentQueuePanel() {
           onChange={setInput}
         />
         <div className="library-queue-toolbar-actions">
-          <button type="button" className="library-queue-action" disabled={refreshing} onClick={() => { void refresh(true) }}>
+          <button type="button" className="library-queue-action" disabled={refreshing} onClick={() => { void manualRefresh() }}>
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
             刷新
           </button>
@@ -138,7 +112,7 @@ export function SegmentQueuePanel() {
       {error && (
         <div role="alert" className="rounded-xl bg-(--app-danger-soft) p-3 text-sm text-(--app-danger-text)">
           {snapshot ? '刷新失败，当前显示上次结果：' : '队列加载失败：'}{error}
-          <button type="button" onClick={() => { void refresh(true) }} className="ml-3 underline">重试加载</button>
+          <button type="button" onClick={() => { void manualRefresh() }} className="ml-3 underline">重试加载</button>
         </div>
       )}
 

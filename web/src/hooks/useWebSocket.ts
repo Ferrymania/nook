@@ -37,7 +37,11 @@ function isTokenExpired(token: string): boolean {
 // message to the supplied handler. Auto-reconnects with back-off while the
 // auth token is present; after the fast retries are exhausted it keeps a
 // slow 60s retry loop instead of giving up permanently.
-export function useWebSocket(onEvent: (topic: string, payload: unknown) => void, onConnected?: () => void) {
+export function useWebSocket(
+  onEvent: (topic: string, payload: unknown) => void,
+  onConnected?: () => void,
+  onDisconnected?: () => void,
+) {
   const ref = useRef<WebSocket | null>(null)
   const token = useAuthStore((s) => s.token)
   const onEventRef = useRef(onEvent)
@@ -84,6 +88,7 @@ export function useWebSocket(onEvent: (topic: string, payload: unknown) => void,
         onConnectedRef.current?.()
       }
       ws.onmessage = (ev) => {
+        if (closed) return
         try {
           const msg = JSON.parse(ev.data)
           if (msg && typeof msg.topic === 'string') {
@@ -95,6 +100,7 @@ export function useWebSocket(onEvent: (topic: string, payload: unknown) => void,
       }
       ws.onclose = (event) => {
         if (closed) return
+        onDisconnected?.()
         // 服务端撤销会话或 token 过期时，交给共享的刷新流程处理。
         if (event.code === 4001 || isTokenExpired(token)) {
           refreshSession()
@@ -116,6 +122,7 @@ export function useWebSocket(onEvent: (topic: string, payload: unknown) => void,
       closed = true
       if (timer) window.clearTimeout(timer)
       ref.current?.close()
+      onDisconnected?.()
     }
-  }, [token])
+  }, [token, onDisconnected])
 }

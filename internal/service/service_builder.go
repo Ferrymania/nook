@@ -68,6 +68,11 @@ func (b *serviceContainerBuilder) wireTaskNotifications() {
 
 func (b *serviceContainerBuilder) startRealtimeServices() {
 	b.c.WSHub = NewHub(b.log)
+	notify := b.c.WSHub.notifyQueueChange
+	b.repos.ScrapeTask.OnChange = notify
+	b.repos.SegmentTask.OnChange = notify
+	b.repos.StrmDownload.OnChange = notify
+	b.repos.StrmUpload.OnChange = notify
 	helper.Go(b.log, "ws.hub", b.c.WSHub.Run)
 	b.c.Tasks = NewTaskTrackerService(b.log, b.c.WSHub)
 	b.c.ReleaseCheck = NewReleaseCheckService(b.version)

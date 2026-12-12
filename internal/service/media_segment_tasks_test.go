@@ -142,6 +142,9 @@ func TestSegmentQueueRecordsLookupsButNotCacheHits(t *testing.T) {
 	if err != nil || queue.Total != 1 || queue.Counts[model.SegmentTaskFound] != 1 || atomic.LoadInt32(calls) != 1 {
 		t.Fatalf("queue=%+v err=%v calls=%d", queue, err, atomic.LoadInt32(calls))
 	}
+	if queue.Version != 2 {
+		t.Fatalf("expected one change at creation and one after commit, got %d", queue.Version)
+	}
 	first := queue.Tasks[0]
 	if first.Trigger != "playback" || first.LibraryName != lib.Name || len(first.Segments) != 1 || first.FinishedAt == nil {
 		t.Fatalf("wrong snapshot: %+v", first)

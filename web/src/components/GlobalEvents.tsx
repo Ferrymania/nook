@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import toast from 'react-hot-toast'
 
+import { queueDisconnected, receiveQueueVersions } from '../hooks/queueRefresh'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { useAuthStore } from '../stores/auth'
 
@@ -12,6 +13,10 @@ export function GlobalEvents() {
   const onEvent = useCallback((topic: string, payload: unknown) => {
     if (!payload || typeof payload !== 'object') return
     const p = payload as Record<string, unknown>
+    if (topic === 'queue_versions') {
+      if (role === 'admin') receiveQueueVersions(p)
+      return
+    }
     if (topic === 'scan') {
       if (role !== 'admin') return
       const id = `scan-${String(p.library_id ?? 'global')}`
@@ -58,7 +63,7 @@ export function GlobalEvents() {
     }
   }, [role])
 
-  useWebSocket(onEvent)
+  useWebSocket(onEvent, undefined, queueDisconnected)
   return null
 }
 

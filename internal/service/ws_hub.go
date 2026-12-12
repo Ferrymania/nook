@@ -4,9 +4,12 @@ package service
 
 import (
 	"sync"
+	"time"
 
 	"go.uber.org/zap"
 )
+
+const QueueVersionsTopic = "queue_versions"
 
 // Event is the JSON payload pushed to subscribers.
 type Event struct {
@@ -25,33 +28,52 @@ type Subscriber struct {
 // Hub is a fan-out broker: services publish on a topic and every subscriber
 // that opted into that topic receives the event.
 type Hub struct {
-	log    *zap.Logger
-	mu     sync.RWMutex
-	subs   map[string]*Subscriber
-	in     chan Event
-	stop   chan struct{}
-	closed bool
+	log          *zap.Logger
+	mu           sync.RWMutex
+	subs         map[string]*Subscriber
+	in           chan Event
+	queueChanged chan struct{}
+	stop         chan struct{}
+	closed       bool
 }
 
 // NewHub builds a Hub. Caller must invoke Run in its own goroutine.
 func NewHub(log *zap.Logger) *Hub {
 	return &Hub{
-		log:  log,
-		subs: make(map[string]*Subscriber),
-		in:   make(chan Event, 256),
-		stop: make(chan struct{}),
+		log:          log,
+		subs:         make(map[string]*Subscriber),
+		in:           make(chan Event, 256),
+		queueChanged: make(chan struct{}, 1),
+		stop:         make(chan struct{}),
 	}
 }
 
 // Run is the blocking event loop. Publish events with Hub.Publish.
 func (h *Hub) Run() {
+	var publishQueues <-chan time.Time
 	for {
 		select {
 		case <-h.stop:
 			return
+		case <-h.queueChanged:
+			// Coalesce a batch of writes without delaying the last update
+			// indefinitely during a continuous import. No timer while idle.
+			if publishQueues == nil {
+				publishQueues = time.After(100 * time.Millisecond)
+			}
+		case <-publishQueues:
+			publishQueues = nil
+			h.fanout(Event{Topic: QueueVersionsTopic})
 		case ev := <-h.in:
 			h.fanout(ev)
 		}
+	}
+}
+
+func (h *Hub) notifyQueueChange() {
+	select {
+	case h.queueChanged <- struct{}{}:
+	default:
 	}
 }
 

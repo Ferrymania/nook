@@ -23,6 +23,7 @@ type ScrapeQueueCounts struct {
 }
 
 type ScrapeQueueSnapshot struct {
+	Version  uint64             `json:"version"`
 	Counts   ScrapeQueueCounts  `json:"counts"`
 	Tasks    []model.ScrapeTask `json:"tasks"`
 	Total    int64              `json:"total"`
@@ -344,6 +345,7 @@ func (s *ScraperService) EnqueueAll(ctx context.Context, options ScrapeOptions) 
 }
 
 func (s *ScraperService) ScrapeQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*ScrapeQueueSnapshot, error) {
+	version := s.repo.ScrapeTask.Version()
 	tasks, total, err := s.repo.ScrapeTask.List(ctx, status, page, pageSize)
 	if err != nil {
 		return nil, err
@@ -353,6 +355,7 @@ func (s *ScraperService) ScrapeQueueSnapshot(ctx context.Context, status string,
 		return nil, err
 	}
 	snap := &ScrapeQueueSnapshot{
+		Version: version,
 		Counts: ScrapeQueueCounts{
 			Pending:  countsMap[model.ScrapeTaskPending],
 			Running:  countsMap[model.ScrapeTaskRunning],

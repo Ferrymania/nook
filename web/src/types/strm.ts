@@ -164,6 +164,7 @@ export interface StrmQueueCounts {
 }
 
 export interface StrmQueueSnapshot {
+  version: number
   counts: StrmQueueCounts
   tasks: StrmTask[]
   total: number // 当前过滤条件下任务总数
