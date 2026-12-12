@@ -106,6 +106,7 @@ type StrmService struct {
 	syncPathMu         sync.Mutex // 名称、输出目录冲突检查与配置写入串行执行
 	apiRateMu          sync.Mutex // 115 接口速率的保存与生效串行执行
 
+	cronChanged   chan struct{}
 	downloadQueue strmTaskQueue
 	uploadQueue   strmTaskQueue
 
@@ -191,6 +192,7 @@ func NewStrmService(cfg *config.Config, log *zap.Logger, repos *repository.Conta
 			},
 		},
 		stopCh:           make(chan struct{}),
+		cronChanged:      make(chan struct{}, 1),
 		downloadQueue:    newStrmTaskQueue("download"),
 		uploadQueue:      newStrmTaskQueue("upload"),
 		baseCtx:          context.Background(),
@@ -200,7 +202,7 @@ func NewStrmService(cfg *config.Config, log *zap.Logger, repos *repository.Conta
 	}
 }
 
-// Start 启动下载/上传队列 worker、定时同步巡检、115 token 刷新与队列清理。
+// Start 启动下载/上传队列 worker、定时同步调度、115 token 刷新与队列清理。
 func (s *StrmService) Start(ctx context.Context) {
 	// baseCtx 挂到服务生命周期 ctx 上（Start 由启动流程传入 stopCtx）：
 	// 此前硬编码 context.Background()，Stop() 关 stopCh 后 worker 会退出，
@@ -916,6 +918,7 @@ func (s *StrmService) CreateSyncPath(ctx context.Context, p *model.StrmSyncPath)
 	if err := s.repo.StrmSyncPath.Create(ctx, p); err != nil {
 		return nil, err
 	}
+	s.notifyCronChanged()
 	return p, nil
 }
 
@@ -953,6 +956,7 @@ func (s *StrmService) UpdateSyncPath(ctx context.Context, id string, p *model.St
 	if err := s.repo.StrmSyncPath.Update(ctx, p); err != nil {
 		return nil, err
 	}
+	s.notifyCronChanged()
 	return p, nil
 }
 
@@ -998,10 +1002,16 @@ func resolveSyncPathName(requested string, existing *model.StrmSyncPath, paths [
 
 // DeleteSyncPath 删除同步目录（运行中禁止删除）。
 func (s *StrmService) DeleteSyncPath(ctx context.Context, id string) error {
+	s.syncPathMu.Lock()
+	defer s.syncPathMu.Unlock()
 	if s.IsSyncRunning(id) {
 		return errors.New("该目录正在同步中，请先取消")
 	}
-	return s.repo.StrmSyncPath.Delete(ctx, id)
+	if err := s.repo.StrmSyncPath.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.notifyCronChanged()
+	return nil
 }
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────────

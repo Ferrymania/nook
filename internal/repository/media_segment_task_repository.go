@@ -11,10 +11,13 @@ import (
 	"github.com/Ferrymania/nook/internal/model"
 )
 
-type MediaSegmentTaskRepository struct{ db *gorm.DB }
+type MediaSegmentTaskRepository struct {
+	db *gorm.DB
+	queueChanges
+}
 
 func (r *MediaSegmentTaskRepository) Create(ctx context.Context, task *model.MediaSegmentTask) error {
-	return r.db.WithContext(ctx).Create(task).Error
+	return r.afterWrite(r.db.WithContext(ctx).Create(task))
 }
 
 func (r *MediaSegmentTaskRepository) FindByID(ctx context.Context, id string) (*model.MediaSegmentTask, error) {
@@ -36,18 +39,19 @@ func (r *MediaSegmentTaskRepository) Finish(ctx context.Context, task *model.Med
 	if result.RowsAffected != 1 {
 		return errors.New("片头片尾任务不存在或已结束")
 	}
-	return nil
+	return r.afterWrite(result)
 }
 
 // Queries have a bounded ten-second provider budget. A two-minute running row
 // therefore represents an interrupted process, not a task waiting for work.
 func (r *MediaSegmentTaskRepository) InterruptStale(ctx context.Context, before time.Time) error {
-	return r.db.WithContext(ctx).Model(&model.MediaSegmentTask{}).
+	return r.afterWrite(r.db.WithContext(ctx).Model(&model.MediaSegmentTask{}).
 		Where("status = ? AND started_at < ?", model.SegmentTaskRunning, before).
-		Updates(map[string]any{"status": model.SegmentTaskFailed, "error": "服务重启或查询中断，请重新查询；已有时间点保留", "finished_at": time.Now()}).Error
+		Updates(map[string]any{"status": model.SegmentTaskFailed, "error": "服务重启或查询中断，请重新查询；已有时间点保留", "finished_at": time.Now()}))
 }
 
 type SegmentQueueSnapshot struct {
+	Version  uint64                   `json:"version"`
 	Tasks    []model.MediaSegmentTask `json:"tasks"`
 	Counts   map[string]int64         `json:"counts"`
 	Total    int64                    `json:"total"`
@@ -70,7 +74,7 @@ func (r *MediaSegmentTaskRepository) List(ctx context.Context, status, search st
 		}
 		return q
 	}
-	out := &SegmentQueueSnapshot{Tasks: []model.MediaSegmentTask{}, Counts: map[string]int64{}, Page: page, PageSize: size}
+	out := &SegmentQueueSnapshot{Version: r.Version(), Tasks: []model.MediaSegmentTask{}, Counts: map[string]int64{}, Page: page, PageSize: size}
 	var counts []struct {
 		Status string
 		Count  int64
@@ -102,5 +106,5 @@ func (r *MediaSegmentTaskRepository) DeleteFinished(ctx context.Context, id stri
 		q = q.Where("id = ?", id)
 	}
 	result := q.Delete(&model.MediaSegmentTask{})
-	return result.RowsAffected, result.Error
+	return result.RowsAffected, r.afterWrite(result)
 }

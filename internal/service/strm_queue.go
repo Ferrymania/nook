@@ -585,6 +585,7 @@ type StrmQueueCounts struct {
 
 // StrmQueueSnapshot 队列快照（统计 + 任务明细，分页）。
 type StrmQueueSnapshot struct {
+	Version  uint64          `json:"version"`
 	Counts   StrmQueueCounts `json:"counts"`
 	Tasks    []strmTaskView  `json:"tasks"`
 	Total    int64           `json:"total"`     // 当前过滤条件下任务总数
@@ -614,6 +615,7 @@ type strmTaskView struct {
 // DownloadQueueSnapshot 下载队列快照（分页）。
 func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*StrmQueueSnapshot, error) {
 	page, pageSize = normalizeStrmTaskPage(page, pageSize)
+	version := s.repo.StrmDownload.Version()
 	tasks, total, err := s.repo.StrmDownload.List(ctx, status, page, pageSize)
 	if err != nil {
 		return nil, err
@@ -622,7 +624,7 @@ func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status string, 
 	if err != nil {
 		return nil, err
 	}
-	snap := &StrmQueueSnapshot{Counts: strmTaskCountsFrom(counts), Tasks: make([]strmTaskView, 0, len(tasks)), Total: total, Page: page, PageSize: pageSize}
+	snap := &StrmQueueSnapshot{Version: version, Counts: strmTaskCountsFrom(counts), Tasks: make([]strmTaskView, 0, len(tasks)), Total: total, Page: page, PageSize: pageSize}
 	for i := range tasks {
 		t := &tasks[i]
 		snap.Tasks = append(snap.Tasks, strmTaskView{
@@ -649,6 +651,7 @@ func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status string, 
 // UploadQueueSnapshot 上传队列快照（分页）。
 func (s *StrmService) UploadQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*StrmQueueSnapshot, error) {
 	page, pageSize = normalizeStrmTaskPage(page, pageSize)
+	version := s.repo.StrmUpload.Version()
 	tasks, total, err := s.repo.StrmUpload.List(ctx, status, page, pageSize)
 	if err != nil {
 		return nil, err
@@ -657,7 +660,7 @@ func (s *StrmService) UploadQueueSnapshot(ctx context.Context, status string, pa
 	if err != nil {
 		return nil, err
 	}
-	snap := &StrmQueueSnapshot{Counts: strmTaskCountsFrom(counts), Tasks: make([]strmTaskView, 0, len(tasks)), Total: total, Page: page, PageSize: pageSize}
+	snap := &StrmQueueSnapshot{Version: version, Counts: strmTaskCountsFrom(counts), Tasks: make([]strmTaskView, 0, len(tasks)), Total: total, Page: page, PageSize: pageSize}
 	for i := range tasks {
 		t := &tasks[i]
 		snap.Tasks = append(snap.Tasks, strmTaskView{

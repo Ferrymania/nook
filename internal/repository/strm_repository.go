@@ -212,10 +212,13 @@ func (r *StrmSyncRecordRepository) DeleteBySyncPathID(ctx context.Context, syncP
 // ─── StrmDownloadTask ──────────────────────────────────────────────────────────
 
 // StrmDownloadTaskRepository persists model.StrmDownloadTask.
-type StrmDownloadTaskRepository struct{ db *gorm.DB }
+type StrmDownloadTaskRepository struct {
+	db *gorm.DB
+	queueChanges
+}
 
 func (r *StrmDownloadTaskRepository) Create(ctx context.Context, t *model.StrmDownloadTask) error {
-	return r.db.WithContext(ctx).Create(t).Error
+	return r.afterWrite(r.db.WithContext(ctx).Create(t))
 }
 
 func (r *StrmDownloadTaskRepository) CreateInBatches(ctx context.Context, tasks []*model.StrmDownloadTask, batchSize int) error {
@@ -226,7 +229,7 @@ func (r *StrmDownloadTaskRepository) CreateInBatches(ctx context.Context, tasks 
 		batchSize = 100
 	}
 
-	return r.db.WithContext(ctx).CreateInBatches(tasks, batchSize).Error
+	return r.afterWrite(r.db.WithContext(ctx).CreateInBatches(tasks, batchSize))
 }
 
 func (r *StrmDownloadTaskRepository) FindByID(ctx context.Context, id string) (*model.StrmDownloadTask, error) {
@@ -311,11 +314,14 @@ func (r *StrmDownloadTaskRepository) ClaimPendingDownload(ctx context.Context, l
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(rows) > 0 {
+		r.NotifyChange()
+	}
 	return rows, next, nil
 }
 
 func (r *StrmDownloadTaskRepository) Update(ctx context.Context, t *model.StrmDownloadTask) error {
-	return r.db.WithContext(ctx).Model(&model.StrmDownloadTask{}).Where("id = ?", t.ID).Updates(map[string]any{
+	return r.afterWrite(r.db.WithContext(ctx).Model(&model.StrmDownloadTask{}).Where("id = ?", t.ID).Updates(map[string]any{
 		"status":      t.Status,
 		"error":       t.Error,
 		"retry_count": t.RetryCount,
@@ -323,7 +329,7 @@ func (r *StrmDownloadTaskRepository) Update(ctx context.Context, t *model.StrmDo
 		"started_at":  t.StartedAt,
 		"finished_at": t.FinishedAt,
 		"updated_at":  time.Now(),
-	}).Error
+	}))
 }
 
 // UpdateIfRunning 仅当任务在 DB 中仍为 running 时写入给定字段。
@@ -335,7 +341,7 @@ func (r *StrmDownloadTaskRepository) UpdateIfRunning(ctx context.Context, id str
 		res := r.db.WithContext(ctx).Model(&model.StrmDownloadTask{}).
 			Where("id = ? AND status = ?", id, model.StrmTaskRunning).Updates(updates)
 		ok = res.RowsAffected > 0
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return ok, err
 }
@@ -354,13 +360,13 @@ func (r *StrmDownloadTaskRepository) ResetRunningToPending(ctx context.Context) 
 				"started_at": nil,
 			})
 		n = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return n, err
 }
 
 func (r *StrmDownloadTaskRepository) Delete(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.StrmDownloadTask{}).Error
+	return r.afterWrite(r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.StrmDownloadTask{}))
 }
 
 // DeleteBatch 批量删除指定 ID 的下载任务。
@@ -372,7 +378,7 @@ func (r *StrmDownloadTaskRepository) DeleteBatch(ctx context.Context, ids []stri
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.StrmDownloadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -396,7 +402,7 @@ func (r *StrmDownloadTaskRepository) RetryBatch(ctx context.Context, ids []strin
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -418,7 +424,7 @@ func (r *StrmDownloadTaskRepository) CancelBatch(ctx context.Context, ids []stri
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -429,7 +435,7 @@ func (r *StrmDownloadTaskRepository) ClearDone(ctx context.Context) (int64, erro
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskDone).Delete(&model.StrmDownloadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -441,7 +447,7 @@ func (r *StrmDownloadTaskRepository) ClearFinished(ctx context.Context) (int64, 
 		res := r.db.WithContext(ctx).Unscoped().Where("status IN ?", []string{model.StrmTaskDone, model.StrmTaskFailed, model.StrmTaskCanceled}).
 			Delete(&model.StrmDownloadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -452,7 +458,7 @@ func (r *StrmDownloadTaskRepository) ClearCanceled(ctx context.Context) (int64, 
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskCanceled).Delete(&model.StrmDownloadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -463,7 +469,7 @@ func (r *StrmDownloadTaskRepository) ClearFailed(ctx context.Context) (int64, er
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskFailed).Delete(&model.StrmDownloadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -484,7 +490,7 @@ func (r *StrmDownloadTaskRepository) RetryAllFailed(ctx context.Context) (int64,
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -503,7 +509,7 @@ func (r *StrmDownloadTaskRepository) CancelPending(ctx context.Context) (int64, 
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -535,18 +541,21 @@ func (r *StrmDownloadTaskRepository) GetActiveLocalPathMap(ctx context.Context, 
 }
 
 func (r *StrmDownloadTaskRepository) DeleteFinishedOlderThan(ctx context.Context, before time.Time) error {
-	return r.db.WithContext(ctx).Unscoped().Where("status IN ? AND finished_at < ?",
+	return r.afterWrite(r.db.WithContext(ctx).Unscoped().Where("status IN ? AND finished_at < ?",
 		[]string{model.StrmTaskDone, model.StrmTaskFailed, model.StrmTaskCanceled}, before).
-		Delete(&model.StrmDownloadTask{}).Error
+		Delete(&model.StrmDownloadTask{}))
 }
 
 // ─── StrmUploadTask ────────────────────────────────────────────────────────────
 
 // StrmUploadTaskRepository persists model.StrmUploadTask.
-type StrmUploadTaskRepository struct{ db *gorm.DB }
+type StrmUploadTaskRepository struct {
+	db *gorm.DB
+	queueChanges
+}
 
 func (r *StrmUploadTaskRepository) Create(ctx context.Context, t *model.StrmUploadTask) error {
-	return r.db.WithContext(ctx).Create(t).Error
+	return r.afterWrite(r.db.WithContext(ctx).Create(t))
 }
 
 func (r *StrmUploadTaskRepository) CreateInBatches(ctx context.Context, tasks []*model.StrmUploadTask, batchSize int) error {
@@ -557,7 +566,7 @@ func (r *StrmUploadTaskRepository) CreateInBatches(ctx context.Context, tasks []
 		batchSize = 100
 	}
 
-	return r.db.WithContext(ctx).CreateInBatches(tasks, batchSize).Error
+	return r.afterWrite(r.db.WithContext(ctx).CreateInBatches(tasks, batchSize))
 }
 
 func (r *StrmUploadTaskRepository) FindByID(ctx context.Context, id string) (*model.StrmUploadTask, error) {
@@ -654,11 +663,14 @@ func (r *StrmUploadTaskRepository) ClaimPendingUpload(ctx context.Context, limit
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(rows) > 0 {
+		r.NotifyChange()
+	}
 	return rows, next, nil
 }
 
 func (r *StrmUploadTaskRepository) Update(ctx context.Context, t *model.StrmUploadTask) error {
-	return r.db.WithContext(ctx).Model(&model.StrmUploadTask{}).Where("id = ?", t.ID).Updates(map[string]any{
+	return r.afterWrite(r.db.WithContext(ctx).Model(&model.StrmUploadTask{}).Where("id = ?", t.ID).Updates(map[string]any{
 		"status":      t.Status,
 		"error":       t.Error,
 		"retry_count": t.RetryCount,
@@ -666,7 +678,7 @@ func (r *StrmUploadTaskRepository) Update(ctx context.Context, t *model.StrmUplo
 		"started_at":  t.StartedAt,
 		"finished_at": t.FinishedAt,
 		"updated_at":  time.Now(),
-	}).Error
+	}))
 }
 
 // UpdateIfRunning 仅当任务在 DB 中仍为 running 时写入给定字段。
@@ -677,7 +689,7 @@ func (r *StrmUploadTaskRepository) UpdateIfRunning(ctx context.Context, id strin
 		res := r.db.WithContext(ctx).Model(&model.StrmUploadTask{}).
 			Where("id = ? AND status = ?", id, model.StrmTaskRunning).Updates(updates)
 		ok = res.RowsAffected > 0
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return ok, err
 }
@@ -694,13 +706,13 @@ func (r *StrmUploadTaskRepository) ResetRunningToPending(ctx context.Context) (i
 				"started_at": nil,
 			})
 		n = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return n, err
 }
 
 func (r *StrmUploadTaskRepository) Delete(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.StrmUploadTask{}).Error
+	return r.afterWrite(r.db.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.StrmUploadTask{}))
 }
 
 // DeleteBatch 批量删除指定 ID 的上传任务。
@@ -712,7 +724,7 @@ func (r *StrmUploadTaskRepository) DeleteBatch(ctx context.Context, ids []string
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.StrmUploadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -736,7 +748,7 @@ func (r *StrmUploadTaskRepository) RetryBatch(ctx context.Context, ids []string)
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -758,7 +770,7 @@ func (r *StrmUploadTaskRepository) CancelBatch(ctx context.Context, ids []string
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -769,7 +781,7 @@ func (r *StrmUploadTaskRepository) ClearDone(ctx context.Context) (int64, error)
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskDone).Delete(&model.StrmUploadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -781,7 +793,7 @@ func (r *StrmUploadTaskRepository) ClearFinished(ctx context.Context) (int64, er
 		res := r.db.WithContext(ctx).Unscoped().Where("status IN ?", []string{model.StrmTaskDone, model.StrmTaskFailed, model.StrmTaskCanceled}).
 			Delete(&model.StrmUploadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -792,7 +804,7 @@ func (r *StrmUploadTaskRepository) ClearCanceled(ctx context.Context) (int64, er
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskCanceled).Delete(&model.StrmUploadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -803,7 +815,7 @@ func (r *StrmUploadTaskRepository) ClearFailed(ctx context.Context) (int64, erro
 	err := func() error {
 		res := r.db.WithContext(ctx).Unscoped().Where("status = ?", model.StrmTaskFailed).Delete(&model.StrmUploadTask{})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -824,7 +836,7 @@ func (r *StrmUploadTaskRepository) RetryAllFailed(ctx context.Context) (int64, e
 				"updated_at":  time.Now(),
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -843,7 +855,7 @@ func (r *StrmUploadTaskRepository) CancelPending(ctx context.Context) (int64, er
 				"updated_at":  now,
 			})
 		count = res.RowsAffected
-		return res.Error
+		return r.afterWrite(res)
 	}()
 	return count, err
 }
@@ -903,9 +915,9 @@ func (r *StrmUploadTaskRepository) GetRecentDoneUploadSizeMap(ctx context.Contex
 }
 
 func (r *StrmUploadTaskRepository) DeleteFinishedOlderThan(ctx context.Context, before time.Time) error {
-	return r.db.WithContext(ctx).Unscoped().Where("status IN ? AND finished_at < ?",
+	return r.afterWrite(r.db.WithContext(ctx).Unscoped().Where("status IN ? AND finished_at < ?",
 		[]string{model.StrmTaskDone, model.StrmTaskFailed, model.StrmTaskCanceled}, before).
-		Delete(&model.StrmUploadTask{}).Error
+		Delete(&model.StrmUploadTask{}))
 }
 
 // ─── StrmDirCache ─────────────────────────────────────────────────────────────

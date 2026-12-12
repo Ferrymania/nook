@@ -21,6 +21,7 @@ export interface SegmentTask {
   finished_at?: string
 }
 export interface SegmentQueueSnapshot {
+  version: number
   tasks: SegmentTask[]
   counts: SegmentTaskCounts
   total: number

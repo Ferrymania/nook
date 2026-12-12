@@ -315,6 +315,7 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 	if input.PreviewToken == "" {
 		return nil, pathChangeError("请先检查新目录，再确认保存")
 	}
+	var queueChanged bool
 	err := s.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Also protect against other processes writing the index between the
 		// final plan and commit. Lock only during confirmation, never preview.
@@ -345,6 +346,11 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 				return pathChangeError("原目录中有正在刮削的媒体，请等待完成后重新检查")
 			}
 			if input.ChangeMode == LibraryPathReplace {
+				result := tx.Unscoped().Where("media_id IN ?", batch).Delete(&model.ScrapeTask{})
+				if result.Error != nil {
+					return fmt.Errorf("清理旧媒体索引失败: %w", result.Error)
+				}
+				queueChanged = queueChanged || result.RowsAffected > 0
 				if err := deleteReplacedLibraryMedia(tx, batch); err != nil {
 					return err
 				}
@@ -358,9 +364,11 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 				}).Error; err != nil {
 					return err
 				}
-				if err := tx.Model(&model.ScrapeTask{}).Where("media_id = ?", move.Media.ID).Update("media_path", move.Path).Error; err != nil {
-					return err
+				result := tx.Model(&model.ScrapeTask{}).Where("media_id = ?", move.Media.ID).Update("media_path", move.Path)
+				if result.Error != nil {
+					return result.Error
 				}
+				queueChanged = queueChanged || result.RowsAffected > 0
 				// Rebind the existing technical cache to the validated file.
 				m := move.Media
 				m.Path = move.Path
@@ -391,6 +399,9 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 	if err != nil {
 		return nil, err
 	}
+	if queueChanged {
+		s.repo.ScrapeTask.NotifyChange()
+	}
 	s.invalidateMediaCache(ctx)
 	return s.repo.Library.FindRootByID(ctx, libraryID, rootID)
 }
@@ -399,7 +410,7 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 // or any filesystem mutation as part of changing a source directory.
 func deleteReplacedLibraryMedia(tx *gorm.DB, ids []string) error {
 	for _, entity := range []any{&model.PlaybackHistory{}, &model.Favorite{}, &model.PlaylistItem{},
-		&model.MediaSegment{}, &model.MediaSegmentFetch{}, &model.MediaProbe{}, &model.ScrapeTask{}} {
+		&model.MediaSegment{}, &model.MediaSegmentFetch{}, &model.MediaProbe{}} {
 		if err := tx.Unscoped().Where("media_id IN ?", ids).Delete(entity).Error; err != nil {
 			return fmt.Errorf("清理旧媒体索引失败: %w", err)
 		}

@@ -7,7 +7,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -55,6 +54,28 @@ func wsHandler(svc *service.Container) gin.HandlerFunc {
 		sub := svc.WSHub.Subscribe(id, nil)
 		defer svc.WSHub.Unsubscribe(id)
 
+		// Send versions only to administrators. Browser WebSockets do not expose
+		// protocol ping frames, so send a JSON event alongside each heartbeat.
+		admin := middleware.IsAdmin(c)
+		write := func(ev service.Event) error {
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			return conn.WriteJSON(ev)
+		}
+		sendVersions := func() error {
+			if !admin {
+				return nil
+			}
+			return write(service.Event{Topic: service.QueueVersionsTopic, Payload: gin.H{
+				"scraper":  svc.Repo.ScrapeTask.Version(),
+				"segment":  svc.Repo.SegmentTask.Version(),
+				"download": svc.Repo.StrmDownload.Version(),
+				"upload":   svc.Repo.StrmUpload.Version(),
+			}})
+		}
+		if err := sendVersions(); err != nil {
+			return
+		}
+
 		// Reader: accept ping + subscription updates.
 		go func() {
 			for {
@@ -74,9 +95,16 @@ func wsHandler(svc *service.Container) gin.HandlerFunc {
 				if !ok {
 					return
 				}
-				data, _ := json.Marshal(ev)
-				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+				if ev.Topic == service.QueueVersionsTopic {
+					if err := sendVersions(); err != nil {
+						return
+					}
+					continue
+				}
+				if ev.Topic == "scraper_queue" && !admin {
+					continue
+				}
+				if err := write(ev); err != nil {
 					return
 				}
 			case <-ticker.C:
@@ -84,6 +112,9 @@ func wsHandler(svc *service.Container) gin.HandlerFunc {
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				if err == nil && (user == nil || !matchesSessionVersion(c, user)) {
 					_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(wsSessionRevoked, "Session revoked"))
+					return
+				}
+				if err := sendVersions(); err != nil {
 					return
 				}
 				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
