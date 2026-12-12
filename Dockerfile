@@ -4,7 +4,7 @@
 #
 # Stage 1 (frontend) :  Node 24.22.1 LTS -> static SPA bundle
 # Stage 2 (backend)  :  Go 1.26  -> single static binary (CGO_ENABLED=0)
-# Stage 3 (runtime)  :  Alpine 3.23 -> ffmpeg + tzdata + non-root user
+# Stage 3 (runtime)  :  Alpine 3.25 -> ffmpeg + tzdata + non-root user
 #
 # Build:
 #   docker buildx build --platform linux/amd64,linux/arm64 \
@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o nook ./cmd/server
 
 # ---- Stage 3: runtime ------------------------------------------------------
-FROM alpine:3.23
+FROM alpine:3.25
 ARG WITH_VAAPI=false
 # Default runtime keeps only the packages needed by normal deployments.
 # VAAPI/mesa drivers pull a large graphics dependency tree, so they are opt-in
