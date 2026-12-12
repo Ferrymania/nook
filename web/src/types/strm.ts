@@ -73,6 +73,7 @@ export interface StrmSyncPath {
   download_meta: boolean
   upload_meta: boolean
   delete_dir: boolean
+  delete_orphan_nfo: boolean
   keep_ext: boolean
   cron: string
   enable_cron: boolean
@@ -102,6 +103,7 @@ export interface StrmSyncPathInput {
   download_meta?: boolean
   upload_meta?: boolean
   delete_dir?: boolean
+  delete_orphan_nfo?: boolean
   keep_ext?: boolean
   cron?: string
   enable_cron?: boolean
