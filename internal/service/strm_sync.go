@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,6 +97,11 @@ func (s *StrmService) startSync(ctx context.Context, pathID string, completed ch
 	if err != nil || p == nil {
 		return errNotFoundOr(err, "同步目录不存在")
 	}
+	return s.startSyncPath(ctx, p, completed, syncType...)
+}
+
+func (s *StrmService) startSyncPath(ctx context.Context, p *model.StrmSyncPath, completed chan<- model.StrmSyncRecord, syncType ...string) error {
+	pathID := p.ID
 	if !p.Enabled {
 		return errors.New("同步目录已禁用")
 	}
@@ -2112,119 +2116,4 @@ func (st *strmSyncState) updateSyncMessage(msg string) {
 	st.mu.Unlock()
 	_ = st.s.repo.StrmSyncRecord.Update(st.ctx, &rec)
 	_ = st.s.repo.StrmSyncPath.Update(st.ctx, &p)
-}
-
-// ─── 定时同步巡检 ──────────────────────────────────────────────────────────────
-
-func (s *StrmService) cronLoop(ctx context.Context) {
-	ticker := time.NewTicker(60 * time.Second)
-	defer ticker.Stop()
-	// 记录上次检查到的分钟：一轮循环若被慢操作拖过 60s（远端 List 慢、
-	// 串行 StartSync、DB 忙），ticker 会丢掉中间的 tick，命中排程的分钟
-	// 若只按"当前分钟相等"判定就会被静默跳过。逐分钟回放补触。
-	last := time.Now().Truncate(time.Minute)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.stopCh:
-			return
-		case now := <-ticker.C:
-			now = now.Truncate(time.Minute)
-			paths, err := s.repo.StrmSyncPath.List(ctx)
-			if err != nil {
-				last = now
-				continue
-			}
-			due := make([]time.Time, 0, 2)
-			for m := last.Add(time.Minute); !m.After(now); m = m.Add(time.Minute) {
-				due = append(due, m)
-			}
-			last = now
-			if len(due) == 0 {
-				continue
-			}
-			for i := range paths {
-				p := &paths[i]
-				if !p.Enabled || !p.EnableCron || strings.TrimSpace(p.Cron) == "" {
-					continue
-				}
-				matched := false
-				for _, m := range due {
-					if cronMatches(p.Cron, m) {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
-				s.mu.Lock()
-				_, running := s.running[p.ID]
-				s.mu.Unlock()
-				if running {
-					continue
-				}
-				s.log.Info("strm cron triggered sync", zap.String("path_id", p.ID), zap.String("cron", p.Cron))
-				if err := s.StartSync(ctx, p.ID); err != nil {
-					s.log.Warn("strm cron sync start failed", zap.String("path_id", p.ID), zap.Error(err))
-				}
-			}
-		}
-	}
-}
-
-// cronMatches 匹配 5 段 cron 表达式（分 时 日 月 周）。支持 * ? /n a-b a,b 组合。
-func cronMatches(expr string, t time.Time) bool {
-	fields := strings.Fields(strings.TrimSpace(expr))
-	if len(fields) != 5 {
-		return false
-	}
-	now := []int{t.Minute(), t.Hour(), t.Day(), int(t.Month()), int(t.Weekday())}
-	if now[4] == 0 {
-		now[4] = 7 // 周日常量统一为 7
-	}
-	for i, field := range fields {
-		if !cronFieldMatches(field, now[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// cronFieldMatches 匹配单个 cron 字段。
-func cronFieldMatches(field string, value int) bool {
-	if field == "*" || field == "?" {
-		return true
-	}
-	for _, item := range strings.Split(field, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		if strings.HasPrefix(item, "*/") {
-			step, err := strconv.Atoi(strings.TrimPrefix(item, "*/"))
-			if err != nil || step <= 0 {
-				continue
-			}
-			if value%step == 0 {
-				return true
-			}
-			continue
-		}
-		if strings.Contains(item, "-") {
-			bounds := strings.SplitN(item, "-", 2)
-			lo, errLo := strconv.Atoi(strings.TrimSpace(bounds[0]))
-			hi, errHi := strconv.Atoi(strings.TrimSpace(bounds[1]))
-			if errLo == nil && errHi == nil && lo <= hi && value >= lo && value <= hi {
-				return true
-			}
-			continue
-		}
-		n, err := strconv.Atoi(item)
-		if err == nil && n == value {
-			return true
-		}
-	}
-	return false
 }
