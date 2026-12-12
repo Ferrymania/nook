@@ -95,11 +95,11 @@ func (f *telegramMediaFixture) baseline(t *testing.T) {
 
 func (f *telegramMediaFixture) step(t *testing.T, now time.Time) bool {
 	t.Helper()
-	advanced, err := f.bot.processMediaNotification(t.Context(), now)
+	step, err := f.bot.processMediaNotification(t.Context(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return advanced
+	return step == mediaAdvanced
 }
 
 func TestTelegramMediaOnlyNewRowsAndDurableCursor(t *testing.T) {
@@ -198,10 +198,10 @@ func TestTelegramMediaSendFailureKeepsCheckpoint(t *testing.T) {
 	f.baseline(t)
 	f.add(t, "retry", "matched", f.now.Add(-time.Minute))
 	f.setTextStatus(http.StatusTooManyRequests)
-	advanced, err := f.bot.processMediaNotification(t.Context(), f.now)
+	step, err := f.bot.processMediaNotification(t.Context(), f.now)
 	var apiErr *telegramAPIError
-	if advanced || !errors.As(err, &apiErr) || apiErr.RetryAfter != 120 {
-		t.Fatalf("send failure=%v %v", advanced, err)
+	if step == mediaAdvanced || !errors.As(err, &apiErr) || apiErr.RetryAfter != 120 {
+		t.Fatalf("send failure=%v %v", step, err)
 	}
 	f.setTextStatus(0)
 	if !f.step(t, f.now) || len(f.snapshot()) != 2 {
@@ -234,14 +234,14 @@ func TestTelegramMediaPhotoAndTextFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.setPhotoStatus(photoStatus)
-			advanced, err := f.bot.processMediaNotification(t.Context(), f.now)
+			step, err := f.bot.processMediaNotification(t.Context(), f.now)
 			if photoStatus == 429 || photoStatus == 503 {
-				if advanced || err == nil || len(f.snapshot()) != 1 {
+				if step == mediaAdvanced || err == nil || len(f.snapshot()) != 1 {
 					t.Fatalf("throttling bypassed: %+v %v", f.snapshot(), err)
 				}
 				return
 			}
-			if !advanced || err != nil || len(f.snapshot()) == 0 || f.snapshot()[0].Method != "sendPhoto" {
+			if step != mediaAdvanced || err != nil || len(f.snapshot()) == 0 || f.snapshot()[0].Method != "sendPhoto" {
 				t.Fatalf("photo=%+v %v", f.snapshot(), err)
 			}
 			if !strings.Contains(f.snapshot()[0].Payload["caption"].(string), "主演：演员甲") {
@@ -269,8 +269,8 @@ func TestTelegramMediaRecipientChangeDuringPreparationDoesNotSend(t *testing.T) 
 		}
 		return nil
 	})
-	advanced, err := f.bot.processMediaNotification(t.Context(), f.now)
-	if advanced || err == nil || len(f.snapshot()) != 0 {
+	step, err := f.bot.processMediaNotification(t.Context(), f.now)
+	if step == mediaAdvanced || err == nil || len(f.snapshot()) != 0 {
 		t.Fatalf("sent to revoked recipient: %+v %v", f.snapshot(), err)
 	}
 }
@@ -430,7 +430,7 @@ func TestTelegramMediaGroupFailureDoesNotAcknowledgeEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.setTextStatus(http.StatusTooManyRequests)
-	if advanced, err := f.bot.processMediaNotification(t.Context(), f.now); advanced || err == nil {
+	if step, err := f.bot.processMediaNotification(t.Context(), f.now); step == mediaAdvanced || err == nil {
 		t.Fatal("failed group advanced progress")
 	}
 	after, err := f.bot.repo.Setting.Get(t.Context(), telegramMediaCursorKey)

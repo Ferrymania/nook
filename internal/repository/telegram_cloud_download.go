@@ -43,17 +43,44 @@ func (r *TelegramCloudDownloadRepository) UpdateReport(ctx context.Context, task
 		Where("id = ? AND updated_at = ?", task.ID, task.UpdatedAt).Updates(fields).Error
 }
 
-func (r *TelegramCloudDownloadRepository) Due(ctx context.Context, botKey string, chatID int64, now time.Time) ([]model.TelegramCloudDownload, error) {
-	var tasks []model.TelegramCloudDownload
+func (r *TelegramCloudDownloadRepository) pending(ctx context.Context, botKey string, chatID int64) *gorm.DB {
 	active := []string{model.CloudDownloadQueued, model.CloudDownloadSubmitting, model.CloudDownloadTracking}
 	terminal := []string{model.CloudDownloadDone, model.CloudDownloadFailed}
-	err := r.db.WithContext(ctx).Where("bot_key = ? AND chat_id = ? AND check_after <= ?", botKey, chatID, now).
-		Where("(status IN ? OR (status IN ? AND reported = false))", active, terminal).
+	return r.db.WithContext(ctx).Model(&model.TelegramCloudDownload{}).
+		Where("bot_key = ? AND chat_id = ?", botKey, chatID).
+		Where("(status IN ? OR (status IN ? AND reported = false))", active, terminal)
+}
+
+func (r *TelegramCloudDownloadRepository) Due(ctx context.Context, botKey string, chatID int64, now time.Time) ([]model.TelegramCloudDownload, error) {
+	var tasks []model.TelegramCloudDownload
+	err := r.pending(ctx, botKey, chatID).Where("check_after <= ?", now).
 		Order("check_after, id").Limit(20).Find(&tasks).Error
 	return tasks, err
 }
 
+// NextWake includes unreported results and abandoned drafts, even after a restart.
+// Draft cleanup, unlike task execution, also covers previous bots and recipients.
+func (r *TelegramCloudDownloadRepository) NextWake(ctx context.Context, botKey string, chatID int64, draftLifetime time.Duration) (time.Time, error) {
+	var times struct{ Pending, Draft *time.Time }
+	pending := r.pending(ctx, botKey, chatID).Select("MIN(check_after)")
+	draft := r.db.WithContext(ctx).Model(&model.TelegramCloudDownload{}).
+		Where("status = ?", model.CloudDownloadDraft).Select("MIN(created_at)")
+	if err := r.db.WithContext(ctx).Raw("SELECT (?) AS pending, (?) AS draft", pending, draft).Scan(&times).Error; err != nil {
+		return time.Time{}, err
+	}
+	if times.Draft != nil {
+		expiry := times.Draft.Add(draftLifetime)
+		if times.Pending == nil || expiry.Before(*times.Pending) {
+			return expiry, nil
+		}
+	}
+	if times.Pending != nil {
+		return *times.Pending, nil
+	}
+	return time.Time{}, nil
+}
+
 func (r *TelegramCloudDownloadRepository) DeleteExpiredDrafts(ctx context.Context, before time.Time) error {
-	return r.db.WithContext(ctx).Unscoped().Where("status = ? AND created_at < ?", model.CloudDownloadDraft, before).
+	return r.db.WithContext(ctx).Unscoped().Where("status = ? AND created_at <= ?", model.CloudDownloadDraft, before).
 		Delete(&model.TelegramCloudDownload{}).Error
 }

@@ -37,8 +37,6 @@ const (
 	telegramPollTimeout = 30
 	// telegramPollBackoff 是长轮询失败后的重试间隔，避免打爆 API。
 	telegramPollBackoff = 5 * time.Second
-	// telegramDisabledCheckInterval 是禁用状态下检查配置变化的间隔。
-	telegramDisabledCheckInterval = 10 * time.Second
 )
 
 // TelegramService 提供管理员站点状态、运维通知与同步控制。
@@ -48,6 +46,11 @@ type TelegramService struct {
 	repo *repository.Container
 
 	mu sync.Mutex
+	// A settings save interrupts the current getUpdates and wakes both workers.
+	settingsChanged chan struct{}
+	pollCancel      context.CancelFunc
+	mediaWake       chan struct{}
+	mediaCursorMu   sync.Mutex
 
 	// apiBase 允许测试指向本地假服务；生产固定为 Telegram 官方地址。
 	apiBase string
@@ -78,6 +81,8 @@ func NewTelegramService(log *zap.Logger, repo *repository.Container) *TelegramSe
 		client:     &http.Client{Timeout: telegramAPITimeout},
 		pollClient: &http.Client{Timeout: telegramPollClientTimeout},
 
+		settingsChanged:   make(chan struct{}),
+		mediaWake:         make(chan struct{}, 1),
 		cloudDownloadWake: make(chan struct{}, 1),
 	}
 }
@@ -104,10 +109,77 @@ type telegramConfig struct {
 }
 
 func (s *TelegramService) config(ctx context.Context) telegramConfig {
-	return telegramConfig{
-		Enabled:  s.enabled(ctx),
-		BotToken: s.setting(ctx, SettingTelegramBotToken),
-		AdminID:  s.setting(ctx, SettingTelegramAdminChatID),
+	cfg, _ := s.loadConfig(ctx)
+	return cfg
+}
+
+// Read one consistent snapshot. A failed read must not park a worker forever.
+func (s *TelegramService) loadConfig(ctx context.Context) (telegramConfig, error) {
+	if s == nil || s.repo == nil || s.repo.DB == nil {
+		return telegramConfig{}, errors.New("telegram service unavailable")
+	}
+	var rows []model.Setting
+	keys := []string{SettingTelegramEnabled, SettingTelegramBotToken, SettingTelegramAdminChatID}
+	if err := s.repo.DB.WithContext(ctx).Where("key IN ?", keys).Find(&rows).Error; err != nil {
+		return telegramConfig{}, err
+	}
+	var cfg telegramConfig
+	for _, row := range rows {
+		value := strings.TrimSpace(row.Value)
+		switch row.Key {
+		case SettingTelegramEnabled:
+			cfg.Enabled = parseBoolSetting(value, false)
+		case SettingTelegramBotToken:
+			cfg.BotToken = value
+		case SettingTelegramAdminChatID:
+			cfg.AdminID = value
+		}
+	}
+	return cfg, nil
+}
+
+// ReloadSettings runs after the settings transaction commits. Establish the new
+// recipient's baseline before returning, even for a quick disable/enable cycle.
+func (s *TelegramService) ReloadSettings(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	close(s.settingsChanged)
+	s.settingsChanged = make(chan struct{})
+	if s.pollCancel != nil {
+		s.pollCancel()
+	}
+	s.mu.Unlock()
+	if err := s.initializeMediaNotifications(ctx); err != nil {
+		s.warn("telegram media notification baseline failed", "admin", err)
+	}
+}
+
+// Subscribe before querying so a save racing with an empty result is not lost.
+func (s *TelegramService) settingsSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settingsChanged
+}
+
+func signalTelegramWorker(wake chan struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default: // A single pending wake covers the whole queue.
+	}
+}
+
+func waitTelegramWorker(ctx context.Context, changed, wake <-chan struct{}, deadline time.Time) {
+	var timer <-chan time.Time
+	if !deadline.IsZero() {
+		timer = time.After(time.Until(deadline))
+	}
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	case <-wake:
+	case <-timer:
 	}
 }
 
@@ -271,74 +343,85 @@ func MaskSecret(value string) string {
 }
 
 // pollLoop 长轮询 Bot 更新，并按配置自动注册管理员命令菜单。
-// 当 Telegram 未启用或 Token 未配置时，休眠后继续循环以便配置变更后自动激活。
+// 禁用时只等待配置变更。已开始的同步任务仍使用服务生命周期。
 func (s *TelegramService) pollLoop(ctx context.Context) {
 	startedAt := time.Now().Unix()
 	var previousToken, menuToken, menuAdmin string
 	var nextMenuAttempt time.Time
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+	for ctx.Err() == nil {
+		pollCtx, cancel := context.WithCancel(ctx)
+		s.mu.Lock()
+		s.pollCancel = cancel
+		s.mu.Unlock()
+		cfg, err := s.loadConfig(pollCtx)
+		if err != nil {
+			if pollCtx.Err() == nil {
+				s.warn("load telegram settings failed", "bot", err)
+				sleepCtx(pollCtx, telegramPollBackoff)
+			}
+			cancel()
+			continue
 		}
-
-		cfg := s.config(ctx)
 		if !cfg.Enabled || cfg.BotToken == "" {
 			previousToken = ""
-			if !sleepCtx(ctx, telegramDisabledCheckInterval) {
-				return
-			}
-			continue
+			<-pollCtx.Done()
 		}
-		if cfg.BotToken != previousToken {
-			// Establish a fresh watermark before registering menus: do not
-			// replay commands or button presses queued before startup/token change.
-			if err := s.initializePolling(ctx, cfg.BotToken); err != nil {
-				s.warn("telegram poll initialization failed", "bot", err)
-				if !sleepCtx(ctx, telegramPollBackoff) {
-					return
+		for pollCtx.Err() == nil {
+			if cfg.BotToken != previousToken {
+				// Establish a fresh watermark before registering menus: do not
+				// replay commands or button presses queued before startup/token change.
+				if err := s.initializePolling(pollCtx, cfg.BotToken); err != nil {
+					if pollCtx.Err() != nil {
+						break
+					}
+					s.warn("telegram poll initialization failed", "bot", err)
+					sleepCtx(pollCtx, telegramPollBackoff)
+					continue
 				}
+				previousToken = cfg.BotToken
+				startedAt = time.Now().Unix()
+			}
+			if (cfg.BotToken != menuToken || cfg.AdminID != menuAdmin) && time.Now().After(nextMenuAttempt) {
+				if err := s.registerAdminCommands(pollCtx, cfg, menuToken, menuAdmin); err != nil {
+					if pollCtx.Err() != nil {
+						break
+					}
+					s.warn("telegram command menu registration failed", "admin", err)
+					nextMenuAttempt = time.Now().Add(time.Minute)
+				} else {
+					menuToken, menuAdmin = cfg.BotToken, cfg.AdminID
+					nextMenuAttempt = time.Time{}
+				}
+			}
+			updates, err := s.fetchUpdates(pollCtx, cfg.BotToken)
+			if err != nil {
+				if s.log != nil && pollCtx.Err() == nil {
+					s.log.Warn("telegram getUpdates failed", zap.Error(err))
+				}
+				sleepCtx(pollCtx, telegramPollBackoff)
 				continue
 			}
-			previousToken = cfg.BotToken
-			startedAt = time.Now().Unix()
-		}
-		if (cfg.BotToken != menuToken || cfg.AdminID != menuAdmin) && time.Now().After(nextMenuAttempt) {
-			if err := s.registerAdminCommands(ctx, cfg, menuToken, menuAdmin); err != nil {
-				s.warn("telegram command menu registration failed", "admin", err)
-				nextMenuAttempt = time.Now().Add(time.Minute)
-			} else {
-				menuToken, menuAdmin = cfg.BotToken, cfg.AdminID
-				nextMenuAttempt = time.Time{}
+			for _, u := range updates {
+				if pollCtx.Err() != nil {
+					break
+				}
+				s.mu.Lock()
+				duplicate := u.UpdateID < s.lastUpdateID
+				if !duplicate {
+					s.lastUpdateID = u.UpdateID + 1
+				}
+				s.mu.Unlock()
+				if duplicate {
+					continue
+				}
+				// Commands sent while Nook was stopped must not start old sync jobs.
+				if u.Message != nil && u.Message.Date > 0 && u.Message.Date < startedAt && isTelegramControlCommand(u.Message.Text) {
+					continue
+				}
+				s.handleUpdate(ctx, cfg.BotToken, u)
 			}
 		}
-		updates, err := s.fetchUpdates(ctx, cfg.BotToken)
-		if err != nil {
-			if s.log != nil && ctx.Err() == nil {
-				s.log.Warn("telegram getUpdates failed", zap.Error(err))
-			}
-			if !sleepCtx(ctx, telegramPollBackoff) {
-				return
-			}
-			continue
-		}
-		for _, u := range updates {
-			s.mu.Lock()
-			duplicate := u.UpdateID < s.lastUpdateID
-			if !duplicate {
-				s.lastUpdateID = u.UpdateID + 1
-			}
-			s.mu.Unlock()
-			if duplicate {
-				continue
-			}
-			// Commands sent while Nook was stopped must not start old sync jobs.
-			if u.Message != nil && u.Message.Date > 0 && u.Message.Date < startedAt && isTelegramControlCommand(u.Message.Text) {
-				continue
-			}
-			s.handleUpdate(ctx, cfg.BotToken, u)
-		}
+		cancel()
 	}
 }
 
@@ -456,14 +539,12 @@ func (s *TelegramService) handleUpdate(ctx context.Context, token string, u tele
 	}
 }
 
-// sleepCtx 等待指定时长，ctx 结束则提前返回 false。
-func sleepCtx(ctx context.Context, d time.Duration) bool {
+// sleepCtx 等待指定时长，ctx 结束则提前返回。
+func sleepCtx(ctx context.Context, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return false
 	case <-timer.C:
-		return true
 	}
 }
