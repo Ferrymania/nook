@@ -60,7 +60,7 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
     setKickingAll(true)
     try {
       await devicesAPI.kickAllForUser(user.id)
-      toast.success(`已下线 ${user.username} 的全部播放器客户端`)
+      toast.success(`已下线 ${user.username} 的全部设备`)
       await load(user.id)
     } catch {
       toast.error('操作失败')
@@ -150,7 +150,7 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
                       {device.last_seen_at && <span>最近活跃 {formatTime(device.last_seen_at)}</span>}
                     </div>
                   </div>
-                  {!device.browser && (
+                  {!device.kicked && (
                     <button
                       type="button"
                       onClick={() => void kick(device)}
@@ -177,12 +177,12 @@ export function AdminUserDevicesDialog({ user, isOpen, onClose }: AdminUserDevic
           </button>
           <button
             type="button"
-            disabled={kickingAll || !devices.some((device) => !device.browser)}
+            disabled={kickingAll || !devices.some((device) => !device.kicked)}
             onClick={() => void kickAll()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-500 transition-colors hover:bg-rose-50 disabled:opacity-40"
           >
             {kickingAll ? <Loader2 size={13} className="animate-spin" /> : <LogOut size={13} />}
-            全部客户端下线
+            全部设备下线
           </button>
         </div>
       </div>

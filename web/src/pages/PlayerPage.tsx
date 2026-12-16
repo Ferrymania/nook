@@ -87,14 +87,16 @@ function normalizePlayerVolume(value: unknown): number {
   return Math.min(1, Math.max(0, parsed))
 }
 
+function newPlayerID(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
 function newPlaybackProgressSession(mediaId: string): PlaybackProgressSession {
-  const randomID =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
   return {
     mediaId,
-    id: `${mediaId}:${randomID}`,
+    id: `${mediaId}:${newPlayerID()}`,
     startedAtMs: Date.now(),
     sequence: 0,
   }
@@ -106,6 +108,9 @@ export function PlayerPage() {
   const location = useLocation()
   const customPlaylistId = new URLSearchParams(location.search).get('playlist') || ''
 
+  // Keep the same player across seeks, quality changes and episode switches.
+  const [playerId] = useState(newPlayerID)
+  const withPlayer = useCallback((url: string) => `${url}&player_id=${encodeURIComponent(playerId)}`, [playerId])
   const ref = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const lastSentRef = useRef(0)
@@ -735,7 +740,7 @@ export function PlayerPage() {
     if (!id) return
     let cancelled = false
     mediaAPI
-      .get(id)
+      .get(id, playerId)
       .then((m) => {
         if (cancelled) return
         setMedia(m)
@@ -760,12 +765,13 @@ export function PlayerPage() {
       .catch((err: unknown) => {
         if (cancelled) return
         // 404 / 无权限等：给出可见错误提示，避免永久「加载中」
+        setMedia(null)
         setLoadError(`无法加载该媒体：${apiErrorMessage(err)}`)
       })
     return () => {
       cancelled = true
     }
-  }, [id, directOnly])
+  }, [id, directOnly, playerId])
 
   // VR 全景素材识别：只在用户没手动改过开关时自动进入 VR 模式。
   // 识别完全基于文件名/路径关键词与画幅比例，误判时点一下 VR 按钮即可退出。
@@ -1291,10 +1297,11 @@ export function PlayerPage() {
         teardownHls()
         return
       }
-      const url =
+      const url = withPlayer(
         hlsSource === 'cloud'
           ? cloudHlsURL(mediaId, selectedQuality)
-          : hlsURL(mediaId, hlsStartSec, activeBurnedSubtitleStream, selectedQuality)
+          : hlsURL(mediaId, hlsStartSec, activeBurnedSubtitleStream, selectedQuality),
+      )
       void import('hls.js').then(({ default: HlsCtor }) => {
         if (cancelled || !ref.current) return
         if (HlsCtor.isSupported()) {
@@ -1339,6 +1346,18 @@ export function PlayerPage() {
               .catch(() => undefined)
           })
           hls.on(HlsCtor.Events.ERROR, (_, data) => {
+            if (data.response?.code === 429 && typeof data.response.data === 'string') {
+              try {
+                const failure = JSON.parse(data.response.data)
+                if (failure.code === 'playback_limit') {
+                  hls.stopLoad()
+                  showPlayFailure(failure.message)
+                  return
+                }
+              } catch {
+                // Other 429s use normal HLS recovery.
+              }
+            }
             if (data.fatal) {
               if (hlsSource === 'cloud') {
                 const position = ref.current?.currentTime || 0
@@ -1393,7 +1412,7 @@ export function PlayerPage() {
     } else {
       // VR 全景需要浏览器能读帧：STRM/网盘直链会被 302 到跨域 CDN，此时改为
       // 服务端同源转发（原画，不转码）；普通播放仍走 302 直连，省服务器流量。
-      const url = streamURL(mediaId, { proxy: vr360DirectProxyRef.current })
+      const url = withPlayer(streamURL(mediaId, { proxy: vr360DirectProxyRef.current }))
       const absoluteURL = new URL(url, window.location.href).href
       // 其它异步播放器状态更新不应重启同一个直连请求；STRM 的重定向/换链
       // 比本地文件慢，重启请求可能产生一个短暂但会触发 onError 的中断。
@@ -1468,6 +1487,7 @@ export function PlayerPage() {
     switchToLocalHLS,
     teardownHls,
     vr360DirectProxy,
+    withPlayer,
   ])
 
   // Stop host ffmpeg when leaving this HLS player. The keepalive request also
@@ -1663,6 +1683,7 @@ export function PlayerPage() {
       session.sequence += 1
       const payload = {
         media_id: mediaId,
+        player_id: playerId,
         position_ms: positionMs,
         duration_ms: durationMs,
         session_id: session.id,
@@ -1716,7 +1737,7 @@ export function PlayerPage() {
       document.removeEventListener('visibilitychange', onVisibilityChange)
       onStopped()
     }
-  }, [id, mediaId])
+  }, [id, mediaId, playerId])
 
   // 加载剧集/播放列表
   useEffect(() => {
@@ -2311,7 +2332,7 @@ export function PlayerPage() {
     if (retryingDirectRef.current) return
 
     const expectedSrc = mediaId
-      ? new URL(streamURL(mediaId, { proxy: vr360DirectProxyRef.current }), window.location.href).href
+      ? new URL(withPlayer(streamURL(mediaId, { proxy: vr360DirectProxyRef.current })), window.location.href).href
       : ''
     const action = classifyDirectPlayError({
       errorCode: video?.error?.code,
@@ -2350,7 +2371,7 @@ export function PlayerPage() {
     }
 
     scheduleDirectFallback()
-  }, [mediaId, mode, scheduleDirectFallback, seekStrmDirectTo, showPlayFailure])
+  }, [mediaId, mode, scheduleDirectFallback, seekStrmDirectTo, showPlayFailure, withPlayer])
 
   const changeSubtitlePosition = useCallback((nextPosition: SubtitlePosition) => {
     setSubtitlePosition(nextPosition)

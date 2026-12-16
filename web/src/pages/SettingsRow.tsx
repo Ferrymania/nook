@@ -8,6 +8,8 @@ export interface SettingDef {
   defaultValue?: string
   options?: { value: string; label: string }[]
   placeholder?: string
+  min?: number
+  max?: number
 }
 
 type SettingsRowProps = {
@@ -53,6 +55,9 @@ export function SettingRow({ def, value, onChange, disabled = false, showKey = t
           <input
             id={controlID}
             type="number"
+            min={def.min}
+            max={def.max}
+            required={def.min !== undefined}
             className={`input-base ${unit ? 'pr-14' : ''}`}
             aria-label={unit ? `${def.label} (${unit})` : undefined}
             value={value}

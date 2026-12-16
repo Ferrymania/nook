@@ -163,7 +163,7 @@ func (e *EmbyService) userPayload(u *model.User) map[string]any {
 			"EnableContentDeletionFromFolders": []string{},
 			"InvalidLoginAttemptCount":         0,
 			"RemoteClientBitrateLimit":         0,
-			"SimultaneousStreamLimit":          0,
+			"SimultaneousStreamLimit":          e.sessions.PlaybackLimits().UserLimit(),
 		},
 	}
 	if tag := u.AvatarImageTag(); tag != "" {

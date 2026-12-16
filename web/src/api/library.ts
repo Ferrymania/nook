@@ -365,7 +365,8 @@ export const mediaAPI = {
       })
       .then((r) => r.data),
 
-  get: (id: string) => api.get<Media>(`/media/${id}`).then((r) => r.data),
+  get: (id: string, playerId?: string) =>
+    api.get<Media>(`/media/${id}`, { params: { player_id: playerId } }).then((r) => r.data),
 
   playbackInfo: (id: string, quality?: number) =>
     api

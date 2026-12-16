@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
+
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -20,21 +21,52 @@ func (s *DeviceService) KickDevice(ctx context.Context, userID, deviceID string)
 	if d == nil {
 		return fmt.Errorf("device not found")
 	}
-	if fp := strings.TrimSpace(d.Fingerprint); fp != "" {
-		err = s.repo.UserDevice.SetKickedByFingerprint(ctx, userID, fp, true)
-	} else {
-		err = s.repo.UserDevice.SetKicked(ctx, d.ID, true)
+	err = s.repo.UserDevice.SetKicked(ctx, d.ID, true)
+	if err == nil {
+		s.sessions.Logout(ctx, userID, deviceID, "")
 	}
-	if err != nil {
+	return err
+}
+
+// LogoutSession only releases the signed-in session. A stale logout must not
+// invalidate a newer login with the same device name or cookie.
+func (s *DeviceService) LogoutSession(ctx context.Context, userID, id, legacyID string) error {
+	if userID == "" || (id == "" && legacyID == "") {
+		return nil
+	}
+	q := s.repo.DB.WithContext(ctx).Where("user_id = ? AND kicked = false", userID)
+	if id != "" {
+		q = q.Where("id = ?", id)
+	} else {
+		q = q.Where("device_id = ?", legacyID)
+	}
+	var d model.UserDevice
+	res := q.Limit(1).Find(&d)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return res.Error
+	}
+	if err := s.repo.UserDevice.SetKicked(ctx, d.ID, true); err != nil {
 		return err
 	}
+	s.sessions.Logout(ctx, userID, d.DeviceID, "")
 	return nil
 }
 
-// KickAllDevices marks all player devices for a user as kicked.
 func (s *DeviceService) KickAllDevices(ctx context.Context, userID string) error {
-	if err := s.repo.UserDevice.SetKickedByUser(ctx, userID, true); err != nil {
+	return s.KickOtherDevices(ctx, userID, "")
+}
+
+func (s *DeviceService) KickOtherDevices(ctx context.Context, userID, keepID string) error {
+	var rows []model.UserDevice
+	q := s.repo.DB.WithContext(ctx).Model(&rows).Where("user_id = ? AND kicked = false", userID)
+	if keepID != "" {
+		q = q.Where("id <> ?", keepID)
+	}
+	if err := q.Clauses(clause.Returning{Columns: []clause.Column{{Name: "device_id"}}}).Update("kicked", true).Error; err != nil {
 		return err
+	}
+	for _, row := range rows {
+		s.sessions.Logout(ctx, userID, row.DeviceID, "")
 	}
 	return nil
 }
@@ -45,23 +77,23 @@ func (s *DeviceService) ListDevices(ctx context.Context, userID string) ([]model
 	if err != nil {
 		return nil, err
 	}
-	rows = collapseUserDeviceRows(rows)
 	if s.sessions == nil {
 		return rows, nil
 	}
 	now := s.sessions.now()
 	byDevice := make(map[string]int, len(rows))
-	byTerminal := make(map[string]int, len(rows))
 	for i := range rows {
 		byDevice[rows[i].DeviceID] = i
-		byTerminal[userDeviceTerminalKey(rows[i])] = i
 	}
 	for _, sess := range s.sessions.ListByUser(ctx, userID) {
 		online := sess.LastActivityAt.After(now.Add(-realtimeSessionOnlineTTL))
 		deviceID := firstNonEmptyString(sess.BrowserDeviceID, sess.DeviceID)
+		if deviceID == "" {
+			deviceID = sessionDeviceKey(sess)
+		}
 		idx, ok := byDevice[deviceID]
-		if !ok {
-			idx, ok = byTerminal[sessionDeviceKey(sess)]
+		if ok && rows[idx].Kicked {
+			continue
 		}
 		if ok && rows[idx].Browser {
 			row := &rows[idx]
@@ -114,73 +146,11 @@ func (s *DeviceService) ListDevices(ctx context.Context, userID string) ([]model
 		row.ID = "rt:" + sess.ID
 		rows = append(rows, row)
 		byDevice[row.DeviceID] = len(rows) - 1
-		byTerminal[userDeviceTerminalKey(row)] = len(rows) - 1
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		return rows[i].LastSeenAt.After(rows[j].LastSeenAt)
 	})
 	return rows, nil
-}
-
-func collapseUserDeviceRows(rows []model.UserDevice) []model.UserDevice {
-	if len(rows) < 2 {
-		return rows
-	}
-	out := make([]model.UserDevice, 0, len(rows))
-	byTerminal := map[string]int{}
-	for _, row := range rows {
-		key := userDeviceTerminalKey(row)
-		if idx, ok := byTerminal[key]; ok {
-			out[idx] = mergeUserDeviceRows(out[idx], row)
-			continue
-		}
-		byTerminal[key] = len(out)
-		out = append(out, row)
-	}
-	return out
-}
-
-func mergeUserDeviceRows(a, b model.UserDevice) model.UserDevice {
-	if b.LastSeenAt.After(a.LastSeenAt) {
-		a.ID = b.ID
-		a.DeviceID = b.DeviceID
-		a.DeviceName = b.DeviceName
-		a.Client = b.Client
-		a.LastIP = b.LastIP
-		a.FirstSeenAt = earlierTime(a.FirstSeenAt, b.FirstSeenAt)
-		a.LastSeenAt = b.LastSeenAt
-		a.LastPlayAt = latestOptionalTime(a.LastPlayAt, b.LastPlayAt)
-		a.Fingerprint = firstNonEmptyString(b.Fingerprint, a.Fingerprint)
-		a.Kicked = b.Kicked
-		return a
-	}
-	a.FirstSeenAt = earlierTime(a.FirstSeenAt, b.FirstSeenAt)
-	a.LastPlayAt = latestOptionalTime(a.LastPlayAt, b.LastPlayAt)
-	a.Fingerprint = firstNonEmptyString(a.Fingerprint, b.Fingerprint)
-	return a
-}
-
-func userDeviceTerminalKey(row model.UserDevice) string {
-	if row.Browser {
-		return row.DeviceID
-	}
-	if key := strings.TrimSpace(row.Fingerprint); key != "" {
-		return key
-	}
-	if strings.TrimSpace(row.DeviceName) != "" {
-		return "fp-" + fingerprint(row.Client, row.DeviceName)
-	}
-	if id := strings.TrimSpace(row.DeviceID); id != "" {
-		return id
-	}
-	return "unknown"
-}
-
-func earlierTime(a, b time.Time) time.Time {
-	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
-		return b
-	}
-	return a
 }
 
 func latestOptionalTime(a, b *time.Time) *time.Time {
@@ -204,19 +174,9 @@ func (s *DeviceService) IsTerminalKicked(ctx context.Context, userID, deviceID, 
 	if userID == "" {
 		return false
 	}
-	if strings.TrimSpace(deviceID) != "" {
-		d, err := s.repo.UserDevice.Find(ctx, userID, deviceID)
-		if err == nil && d != nil {
-			return d.Kicked
-		}
+	if deviceID == "" {
+		deviceID = "fp-" + fingerprint(client, deviceName)
 	}
-	fp := ""
-	if strings.TrimSpace(deviceName) != "" {
-		fp = fingerprint(client, deviceName)
-	}
-	if fp == "" {
-		return false
-	}
-	d, err := s.repo.UserDevice.FindByFingerprint(ctx, userID, fp)
+	d, err := s.repo.UserDevice.Find(ctx, userID, deviceID)
 	return err == nil && d != nil && d.Kicked
 }

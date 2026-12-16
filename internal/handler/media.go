@@ -486,6 +486,12 @@ func getMediaHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
+		// The web player can display a specific refusal before assigning video.src.
+		if c.Query("player_id") != "" {
+			if _, ok := checkPlayback(c, svc, m.ID, true); !ok {
+				return
+			}
+		}
 		versions := m.Versions[:0]
 		visibility := mediaVisibilityForRequest(c, svc)
 		for _, version := range m.Versions {
@@ -669,6 +675,11 @@ func streamHandler(svc *service.Container) gin.HandlerFunc {
 		if !enforceScopedPlaybackToken(c, m.ID) {
 			return
 		}
+		finish, ok := checkPlayback(c, svc, m.ID, false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		// ?proxy=1：把网盘/STRM 直链改为服务端同源转发（网页端读帧、VR 全景用），
 		// 画质与原文件一致，不触发转码。
 		if wantSameOriginProxy(c) {

@@ -1,11 +1,13 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Loader2, Save } from 'lucide-react'
+import { Loader2, Save, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { adminAPI } from '../api/admin'
 import type { Setting } from '../types'
 import { APIConfigsPanel } from '../components/APIConfigsPanel'
+import { SettingsSection, SettingsSwitch } from '../components/SettingsSection'
+import { antiShareFields, antiShareToggle } from './settingsGroupDeviceNotify'
 import { AboutSettingsPanel } from './AboutSettingsPanel'
 import { GeneralSettingsPanel } from './GeneralSettingsPanel'
 import { SettingRow, type SettingDef } from './SettingsRow'
@@ -26,6 +28,7 @@ export function SettingsPage() {
   const [toolsStatusRevision, setToolsStatusRevision] = useState(0)
   const [toolsBusy, setToolsBusy] = useState(false)
   const visibleDirtyCount = dirty.size - (dirty.has('playback.direct_only') && dirty.has('transcode.enabled') ? 1 : 0)
+  const antiShareEnabled = ['true', '1', 'on'].includes(values[antiShareToggle.key] ?? '')
   const httpsEnabled = ['true', '1', 'on'].includes(values['https.enabled'] ?? '')
 
   useEffect(() => {
@@ -80,21 +83,19 @@ export function SettingsPage() {
 
     setSaving(true)
     try {
-      // 证书/私钥（内容与路径）先保存、启用开关最后保存，后端校验开关时才能读到最新的配置。
-      const rank = (k: string) =>
-        k === 'https.cert' ||
-        k === 'https.key' ||
-        k === 'https.cert_path' ||
-        k === 'https.key_path'
-          ? 0
-          : k === 'https.enabled'
-            ? 2
-            : 1
+      // 先保存参数，避免在上限保存失败时启用防共享。
+      const rank = (k: string) => {
+        if (k === antiShareToggle.key) return antiShareEnabled ? 2 : 0
+        if (k === 'https.enabled') return 2
+        if (['https.cert', 'https.key', 'https.cert_path', 'https.key_path'].includes(k)) return 0
+        return 1
+      }
       const orderedKeys = [...dirty].sort((a, b) => rank(a) - rank(b))
 
       const failures: string[] = []
       let toolPathSaved = false
       for (const key of orderedKeys) {
+        if (failures.length > 0 && key === antiShareToggle.key && antiShareEnabled) continue
         try {
           await adminAPI.updateSetting(key, values[key] ?? '')
           setSavedValues((saved) => ({ ...saved, [key]: values[key] ?? '' }))
@@ -147,6 +148,7 @@ export function SettingsPage() {
       def={it}
       value={values[it.key] ?? it.defaultValue ?? ''}
       onChange={(v) => onChange(it.key, v)}
+      layout={group.key === 'device-notify' && !it.key.startsWith('telegram.') ? 'inline' : 'horizontal'}
       showKey={group.key !== 'device-notify'}
       align={group.key === 'device-notify' && it.type !== 'toggle' ? 'center' : 'start'}
     />
@@ -222,8 +224,17 @@ export function SettingsPage() {
                       <TelegramNotifyPanel disabled={saving || [...dirty].some((key) => key.startsWith('telegram.'))} />
                     </div>
                   </div>
-                  <div className="glass-panel space-y-4">
-                    {group.items.filter((it) => it.key.startsWith('device.')).map(renderSetting)}
+                  <div className="general-settings">
+                    <SettingsSection title={antiShareToggle.label} icon={ShieldCheck}
+                      description={antiShareEnabled ? undefined : antiShareToggle.hint}
+                      actions={<SettingsSwitch label={antiShareToggle.label} checked={antiShareEnabled} disabled={saving}
+                        onChange={(checked) => onChange(antiShareToggle.key, String(checked))} />}>
+                      {antiShareEnabled && (
+                        <div className="ml-2 space-y-4 border-l-2 border-(--app-border) pl-3 sm:pl-5">
+                          {antiShareFields.map(renderSetting)}
+                        </div>
+                      )}
+                    </SettingsSection>
                   </div>
                   {saveControls}
                 </>

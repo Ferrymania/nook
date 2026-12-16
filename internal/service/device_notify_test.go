@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -117,17 +118,19 @@ func TestLoginDeviceLimitStillAppliesAfterRename(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc.RecordLogin(ctx, userID, "dev-1", "Renamed Phone", "Infuse", "1.2.3.4")
+	if err := svc.RecordLogin(ctx, userID, "dev-1", "Renamed Phone", "Infuse", "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
 	u, err := repos.User.FindByID(ctx, userID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.IsActive {
-		t.Fatal("renaming must not bypass the logged-in terminal limit")
+	if !u.IsActive || svc.RecordLogin(ctx, userID, "new", "New", "Emby", "") == nil {
+		t.Fatal("lowering a limit must preserve existing devices and reject new ones")
 	}
 }
 
-func TestConcurrentPlaybackLimitStillApplies(t *testing.T) {
+func TestPlaybackReportsNeverDisableAccount(t *testing.T) {
 	t.Parallel()
 
 	for _, enabled := range []bool{false, true} {
@@ -147,15 +150,14 @@ func TestConcurrentPlaybackLimitStillApplies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if u.IsActive == enabled {
-				t.Fatalf("active=%v, want %v for anti-share enabled=%v", u.IsActive, !enabled, enabled)
+			if !u.IsActive {
+				t.Fatalf("progress reports disabled account with anti-share enabled=%v", enabled)
 			}
 		})
 	}
 }
 
-// 账号因设备策略被禁用时，管理员也必须收到告警。
-func TestPolicyDisableNotifiesAdmin(t *testing.T) {
+func TestDeviceLimitNotifiesAdmin(t *testing.T) {
 	t.Parallel()
 
 	svc, repos, userID := newDeviceServiceForTest(t)
@@ -176,14 +178,96 @@ func TestPolicyDisableNotifiesAdmin(t *testing.T) {
 		adminCalls = append(adminCalls, text)
 	})
 
-	// 两台不同设备登录，超出上限 → 触发禁用
-	svc.RecordLogin(context.Background(), userID, "dev-1", "Phone", "Infuse", "1.2.3.4")
-	svc.RecordLogin(context.Background(), userID, "dev-2", "TV", "Emby", "1.2.3.5")
-
-	if len(adminCalls) == 0 {
-		t.Fatal("admin must be notified when account is disabled by policy")
+	ctx := t.Context()
+	if err := svc.RecordLogin(ctx, userID, "dev-1", "Phone", "Infuse", "1.2.3.4"); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(adminCalls[0], "禁用") {
-		t.Fatalf("admin notification = %q, want it to mention 禁用", adminCalls[0])
+	err := svc.RecordLogin(ctx, userID, "dev-2", "<TV>", "Emby", "1.2.3.5")
+	var limit *DeviceLimitError
+	if !errors.As(err, &limit) || limit.Count != 1 || limit.Limit != 1 {
+		t.Fatalf("expected 1/1, got %v", err)
+	}
+	if len(adminCalls) != 1 || !strings.Contains(adminCalls[0], "拒绝新设备 &lt;TV&gt;") {
+		t.Fatalf("notification = %v", adminCalls)
+	}
+	rows, err := repos.UserDevice.ListByUser(ctx, userID)
+	if err != nil || len(rows) != 1 || rows[0].Kicked || rows[0].DeviceID != "dev-1" {
+		t.Fatalf("existing devices changed: %+v %v", rows, err)
+	}
+	u, err := repos.User.FindByID(ctx, userID)
+	if err != nil || !u.IsActive || u.LastShareWarnAt != nil {
+		t.Fatalf("account changed: %+v %v", u, err)
+	}
+}
+
+func TestDeviceConcurrentAdmissionAndExpiry(t *testing.T) {
+	svc, repos, uid := newDeviceServiceForTest(t)
+	ctx := t.Context()
+	for key, value := range map[string]string{SettingAntiShareEnabled: "true", SettingMaxLoggedClients: "1", SettingClientActiveDays: "1"} {
+		if err := repos.Setting.Set(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	svc.sessions.now = func() time.Time { return now }
+	results := make(chan error, 8)
+	for i := range 8 {
+		go func() {
+			name := fmt.Sprintf("device-%d", i)
+			results <- svc.RecordLogin(ctx, uid, name, "TV", "Emby", "")
+		}()
+	}
+	accepted := 0
+	for range 8 {
+		err := <-results
+		var limit *DeviceLimitError
+		if err == nil {
+			accepted++
+		} else if !errors.As(err, &limit) {
+			t.Fatal(err)
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("admitted %d devices for one slot", accepted)
+	}
+	rows, err := repos.UserDevice.ListByUser(ctx, uid)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	now = now.Add(25 * time.Hour)
+	if err := svc.RecordLogin(ctx, uid, "other", "Tablet", "Emby", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, valid, err := repos.UserDevice.ResolveSession(ctx, uid, rows[0].ID, ""); err != nil || valid {
+		t.Fatalf("expired login valid=%t err=%v", valid, err)
+	}
+}
+
+func TestKickOtherDevicesKeepsCurrentBrowser(t *testing.T) {
+	svc, repos, uid := newDeviceServiceForTest(t)
+	ctx := t.Context()
+	browser := func(id string) string {
+		session, err := svc.Admission(model.UserDevice{DeviceID: "browser:" + id, Client: BrowserClientName, Browser: true})(ctx, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	current := browser("current")
+	browser("other")
+	if err := svc.RecordLogin(ctx, uid, "tv", "TV", "Emby", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.KickOtherDevices(ctx, uid, current); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := repos.UserDevice.ListByUser(ctx, uid)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("devices=%v err=%v", rows, err)
+	}
+	for _, d := range rows {
+		if d.Kicked == (d.ID == current) {
+			t.Fatalf("unexpected state for %s, kicked=%t", d.DeviceID, d.Kicked)
+		}
 	}
 }

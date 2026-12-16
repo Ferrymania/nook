@@ -62,10 +62,7 @@ func (c *RegistrationCode) IsExpired() bool {
 	return c.ExpiresAt != nil && time.Now().After(*c.ExpiresAt)
 }
 
-// UserDevice 记录一个用户在某台终端设备上的登录渠道，用于设备管控：
-//   - 登录终端数：按 Fingerprint 去重后的近期活跃终端数。
-//   - 并发播放数：按 Fingerprint 去重后的播放终端数。
-//   - 设备指纹：同一终端不同 App 共用 Fingerprint，Client 只作为渠道标签。
+// UserDevice 按账号和设备 ID 记录登录。浏览器使用独立 Cookie，未提供 ID 的播放器使用设备指纹。
 type UserDevice struct {
 	Base
 	UserID      string     `gorm:"index;size:36;not null;uniqueIndex:uniq_user_device" json:"user_id"`

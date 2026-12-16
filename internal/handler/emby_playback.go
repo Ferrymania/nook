@@ -27,6 +27,18 @@ func embyPlaybackInfoHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		embyAttachRequestTokenToMediaSources(c, out)
+		if svc.Sessions.PlaybackLimits().Enabled() {
+			device := embyClientInfoFromRequest(c).DeviceID
+			session, _ := out["PlaySessionId"].(string)
+			sources, _ := out["MediaSources"].([]map[string]any)
+			for _, source := range sources {
+				for _, key := range []string{"DirectStreamUrl", "TranscodingUrl"} {
+					if raw, ok := source[key].(string); ok {
+						source[key] = embyPlaybackURL(raw, device, session)
+					}
+				}
+			}
+		}
 		// 在后台把本次条目的云盘直链换好：播放器拿到 PlaybackInfo 后通常还要
 		// 1–2 秒才请求 /Videos/{id}/stream，把换链开销落在这段等待里。
 		embyPrewarmPlaybackTargets(svc, c, out)
@@ -319,10 +331,21 @@ func embyVideoStreamHandler(svc *service.Container, cloudMode string) gin.Handle
 			if token := embyPlaybackRedirectToken(c, svc); token != "" {
 				target = embyAppendAPIKey(target, token)
 			}
+			if svc.Sessions.PlaybackLimits().Enabled() {
+				if _, ok := checkPlayback(c, svc, c.Param("id"), true); !ok {
+					return
+				}
+				target = embyPlaybackURL(target, embyClientInfoFromRequest(c).DeviceID, firstQueryValue(c, "PlaySessionId", "playSessionId"))
+			}
 			setRedirectNoStoreHeaders(c)
 			c.Redirect(http.StatusFound, absoluteRequestURL(c, target))
 			return
 		}
+		finish, ok := checkPlayback(c, svc, c.Param("id"), false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		// 直接调用 Stream service 写入 response。
 		// 此前这里把所有错误一律吞成 404：云盘 Cookie 过期、直链解析失败、
 		// STRM 播放被关闭……在第三方播放器上全部表现为「404 不存在」，
@@ -393,6 +416,11 @@ func embyVideoHLSPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 			c.Status(http.StatusNotFound)
 			return
 		}
+		finish, ok := checkPlayback(c, svc, m.ID, false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		err = svc.Stream.ServeHLSPlaylist(c.Writer, c.Request, c.Param("id"))
 		if errors.Is(err, service.ErrTranscodeDisabled) {
 			c.JSON(http.StatusConflict, gin.H{"error": "transcode disabled"})
@@ -415,6 +443,11 @@ func embyVideoHLSSegmentHandler(svc *service.Container) gin.HandlerFunc {
 			c.Status(http.StatusNotFound)
 			return
 		}
+		finish, ok := checkPlayback(c, svc, m.ID, false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		if err := svc.Stream.ServeHLSSegment(c.Writer, c.Request, c.Param("id"), c.Param("seg")); err != nil {
 			c.Status(http.StatusNotFound)
 		}

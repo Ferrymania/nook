@@ -13,6 +13,7 @@ import (
 // ─── History ────────────────────────────────────────────────────────────────
 
 type progressReq struct {
+	PlayerID           string `json:"player_id"`
 	MediaID            string `json:"media_id" binding:"required"`
 	PositionMs         int64  `json:"position_ms"`
 	DurationMs         int64  `json:"duration_ms"`
@@ -42,6 +43,11 @@ func recordProgressHandler(svc *service.Container) gin.HandlerFunc {
 		}); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
+		}
+		if svc.Sessions.PlaybackLimits().Enabled() {
+			r := playbackIdentity(c, req.MediaID, req.PlayerID)
+			r.SessionID = req.SessionID
+			svc.Sessions.ReportPlayback(r, req.Sequence, req.Stopped != nil && *req.Stopped)
 		}
 		if svc.Sessions != nil && req.SessionID != "" && req.IsPaused != nil {
 			svc.Sessions.RecordPlaybackState(c.Request.Context(), toString(uid), "",

@@ -103,7 +103,7 @@ func (s *AuthService) SeedAdmin(ctx context.Context) error {
 
 // Register creates a new user. The first registered user is auto-promoted to
 // admin to support fresh installs that did not run SeedAdmin.
-func (s *AuthService) Register(ctx context.Context, username, password string) (*model.User, *TokenPair, error) {
+func (s *AuthService) Register(ctx context.Context, username, password string, admission ...LoginAdmission) (*model.User, *TokenPair, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
 		return nil, nil, fmt.Errorf("username and password required")
@@ -146,7 +146,7 @@ func (s *AuthService) Register(ctx context.Context, username, password string) (
 	// 自动为新用户创建默认权限
 	_, _ = s.permissionSvc.EnsureForUser(ctx, u.ID)
 	// 签发令牌对
-	tokens, err := s.loginTokens(ctx, u, false)
+	tokens, err := s.loginTokens(ctx, u, false, admission)
 	if err != nil {
 		return u, nil, nil // 用户已创建，令牌签发失败不影响注册成功
 	}
@@ -160,7 +160,7 @@ type LoginResponse struct {
 }
 
 // Login validates credentials and returns the user + a fresh JWT token pair.
-func (s *AuthService) Login(ctx context.Context, username, password string) (*LoginResponse, error) {
+func (s *AuthService) Login(ctx context.Context, username, password string, admission ...LoginAdmission) (*LoginResponse, error) {
 	u, err := s.authenticatePassword(ctx, username, password)
 	if err != nil {
 		return nil, err
@@ -168,7 +168,7 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (*Lo
 	if !u.AllowsWebAccess() {
 		return nil, ErrWebAccessDisabled
 	}
-	tokens, err := s.loginTokens(ctx, u, true)
+	tokens, err := s.loginTokens(ctx, u, true, admission)
 	if err != nil {
 		return nil, err
 	}
@@ -177,12 +177,19 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (*Lo
 }
 
 // LoginEmby authenticates a compatible client with their account password.
-func (s *AuthService) LoginEmby(ctx context.Context, username, password string) (*model.User, string, error) {
+func (s *AuthService) LoginEmby(ctx context.Context, username, password string, admission ...LoginAdmission) (*model.User, string, error) {
 	u, err := s.authenticatePassword(ctx, username, password)
 	if err != nil {
 		return nil, "", err
 	}
-	token, err := s.IssueEmbyToken(u)
+	if u.ForcePasswordReset {
+		return nil, "", ErrPasswordResetRequired
+	}
+	sessionID, err := admitDevice(ctx, u.ID, admission)
+	if err != nil {
+		return nil, "", err
+	}
+	token, err := s.issueEmbyToken(u, sessionID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -228,14 +235,22 @@ func (s *AuthService) requirePasswordReset(ctx context.Context, u *model.User) e
 	return nil
 }
 
-func (s *AuthService) loginTokens(ctx context.Context, u *model.User, bestEffort bool) (*TokenPair, error) {
+func admitDevice(ctx context.Context, userID string, admission []LoginAdmission) (string, error) {
+	if len(admission) == 0 {
+		return "", nil
+	}
+	return admission[0](ctx, userID)
+}
+
+func (s *AuthService) loginTokens(ctx context.Context, u *model.User, bestEffort bool, admission []LoginAdmission) (*TokenPair, error) {
 	if u.ForcePasswordReset {
 		return s.issuePasswordResetToken(u)
 	}
-	if bestEffort {
-		return s.tokenSvc.IssuePairBestEffort(ctx, u)
+	sessionID, err := admitDevice(ctx, u.ID, admission)
+	if err != nil {
+		return nil, err
 	}
-	return s.tokenSvc.IssuePair(ctx, u)
+	return s.tokenSvc.issuePair(ctx, u, bestEffort, sessionID)
 }
 
 func (s *AuthService) touchLoginBestEffort(userID string) {

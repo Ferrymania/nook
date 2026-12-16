@@ -246,6 +246,10 @@ func (s *StrmService) ProxyMediaDirect(ctx context.Context, w http.ResponseWrite
 	if raw == "" {
 		return ErrStrmProxyNotApplicable
 	}
+	return s.servePlayTarget(ctx, w, r, raw, true)
+}
+
+func (s *StrmService) servePlayTarget(ctx context.Context, w http.ResponseWriter, r *http.Request, raw string, forceProxy bool) error {
 	userAgent := ""
 	if r != nil {
 		userAgent = r.UserAgent()
@@ -255,6 +259,10 @@ func (s *StrmService) ProxyMediaDirect(ctx context.Context, w http.ResponseWrite
 		return err
 	}
 	switch {
+	case !forceProxy && !result.Proxy && result.RedirectURL != "":
+		setCloudRedirectNoStore(w)
+		http.Redirect(w, r, result.RedirectURL, http.StatusFound)
+		return nil
 	case result.LocalPath != "":
 		return serveLocalMediaFile(w, r, result.LocalPath)
 	case result.Link != nil && result.Link.URL != "":

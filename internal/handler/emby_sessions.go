@@ -62,10 +62,17 @@ func embySessionsHandler(svc *service.Container) gin.HandlerFunc {
 
 func embySessionLogoutHandler(svc *service.Container, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if svc.Sessions != nil {
-			uid, _ := embyPublicSessionIdentity(c, svc, jwtSecret)
+		uid, _ := embyPublicSessionIdentity(c, svc, jwtSecret)
+		if uid != "" {
 			clientInfo := embyClientInfoFromRequest(c)
-			svc.Sessions.Logout(c.Request.Context(), uid, clientInfo.DeviceID, c.ClientIP())
+			if svc.Device != nil {
+				if err := svc.Device.LogoutSession(c.Request.Context(), uid, c.GetString(middleware.CtxDeviceSessionID), clientInfo.DeviceID); err != nil {
+					embyError(c, http.StatusServiceUnavailable, "设备下线失败，请重试")
+					return
+				}
+			} else if svc.Sessions != nil {
+				svc.Sessions.Logout(c.Request.Context(), uid, clientInfo.DeviceID, c.ClientIP())
+			}
 		}
 		c.Status(http.StatusNoContent)
 	}
@@ -113,6 +120,15 @@ func embyPublicSessionIdentity(c *gin.Context, svc *service.Container, jwtSecret
 		if err != nil || user == nil || user.SessionVersion != claims.SessionVersion {
 			return "", ""
 		}
+		legacyID := ""
+		if svc.Device != nil && claims.DeviceSessionID == "" {
+			legacyID = embyClientInfoFromRequest(c).DeviceID
+		}
+		id, valid, err := svc.Repo.UserDevice.ResolveSession(c.Request.Context(), uid, claims.DeviceSessionID, legacyID)
+		if err != nil || !valid {
+			return "", ""
+		}
+		c.Set(middleware.CtxDeviceSessionID, id)
 		return uid, user.Username
 	}
 	return uid, ""

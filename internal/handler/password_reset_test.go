@@ -42,7 +42,7 @@ func TestPasswordResetEnforcedAcrossWebAdminAndEmby(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}, &model.UserDevice{}); err != nil {
 		t.Fatal(err)
 	}
 	repos := repository.New(db)
@@ -133,7 +133,7 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}, &model.UserDevice{}); err != nil {
 		t.Fatal(err)
 	}
 	repos := repository.New(db)
@@ -150,7 +150,8 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, embyToken, err := auth.LoginEmby(ctx, user.Username, "original-password")
+	device := service.NewDeviceService(log, repos)
+	_, embyToken, err := auth.LoginEmby(ctx, user.Username, "original-password", device.Admission(model.UserDevice{DeviceID: "player", DeviceName: "TV"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +182,9 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 		t.Fatalf("unchecked change invalidated refresh token: %v", err)
 	}
 	changed := request("POST", "/api/me/password", pair.AccessToken, `{"old_password":"updated-password","new_password":"final-password","sign_out_devices":true}`, 204)
+	if !device.IsDeviceKicked(ctx, user.ID, "player") {
+		t.Fatal("signing out all devices should release the player slot")
+	}
 	cookies := changed.Result().Cookies()
 	if len(cookies) == 0 || cookies[len(cookies)-1].Name != middleware.AccessTokenCookieName || cookies[len(cookies)-1].MaxAge >= 0 {
 		t.Fatal("password change did not clear the access token cookie")

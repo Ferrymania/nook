@@ -50,7 +50,7 @@ func (r *RefreshTokenRepository) RevokeOldestActiveByUserID(ctx context.Context,
 
 	var tokens []model.RefreshToken
 	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND session_version = ? AND revoked = ? AND expires_at > ?", userID, sessionVersion, false, time.Now()).
+		Where("COALESCE(device_session_id, '') = '' AND user_id = ? AND session_version = ? AND revoked = ? AND expires_at > ?", userID, sessionVersion, false, time.Now()).
 		Order("created_at desc, id desc").
 		Find(&tokens).Error; err != nil {
 		return err
