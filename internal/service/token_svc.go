@@ -28,12 +28,13 @@ const (
 
 // Claims 是 JWT 载荷（复制自 middleware 以避免循环导入）。
 type Claims struct {
-	UserID         string `json:"uid"`
-	Role           string `json:"role"`
-	Tier           string `json:"tier,omitempty"`
-	Purpose        string `json:"purpose,omitempty"`
-	MediaID        string `json:"media_id,omitempty"`
-	SessionVersion int64  `json:"sv,omitempty"`
+	UserID          string `json:"uid"`
+	Role            string `json:"role"`
+	Tier            string `json:"tier,omitempty"`
+	Purpose         string `json:"purpose,omitempty"`
+	MediaID         string `json:"media_id,omitempty"`
+	DeviceSessionID string `json:"dsid,omitempty"`
+	SessionVersion  int64  `json:"sv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -93,17 +94,17 @@ var (
 
 // IssuePair 为用户签发新的令牌对。
 func (s *TokenService) IssuePair(ctx context.Context, user *model.User) (*TokenPair, error) {
-	return s.issuePair(ctx, user, false)
+	return s.issuePair(ctx, user, false, "")
 }
 
 // IssuePairBestEffort issues login tokens and persists the refresh token in the background if the database is temporarily unavailable.
 func (s *TokenService) IssuePairBestEffort(ctx context.Context, user *model.User) (*TokenPair, error) {
-	return s.issuePair(ctx, user, true)
+	return s.issuePair(ctx, user, true, "")
 }
 
-func (s *TokenService) issuePair(ctx context.Context, user *model.User, bestEffort bool) (*TokenPair, error) {
+func (s *TokenService) issuePair(ctx context.Context, user *model.User, bestEffort bool, deviceSessionID string) (*TokenPair, error) {
 	// 生成 Access Token
-	accessToken, err := s.issueAccessToken(user)
+	accessToken, err := s.issueAccessToken(user, deviceSessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -117,10 +118,11 @@ func (s *TokenService) issuePair(ctx context.Context, user *model.User, bestEffo
 	// 存储 Refresh Token 哈希
 	tokenHash := repository.HashToken(refreshToken)
 	rt := model.RefreshToken{
-		UserID:         user.ID,
-		TokenHash:      tokenHash,
-		ExpiresAt:      time.Now().Add(RefreshTokenDuration),
-		SessionVersion: user.SessionVersion,
+		UserID:          user.ID,
+		TokenHash:       tokenHash,
+		ExpiresAt:       time.Now().Add(RefreshTokenDuration),
+		DeviceSessionID: deviceSessionID,
+		SessionVersion:  user.SessionVersion,
 	}
 	if bestEffort {
 		s.storeRefreshTokenBestEffort(rt)
@@ -140,6 +142,10 @@ func (s *TokenService) storeRefreshToken(ctx context.Context, rt *model.RefreshT
 	if err := s.repo.RefreshToken.Create(ctx, rt); err != nil {
 		return err
 	}
+	// Device-bound sessions are limited at login, never by evicting another browser.
+	if rt.DeviceSessionID != "" {
+		return nil
+	}
 	if err := s.repo.RefreshToken.RevokeOldestActiveByUserID(ctx, rt.UserID, rt.SessionVersion, s.maxActiveRefreshTokens(ctx)); err != nil && s.log != nil {
 		s.log.Warn("failed to enforce refresh token session limit", zap.String("user_id", rt.UserID), zap.Error(err))
 	}
@@ -155,12 +161,13 @@ func (s *TokenService) maxActiveRefreshTokens(ctx context.Context) int {
 }
 
 // issueAccessToken 签发 JWT Access Token（HS256，60分钟有效期）。
-func (s *TokenService) issueAccessToken(user *model.User) (string, error) {
+func (s *TokenService) issueAccessToken(user *model.User, deviceSessionID string) (string, error) {
 	claims := Claims{
-		UserID:         user.ID,
-		Role:           user.Role,
-		Tier:           user.Tier,
-		SessionVersion: user.SessionVersion,
+		UserID:          user.ID,
+		Role:            user.Role,
+		Tier:            user.Tier,
+		DeviceSessionID: deviceSessionID,
+		SessionVersion:  user.SessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(AccessTokenDuration)),
@@ -191,6 +198,10 @@ func (s *TokenService) generateRefreshToken() (string, error) {
 //
 // 二者共同保证「重复刷新不会把已经成功的会话打成 401 revoked」。
 func (s *TokenService) Refresh(ctx context.Context, refreshToken string) (*TokenPair, error) {
+	return s.refresh(ctx, refreshToken, "")
+}
+
+func (s *TokenService) refresh(ctx context.Context, refreshToken, legacyBrowserID string) (*TokenPair, error) {
 	tokenHash := repository.HashToken(refreshToken)
 
 	flight, leader := s.startRefreshFlight(tokenHash)
@@ -203,7 +214,7 @@ func (s *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 		return s.validateReusedRefreshPair(ctx, pair)
 	}
 
-	pair, err := s.refreshOnce(ctx, tokenHash)
+	pair, err := s.refreshOnce(ctx, tokenHash, legacyBrowserID)
 	s.finishRefreshFlight(tokenHash, pair, err)
 	if err != nil {
 		return nil, err
@@ -211,7 +222,7 @@ func (s *TokenService) Refresh(ctx context.Context, refreshToken string) (*Token
 	return pair, nil
 }
 
-func (s *TokenService) refreshOnce(ctx context.Context, tokenHash string) (*TokenPair, error) {
+func (s *TokenService) refreshOnce(ctx context.Context, tokenHash, legacyBrowserID string) (*TokenPair, error) {
 	// 查找 Refresh Token 记录
 	rt, err := s.repo.RefreshToken.FindByHash(ctx, tokenHash)
 	if err != nil {
@@ -251,6 +262,13 @@ func (s *TokenService) refreshOnce(ctx context.Context, tokenHash string) (*Toke
 	if err != nil {
 		return nil, err
 	}
+	sessionID, valid, err := s.repo.UserDevice.ResolveSession(ctx, rt.UserID, rt.DeviceSessionID, legacyBrowserID)
+	if err == nil && !valid {
+		return nil, ErrTokenRevoked
+	}
+	if err != nil {
+		return nil, err
+	}
 
 	// 撤销旧的 Refresh Token（包括可能仍在后台补写队列里的副本）。
 	if err := s.repo.RefreshToken.Revoke(ctx, tokenHash); err != nil {
@@ -259,7 +277,7 @@ func (s *TokenService) refreshOnce(ctx context.Context, tokenHash string) (*Toke
 	s.untrackDelayedStore(tokenHash)
 
 	// 签发新的令牌对
-	pair, err := s.IssuePairBestEffort(ctx, user)
+	pair, err := s.issuePair(ctx, user, true, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,6 +295,13 @@ func (s *TokenService) validateReusedRefreshPair(ctx context.Context, pair *Toke
 		return nil, ErrInvalidRefreshToken
 	}
 	if _, err := s.refreshUser(ctx, claims.UserID, claims.SessionVersion); err != nil {
+		return nil, err
+	}
+	_, valid, err := s.repo.UserDevice.ResolveSession(ctx, claims.UserID, claims.DeviceSessionID, "")
+	if err == nil && !valid {
+		return nil, ErrTokenRevoked
+	}
+	if err != nil {
 		return nil, err
 	}
 	return pair, nil

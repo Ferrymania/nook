@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
+import toast from 'react-hot-toast'
+import { authAPI } from '../api/auth'
 import { prefetchCommonRouteChunks } from '../appRoutes'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -50,7 +52,16 @@ export function Layout() {
   const permissions = useLayoutPermissions(user)
   const sidebar = useLayoutSidebar(location.pathname)
 
-  const handleLogout = () => { logout(); navigate('/login') }
+  const handleLogout = async () => {
+    try {
+      await authAPI.logout()
+    } catch {
+      toast.error('未能确认设备已下线，请检查网络后重试')
+    } finally {
+      logout()
+      navigate('/login')
+    }
+  }
 
   const showSidebar = !isMediaView(location.pathname, location.search)
   const hideSearch = location.pathname.startsWith('/settings')

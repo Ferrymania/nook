@@ -89,6 +89,8 @@ type SessionTrackerService struct {
 
 	mu       sync.RWMutex
 	sessions map[string]RealtimeSession
+	limits   PlaybackLimits
+	slots    map[PlaybackTerminal]*playbackSlot
 	activity map[string]time.Time
 	now      func() time.Time
 }
@@ -97,6 +99,8 @@ func NewSessionTrackerService(log *zap.Logger) *SessionTrackerService {
 	return &SessionTrackerService{
 		log:      log,
 		sessions: make(map[string]RealtimeSession),
+		limits:   defaultPlaybackLimits(),
+		slots:    make(map[PlaybackTerminal]*playbackSlot),
 		activity: make(map[string]time.Time),
 		now:      time.Now,
 	}
@@ -175,11 +179,27 @@ func (s *SessionTrackerService) Logout(ctx context.Context, userID, deviceID, re
 		s.activity = make(map[string]time.Time)
 	}
 	s.activity[userID] = s.now()
+	if deviceID != "" {
+		delete(s.slots, PlaybackTerminal{userID, "emby:" + deviceID})
+		if strings.HasPrefix(deviceID, "browser:") {
+			for key := range s.slots {
+				if key.UserID == userID && strings.HasPrefix(key.DeviceID, "web:"+deviceID+":") {
+					delete(s.slots, key)
+				}
+			}
+		}
+	} else if remoteEndPoint == "" {
+		for key := range s.slots {
+			if key.UserID == userID {
+				delete(s.slots, key)
+			}
+		}
+	}
 	for key, sess := range s.sessions {
 		if sess.UserID != userID {
 			continue
 		}
-		if deviceID != "" && sess.DeviceID != deviceID {
+		if deviceID != "" && sess.DeviceID != deviceID && sess.BrowserDeviceID != deviceID {
 			continue
 		}
 		if deviceID == "" && remoteEndPoint != "" && sess.RemoteEndPoint != remoteEndPoint {

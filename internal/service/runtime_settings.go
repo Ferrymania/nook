@@ -8,23 +8,25 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/Ferrymania/nook/internal/config"
+	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
-func ApplyRuntimeSettings(ctx context.Context, cfg *config.Config, repos *repository.Container, log *zap.Logger) {
+func ApplyRuntimeSettings(ctx context.Context, cfg *config.Config, repos *repository.Container, log *zap.Logger) []model.Setting {
 	if cfg == nil || repos == nil || repos.Setting == nil {
-		return
+		return nil
 	}
 	rows, err := repos.Setting.All(ctx)
 	if err != nil {
 		if log != nil {
 			log.Warn("load runtime settings failed", zap.Error(err))
 		}
-		return
+		return nil
 	}
 	for _, row := range rows {
 		ApplyRuntimeSetting(cfg, row.Key, row.Value)
 	}
+	return rows
 }
 
 func ApplyRuntimeSetting(cfg *config.Config, key, value string) {
@@ -149,12 +151,19 @@ func ParseBoolSetting(value string, fallback bool) bool {
 }
 
 func parseBoolSetting(value string, fallback bool) bool {
+	if v, ok := boolSettingValue(value); ok {
+		return v
+	}
+	return fallback
+}
+
+func boolSettingValue(value string) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "yes", "on", "enabled", "启用", "开启":
-		return true
+		return true, true
 	case "0", "false", "no", "off", "disabled", "禁用", "关闭":
-		return false
+		return false, true
 	default:
-		return fallback
+		return false, false
 	}
 }

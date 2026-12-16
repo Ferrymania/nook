@@ -35,7 +35,7 @@ func (h *RefreshHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	tokens, err := h.svc.Auth.RefreshTokens(c.Request.Context(), req.RefreshToken)
+	tokens, err := h.svc.Auth.RefreshBrowserTokens(c.Request.Context(), req.RefreshToken, browserDeviceID(c))
 	if err != nil {
 		h.log.Debug("token refresh failed", zap.Error(err))
 

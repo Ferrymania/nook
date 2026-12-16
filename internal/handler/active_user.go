@@ -67,6 +67,9 @@ func activeUserRequired(svc *service.Container) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 40101, "message": "password changed; sign in again"})
 			return
 		}
+		if !validDeviceSession(c, svc, userID) {
+			return
+		}
 		settings := u.DecodePlaybackSettings()
 		c.Request = c.Request.WithContext(service.WithContentRatingPolicy(c.Request.Context(), model.ContentRatingPolicy{MaxContentRatingLevel: model.ContentRatingLevel(settings.ContentRatingLimit, "US"), HideUnrated: settings.HideUnrated}))
 		c.Next()
@@ -111,6 +114,9 @@ func activeEmbyUserRequired(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		c.Set(embyCtxUserName, u.Username)
+		if !validDeviceSession(c, svc, userID) {
+			return
+		}
 		settings := u.DecodePlaybackSettings()
 		c.Request = c.Request.WithContext(service.WithContentRatingPolicy(c.Request.Context(), model.ContentRatingPolicy{MaxContentRatingLevel: model.ContentRatingLevel(settings.ContentRatingLimit, "US"), HideUnrated: settings.HideUnrated}))
 		c.Next()
@@ -119,4 +125,34 @@ func activeEmbyUserRequired(svc *service.Container) gin.HandlerFunc {
 
 func matchesSessionVersion(c *gin.Context, u *model.User) bool {
 	return c.GetInt64(middleware.CtxSessionVersion) == u.SessionVersion
+}
+
+func validDeviceSession(c *gin.Context, svc *service.Container, userID string) bool {
+	id := c.GetString(middleware.CtxDeviceSessionID)
+	legacyID := ""
+	purpose := c.GetString(middleware.CtxTokenPurpose)
+	if id == "" && svc.Device != nil && (purpose == "" || purpose == model.EmbyTokenPurpose) {
+		legacyID = browserDeviceID(c)
+		if isEmbyPlayback(c) {
+			legacyID = embyClientInfoFromRequest(c).DeviceID
+		}
+	}
+	id, ok, err := svc.Repo.UserDevice.ResolveSession(c.Request.Context(), userID, id, legacyID)
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 50301, "message": "暂时无法验证登录设备"})
+		return false
+	}
+	if !ok {
+		if isEmbyPlayback(c) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"Code": 40101, "Message": "设备已下线，请重新登录"})
+		} else {
+			clearAccessTokenCookie(c)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 40101, "message": "设备已下线，请重新登录"})
+		}
+		return false
+	}
+	if id != "" {
+		c.Set(middleware.CtxDeviceSessionID, id)
+	}
+	return true
 }

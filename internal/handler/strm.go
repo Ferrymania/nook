@@ -757,6 +757,16 @@ func strmPlayHandler(svc *service.Container) gin.HandlerFunc {
 		if userAgent := c.GetHeader("User-Agent"); userAgent != "" {
 			q.Set("__ua", userAgent)
 		}
+		// Public STRM links have no Nook user and only count towards the global limit.
+		if svc.Sessions.PlaybackLimits().GlobalLimit() > 0 {
+			r := service.PlaybackRequest{PlaybackTerminal: service.PlaybackTerminal{DeviceID: "strm:" + playbackClient(c)}}
+			r.MediaID = provider + ":" + q.Get("acct") + ":" + q.Get("pickcode") + ":" + q.Get("ref") + ":" + q.Get("path")
+			finish, ok := admitPlayback(c, svc, r, false)
+			if !ok {
+				return
+			}
+			defer finishPlayback(c, finish)
+		}
 		result, err := svc.Strm.ResolvePlay(c.Request.Context(), provider, q)
 		if err != nil {
 			if errors.Is(err, service.ErrStrmPlayNotFound) {

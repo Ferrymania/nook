@@ -313,19 +313,144 @@ func TestBrowserDevicesPersistAndRemainSeparateFromPlayers(t *testing.T) {
 		t.Fatalf("browser list leaked other account's devices: %+v", rows)
 	}
 	n, err := svc.Repo.UserDevice.CountActiveClients(ctx, "user-a", time.Now().Add(-time.Hour))
-	if err != nil || n != 1 {
-		t.Fatalf("player limit counts browsers: %d, %v", n, err)
+	if err != nil || n != 3 {
+		t.Fatalf("want one player and two browsers: %d, %v", n, err)
 	}
-	if err := svc.Device.KickDevice(ctx, "user-a", browserID); err == nil {
-		t.Fatal("browser accepted a player-only kick")
+	if err := svc.Device.KickDevice(ctx, "user-a", browserID); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.Device.KickAllDevices(ctx, "user-a"); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = list("user-a", first)
 	for _, row := range rows {
-		if row.Kicked == row.Browser {
-			t.Fatalf("bulk kick must only mark player devices: %+v", rows)
+		if !row.Kicked {
+			t.Fatalf("bulk kick must also mark browsers: %+v", rows)
 		}
 	}
+}
+
+func TestSharedDeviceLoginLimit(t *testing.T) {
+	router, svc := newDeviceTestEnv(t)
+	seedDeviceUsers(t, svc)
+	ctx := t.Context()
+	if err := svc.Repo.DB.AutoMigrate(model.AllModels()...); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Secrets: config.SecretsConfig{JWTSecret: "device-limit-test"}}
+	secret := cfg.Secrets.JWTSecret
+	tokens := service.NewTokenService(cfg, svc.Log, svc.Repo)
+	svc.Auth = service.NewAuthService(cfg, svc.Log, svc.Repo, tokens, nil)
+	svc.Emby = service.NewEmbyService(cfg, svc.Log, svc.Repo)
+	svc.Audit = service.NewAuditService(svc.Log, svc.Repo)
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Repo.User.UpdateFields(ctx, "user-a", map[string]any{"password_hash": string(hash)}); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{service.SettingAntiShareEnabled: "true", service.SettingMaxLoggedClients: "1"} {
+		if err := svc.Repo.Setting.Set(ctx, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+	router.POST("/login", loginHandler(svc))
+	router.POST("/web", middleware.AuthRequired(secret), activeUserRequired(svc), ok)
+	router.POST("/logout", middleware.AuthRequired(secret), activeUserRequired(svc), logoutHandler(svc))
+	router.POST("/player/login", embyAuthByNameHandler(svc))
+	router.POST("/player", middleware.EmbyAuthRequired(secret), activeEmbyUserRequired(svc), ok)
+	router.POST("/player/logout", embySessionLogoutHandler(svc, secret))
+	call := func(path, token string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"username":"user-a","password":"test-password"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if strings.HasPrefix(path, "/player") {
+			req.Header.Set("X-Emby-Authorization", `Emby Client="SenPlayer", Device="TV", DeviceId="tv1"`)
+			req.Header.Set("X-Emby-Token", token)
+		} else if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s returned %d, want %d", path, w.Code, want)
+		}
+		if want == 403 && (!strings.Contains(w.Body.String(), "1/1") || strings.Contains(strings.ToLower(w.Body.String()), "token") || len(w.Result().Cookies()) != 0) {
+			t.Fatalf("unexpected response to rejected login at %s", path)
+		}
+		return w
+	}
+	first := call("/login", "", nil, 200)
+	var cookie *http.Cookie
+	for _, c := range first.Result().Cookies() {
+		if c.Name == browserDeviceCookie {
+			cookie = c
+		}
+	}
+	var login service.LoginResponse
+	if cookie == nil || json.Unmarshal(first.Body.Bytes(), &login) != nil || login.Tokens == nil {
+		t.Fatal("missing browser session")
+	}
+	call("/login", "", cookie, 200)
+	// Pre-upgrade tokens have no session ID, but a known browser cookie
+	// allows the next refresh to bind the existing slot.
+	legacy, err := tokens.IssuePair(ctx, login.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := svc.Auth.RefreshBrowserTokens(ctx, legacy.RefreshToken, "browser:"+cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("/web", upgraded.AccessToken, nil, 200)
+	call("/login", "", nil, 403)
+	call("/player/login", "", nil, 403)
+	call("/web", login.Tokens.AccessToken, cookie, 200)
+	pair, err := svc.Auth.RefreshTokens(ctx, login.Tokens.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("/logout", pair.AccessToken, cookie, 204)
+	call("/web", login.Tokens.AccessToken, cookie, 401)
+	call("/web", legacy.AccessToken, cookie, 401)
+	call("/web", upgraded.AccessToken, nil, 401)
+	if _, err := svc.Auth.RefreshBrowserTokens(ctx, legacy.RefreshToken, "browser:"+cookie.Value); err == nil {
+		t.Fatal("reused refresh revived logged-out browser")
+	}
+	player := call("/player/login", "", nil, 200)
+	var resp struct{ AccessToken string }
+	if json.Unmarshal(player.Body.Bytes(), &resp) != nil || resp.AccessToken == "" {
+		t.Fatal("missing player session")
+	}
+	call("/login", "", cookie, 403)
+	call("/player", resp.AccessToken, nil, 200)
+	call("/player/logout", resp.AccessToken, nil, 204)
+	call("/player", resp.AccessToken, nil, 401)
+	next := call("/login", "", cookie, 200)
+	call("/web", pair.AccessToken, cookie, 401)
+	if _, err := svc.Auth.RefreshTokens(ctx, pair.RefreshToken); err == nil {
+		t.Fatal("old refresh credential revived")
+	}
+	if json.Unmarshal(next.Body.Bytes(), &login) != nil {
+		t.Fatal("browser login failed")
+	}
+	if err := svc.Device.KickDevice(ctx, "user-a", "browser:"+cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	call("/web", login.Tokens.AccessToken, cookie, 401)
+	call("/web", legacy.AccessToken, cookie, 401)
+	call("/web", upgraded.AccessToken, nil, 401)
+	if _, err := svc.Auth.RefreshBrowserTokens(ctx, legacy.RefreshToken, "browser:"+cookie.Value); err == nil {
+		t.Fatal("reused refresh revived logged-out browser")
+	}
+	if _, err := svc.Auth.RefreshTokens(ctx, login.Tokens.RefreshToken); err == nil {
+		t.Fatal("kicked browser refreshed")
+	}
+	call("/player/login", "", nil, 200)
+	call("/player", resp.AccessToken, nil, 401)
 }

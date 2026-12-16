@@ -4,20 +4,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"strings"
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
 // DeviceService tracks devices and sessions and enforces anti-sharing limits.
-// Excess concurrent playback or logged-in terminals can disable an account.
-// Admin and protected accounts are exempt; enforcement defaults to off.
 type DeviceService struct {
 	log      *zap.Logger
 	repo     *repository.Container
@@ -42,9 +43,7 @@ func (s *DeviceService) SetSessionTracker(tracker *SessionTrackerService) {
 	s.sessions = tracker
 }
 
-// fingerprint derives a stable terminal hash from the device name. Client/app
-// names are deliberately ignored so one phone/TV/PC using multiple apps is
-// still counted as one terminal device; Client remains a login channel label.
+// Clients without a stable device ID fall back to their terminal name.
 func fingerprint(client, deviceName string) string {
 	terminal := strings.ToLower(strings.TrimSpace(deviceName))
 	if terminal == "" {
@@ -54,168 +53,147 @@ func fingerprint(client, deviceName string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// isProtected reports whether a user is exempt from automatic device restrictions.
-// Admins are always protected; the earliest admin (default admin) too.
-func (s *DeviceService) isProtected(ctx context.Context, u *model.User) bool {
-	return UserIsProtectedAccount(ctx, s.repo, u)
-}
-
 const BrowserClientName = "Nook Web"
 
-// RecordBrowser persists a browser independently of player device limits.
-func (s *DeviceService) RecordBrowser(ctx context.Context, userID, deviceID, deviceName, ip string) error {
-	now := s.now()
-	return s.repo.UserDevice.UpsertBrowser(ctx, &model.UserDevice{
-		UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: BrowserClientName,
-		LastIP: ip, FirstSeenAt: now, LastSeenAt: now, Browser: true,
-	})
+type DeviceLimitError struct{ Count, Limit int }
+
+func (e *DeviceLimitError) Error() string {
+	return fmt.Sprintf("已达到登录设备上限（%d/%d），请先在已登录设备的「我的设备」中将其他设备踢下线，或联系管理员。", e.Count, e.Limit)
 }
 
-// RecordLogin records (or refreshes) a login channel at authentication time and
-// runs the logged-in terminal count check. It is safe to call
-// on every Emby/Jellyfin AuthenticateByName request.
-func (s *DeviceService) RecordLogin(ctx context.Context, userID, deviceID, deviceName, client, ip string) {
-	if userID == "" {
-		return
-	}
-	username := ""
-	if u, _ := s.repo.User.FindByID(ctx, userID); u != nil {
-		username = u.Username
-	}
-	if deviceID == "" {
-		// Fall back to a fingerprint-derived id so headless clients still count.
-		deviceID = "fp-" + fingerprint(client, deviceName)
-	}
-	if s.sessions != nil {
-		s.sessions.RecordLogin(ctx, userID, username, deviceID, deviceName, client, ip)
-	}
-	fp := fingerprint(client, deviceName)
-	now := s.now()
+// LoginAdmission runs after password verification and before token issuance.
+type LoginAdmission func(context.Context, string) (string, error)
 
-	existing, _ := s.findTerminalDevice(ctx, userID, deviceID, fp)
-	if existing == nil {
-		_ = s.repo.UserDevice.Create(ctx, &model.UserDevice{
-			UserID:      userID,
-			DeviceID:    deviceID,
-			DeviceName:  deviceName,
-			Client:      client,
-			Fingerprint: fp,
-			LastIP:      ip,
-			FirstSeenAt: now,
-			LastSeenAt:  now,
-		})
-	} else {
-		existing.DeviceID = deviceID
-		existing.DeviceName = deviceName
-		existing.Client = client
-		existing.Fingerprint = fp
-		existing.LastIP = ip
-		existing.LastSeenAt = now
-		existing.Kicked = false
-		_ = s.repo.UserDevice.Save(ctx, existing)
-		s.deleteStaleTerminalDeviceRows(ctx, userID, fp, existing.ID)
-	}
-
-	cfg := loadBotConfig(ctx, s.repo)
-	if !cfg.AntiShareEnabled {
-		return
-	}
-
-	since := now.Add(-time.Duration(cfg.ClientActiveDays) * 24 * time.Hour)
-	if n, err := s.repo.UserDevice.CountActiveClients(ctx, userID, since); err == nil && int(n) > cfg.MaxLoggedClients {
-		s.disableForPolicy(ctx, userID, fmt.Sprintf("同时登录终端设备 %d 台，超过上限 %d 台", n, cfg.MaxLoggedClients))
-	}
-}
-
-// RecordPlayback marks a device as actively playing and runs the concurrent
-// playback anti-share check. Call from playback-progress reporting.
-func (s *DeviceService) RecordPlayback(ctx context.Context, userID, deviceID, deviceName, client string) {
-	if userID == "" {
-		return
-	}
-	if deviceID == "" {
-		deviceID = "fp-" + fingerprint(client, deviceName)
-	}
-	// Playback state is recorded by the reporting handler. Device policy bookkeeping
-	// must not overwrite its pause/stop state or turn "mark watched" into playback.
-	now := s.now()
-	fp := fingerprint(client, deviceName)
-	existing, _ := s.findTerminalDevice(ctx, userID, deviceID, fp)
-	if existing == nil {
-		existing = &model.UserDevice{
-			UserID:      userID,
-			DeviceID:    deviceID,
-			DeviceName:  deviceName,
-			Client:      client,
-			Fingerprint: fp,
-			FirstSeenAt: now,
-			LastSeenAt:  now,
+func (s *DeviceService) Admission(device model.UserDevice) LoginAdmission {
+	return func(ctx context.Context, userID string) (string, error) {
+		if s == nil {
+			return "", nil
 		}
-		existing.LastPlayAt = &now
-		_ = s.repo.UserDevice.Create(ctx, existing)
-	} else {
-		existing.DeviceID = deviceID
-		existing.DeviceName = deviceName
-		existing.Client = client
-		existing.Fingerprint = fp
-		existing.LastSeenAt = now
-		existing.LastPlayAt = &now
-		_ = s.repo.UserDevice.Save(ctx, existing)
-		s.deleteStaleTerminalDeviceRows(ctx, userID, fp, existing.ID)
-	}
-
-	cfg := loadBotConfig(ctx, s.repo)
-	if !cfg.AntiShareEnabled {
-		return
-	}
-	since := now.Add(-time.Duration(cfg.PlayWindowSeconds) * time.Second)
-	if n, err := s.repo.UserDevice.CountConcurrentPlaying(ctx, userID, since); err == nil && int(n) > cfg.MaxConcurrentPlay {
-		s.disableForPolicy(ctx, userID, fmt.Sprintf("同时播放终端设备 %d 台，超过上限 %d 台", n, cfg.MaxConcurrentPlay))
+		d := device
+		d.UserID = userID
+		return s.admitLogin(ctx, &d)
 	}
 }
 
-func (s *DeviceService) findTerminalDevice(ctx context.Context, userID, deviceID, fp string) (*model.UserDevice, error) {
-	existing, err := s.repo.UserDevice.Find(ctx, userID, deviceID)
-	if err != nil || existing != nil {
-		return existing, err
-	}
-	if strings.TrimSpace(fp) == "" {
-		return nil, nil
-	}
-	return s.repo.UserDevice.FindByFingerprint(ctx, userID, fp)
+func (s *DeviceService) RecordLogin(ctx context.Context, userID, deviceID, deviceName, client, ip string) error {
+	_, err := s.admitLogin(ctx, &model.UserDevice{UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: client, LastIP: ip})
+	return err
 }
 
-func (s *DeviceService) deleteStaleTerminalDeviceRows(ctx context.Context, userID, fp, keepID string) {
-	if strings.TrimSpace(fp) == "" || strings.TrimSpace(keepID) == "" {
-		return
+// Serialize admissions on the user row, including the first login when no device
+// row exists yet. A rejected login must leave all existing sessions untouched.
+func (s *DeviceService) admitLogin(ctx context.Context, d *model.UserDevice) (string, error) {
+	if !d.Browser {
+		d.Fingerprint = fingerprint(d.Client, d.DeviceName)
+		if d.DeviceID == "" {
+			d.DeviceID = "fp-" + d.Fingerprint
+		}
+		if strings.HasPrefix(d.DeviceID, "browser:") {
+			return "", errors.New("invalid player device id")
+		}
 	}
-	if err := s.repo.UserDevice.DeleteByFingerprintExcept(ctx, userID, fp, keepID); err != nil && s.log != nil {
-		s.log.Warn("device terminal cleanup failed",
-			zap.String("user_id", userID),
-			zap.String("fingerprint", fp),
-			zap.Error(err))
+	var user model.User
+	err := s.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", d.UserID).Error; err != nil {
+			return err
+		}
+		repos := repository.New(tx)
+		now := s.now()
+		cfg := loadBotConfig(ctx, repos)
+		limited := cfg.AntiShareEnabled && !UserIsProtectedAccount(ctx, repos, &user)
+		if cfg.ClientActiveDays < 1 {
+			cfg.ClientActiveDays = defaultBotConfig().ClientActiveDays
+		}
+		if cfg.MaxLoggedClients < 1 {
+			cfg.MaxLoggedClients = defaultBotConfig().MaxLoggedClients
+		}
+		since := now.Add(-time.Duration(cfg.ClientActiveDays) * 24 * time.Hour)
+		if limited {
+			// Reclaim stale slots on demand. An old token cannot reclaim a slot
+			// that has since been allocated to another login.
+			if err := tx.Model(&model.UserDevice{}).Where("user_id = ? AND kicked = false AND last_seen_at < ?", d.UserID, since).Update("kicked", true).Error; err != nil {
+				return err
+			}
+		}
+		devices := repos.UserDevice
+		old, err := devices.Find(ctx, d.UserID, d.DeviceID)
+		if err != nil {
+			return err
+		}
+		d.LastSeenAt = now
+		if old != nil && !old.Kicked {
+			d.ID = old.ID
+			updated := tx.Model(old).Where("kicked = false").Updates(map[string]any{
+				"device_id": d.DeviceID, "device_name": d.DeviceName, "client": d.Client,
+				"fingerprint": d.Fingerprint, "last_ip": d.LastIP, "last_seen_at": now,
+			})
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if updated.RowsAffected == 0 {
+				return errors.New("device session changed during login")
+			}
+			return nil
+		}
+		if limited {
+			n, err := devices.CountActiveClients(ctx, d.UserID, since)
+			if err != nil {
+				return err
+			}
+			if int(n) >= cfg.MaxLoggedClients {
+				return &DeviceLimitError{int(n), cfg.MaxLoggedClients}
+			}
+		}
+		// A new row ID invalidates credentials from the previous login.
+		if old != nil {
+			if err := devices.Delete(ctx, old.ID); err != nil {
+				return err
+			}
+		}
+		d.FirstSeenAt = now
+		return devices.Create(ctx, d)
+	})
+	if err != nil {
+		var limit *DeviceLimitError
+		if errors.As(err, &limit) {
+			s.notifyAdminMsg(ctx, fmt.Sprintf("⚠️ 账号 <b>%s</b> 已达到登录设备上限（%d/%d），已拒绝新设备 %s 登录。", html.EscapeString(user.Username), limit.Count, limit.Limit, html.EscapeString(deviceLabel(d.DeviceName, d.Client))))
+			return "", err
+		}
+		if s.log != nil {
+			s.log.Warn("device admission failed", zap.Error(err))
+		}
+		return "", errors.New("暂时无法验证登录设备，请稍后重试")
 	}
+	return d.ID, nil
 }
 
-func (s *DeviceService) disableForPolicy(ctx context.Context, userID, reason string) {
-	u, err := s.repo.User.FindByID(ctx, userID)
-	if err != nil || u == nil || !u.IsActive {
-		return
+// RecordPlayback updates the signed-in device. Legacy clients may not yet
+// have a device record, so register them under the same limit, never on a kick.
+func (s *DeviceService) RecordPlayback(ctx context.Context, userID, deviceID, deviceName, client string, sessionID ...string) {
+	var id string
+	if len(sessionID) > 0 {
+		id = sessionID[0]
 	}
-	if s.isProtected(ctx, u) {
-		s.log.Info("device policy: skipping protected account", zap.String("user", u.Username), zap.String("reason", reason))
-		return
+	if id == "" {
+		if deviceID == "" {
+			deviceID = "fp-" + fingerprint(client, deviceName)
+		}
+		d, err := s.repo.UserDevice.Find(ctx, userID, deviceID)
+		if err != nil || (d != nil && d.Kicked) {
+			return
+		}
+		if d == nil {
+			d = &model.UserDevice{UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: client}
+			if _, err := s.admitLogin(ctx, d); err != nil {
+				return
+			}
+		}
+		id = d.ID
 	}
 	now := s.now()
-	_ = s.repo.User.UpdateFields(ctx, userID, map[string]any{
-		"is_active":          false,
-		"last_share_warn_at": &now,
-	})
-	_ = s.repo.UserDevice.SetKickedByUser(ctx, userID, true)
-	disableText := fmt.Sprintf("⛔️ 账号 <b>%s</b> 因触发设备规则已被禁用：%s\n请在用户管理中检查设备并处理账号状态。",
-		html.EscapeString(u.Username), html.EscapeString(reason))
-	s.notifyAdminMsg(ctx, disableText)
-	s.log.Warn("device policy: disabled account", zap.String("user", u.Username), zap.String("reason", reason))
+	s.repo.DB.WithContext(ctx).Model(&model.UserDevice{}).
+		Where("user_id = ? AND id = ? AND browser = false AND kicked = false", userID, id).
+		Updates(map[string]any{"last_seen_at": now, "last_play_at": now})
 }
 
 func (s *DeviceService) now() time.Time {

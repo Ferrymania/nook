@@ -22,7 +22,7 @@ const (
 	SettingAntiShareEnabled  = "device.antishare_enabled"   // 总开关（默认关）
 	SettingMaxConcurrentPlay = "device.max_concurrent_play" // 最大并发播放设备
 	SettingMaxLoggedClients  = "device.max_logged_clients"  // 最大同时登录终端
-	SettingPlayWindowSeconds = "device.play_window_seconds" // 并发播放判定窗口（秒）
+	SettingPlayWindowSeconds = "device.play_window_seconds" // 播放异常断开的释放时间（秒）
 	SettingClientActiveDays  = "device.client_active_days"  // 登录设备活跃天数窗口
 
 	// 受保护账号同时用于设备策略和用户管理。
@@ -31,21 +31,17 @@ const (
 
 // botConfig 是设备管控的已解析配置（含默认值）。
 type botConfig struct {
-	AntiShareEnabled  bool
-	MaxConcurrentPlay int
-	MaxLoggedClients  int
-	PlayWindowSeconds int
-	ClientActiveDays  int
+	AntiShareEnabled bool
+	MaxLoggedClients int
+	ClientActiveDays int
 }
 
 // defaultBotConfig returns the safe defaults requested by the operator.
 func defaultBotConfig() botConfig {
 	return botConfig{
-		AntiShareEnabled:  false, // 防共享默认关闭，需管理员显式开启
-		MaxConcurrentPlay: 1,
-		MaxLoggedClients:  3,
-		PlayWindowSeconds: 90,
-		ClientActiveDays:  30,
+		AntiShareEnabled: false, // 防共享默认关闭，需管理员显式开启
+		MaxLoggedClients: 3,
+		ClientActiveDays: 30,
 	}
 }
 
@@ -61,9 +57,7 @@ func loadBotConfig(ctx context.Context, repo *repository.Container) botConfig {
 		return v
 	}
 	cfg.AntiShareEnabled = parseBoolSetting(get(SettingAntiShareEnabled), cfg.AntiShareEnabled)
-	cfg.MaxConcurrentPlay = parseIntSettingDefault(get(SettingMaxConcurrentPlay), cfg.MaxConcurrentPlay)
 	cfg.MaxLoggedClients = parseIntSettingDefault(get(SettingMaxLoggedClients), cfg.MaxLoggedClients)
-	cfg.PlayWindowSeconds = parseIntSettingDefault(get(SettingPlayWindowSeconds), cfg.PlayWindowSeconds)
 	cfg.ClientActiveDays = parseIntSettingDefault(get(SettingClientActiveDays), cfg.ClientActiveDays)
 	return cfg
 }

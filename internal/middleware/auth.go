@@ -14,12 +14,13 @@ import (
 
 // Claims is the JWT payload we issue.
 type Claims struct {
-	UserID         string `json:"uid"`
-	Role           string `json:"role"`
-	Tier           string `json:"tier,omitempty"`
-	Purpose        string `json:"purpose,omitempty"`
-	MediaID        string `json:"media_id,omitempty"`
-	SessionVersion int64  `json:"sv,omitempty"`
+	UserID          string `json:"uid"`
+	Role            string `json:"role"`
+	Tier            string `json:"tier,omitempty"`
+	Purpose         string `json:"purpose,omitempty"`
+	MediaID         string `json:"media_id,omitempty"`
+	DeviceSessionID string `json:"dsid,omitempty"`
+	SessionVersion  int64  `json:"sv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -61,6 +62,7 @@ func AuthRequired(secret string) gin.HandlerFunc {
 		c.Set(CtxTokenPurpose, claims.Purpose)
 		c.Set(CtxTokenMediaID, claims.MediaID)
 		c.Set(CtxSessionVersion, claims.SessionVersion)
+		c.Set(CtxDeviceSessionID, claims.DeviceSessionID)
 		c.Next()
 	}
 }

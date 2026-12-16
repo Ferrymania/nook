@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Ferrymania/nook/internal/middleware"
 	"github.com/Ferrymania/nook/internal/service"
 )
 
@@ -63,7 +64,7 @@ func embyPlayingProgressHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		clientInfo := embyClientInfoFromRequest(c)
-		if svc.Device != nil && svc.Device.IsTerminalKicked(c.Request.Context(), uid, clientInfo.DeviceID, clientInfo.DeviceName, clientInfo.Client) {
+		if svc.Device != nil && c.GetString(middleware.CtxDeviceSessionID) == "" && svc.Device.IsTerminalKicked(c.Request.Context(), uid, clientInfo.DeviceID, clientInfo.DeviceName, clientInfo.Client) {
 			c.Status(http.StatusUnauthorized)
 			return
 		}
@@ -81,6 +82,13 @@ func embyPlayingProgressHandler(svc *service.Container) gin.HandlerFunc {
 			paused = strings.EqualFold(embyFirstNonEmptyString(req.EventName, firstQueryValue(c, "EventName", "eventName")), "Pause")
 		}
 		if svc.Sessions != nil {
+			sourceID := embyFirstNonEmptyString(req.MediaSourceID, firstQueryValue(c, "MediaSourceId", "mediaSourceId"))
+			if svc.Sessions.PlaybackLimits().Enabled() {
+				r := playbackIdentity(c, itemID, "")
+				r.SessionID = playSessionID
+				r.SourceID = sourceID
+				svc.Sessions.ReportPlayback(r, 0, stopped)
+			}
 			svc.Sessions.RecordPlaybackState(c.Request.Context(), uid, embyContextUserName(c),
 				clientInfo.DeviceID,
 				clientInfo.DeviceName,
@@ -88,14 +96,14 @@ func embyPlayingProgressHandler(svc *service.Container) gin.HandlerFunc {
 				c.ClientIP(),
 				service.PlaybackState{
 					ItemID: itemID, PositionTicks: pos, RuntimeTicks: runTime, IsPaused: paused, Stopped: stopped,
-					MediaSourceID: embyFirstNonEmptyString(req.MediaSourceID, firstQueryValue(c, "MediaSourceId", "mediaSourceId")),
+					MediaSourceID: sourceID,
 				})
 		}
 		if svc.Device != nil && !stopped {
 			svc.Device.RecordPlayback(c.Request.Context(), uid,
 				clientInfo.DeviceID,
 				clientInfo.DeviceName,
-				clientInfo.Client)
+				clientInfo.Client, c.GetString(middleware.CtxDeviceSessionID))
 		}
 		c.Status(http.StatusNoContent)
 	}
@@ -136,7 +144,7 @@ func embyMarkPlayedHandler(svc *service.Container, played bool) gin.HandlerFunc 
 		}
 		if played && svc.Device != nil {
 			clientInfo := embyClientInfoFromRequest(c)
-			svc.Device.RecordPlayback(c.Request.Context(), uid, clientInfo.DeviceID, clientInfo.DeviceName, clientInfo.Client)
+			svc.Device.RecordPlayback(c.Request.Context(), uid, clientInfo.DeviceID, clientInfo.DeviceName, clientInfo.Client, c.GetString(middleware.CtxDeviceSessionID))
 		}
 		out, _ := svc.Emby.Item(c.Request.Context(), mid, uid)
 		if out != nil {

@@ -199,6 +199,7 @@ export function stopHLSJob(mediaId: string): void {
 // relying on an axios request surviving page navigation or tab close.
 export function postPlaybackProgressKeepalive(payload: {
   media_id: string
+  player_id?: string
   position_ms: number
   duration_ms: number
   session_id?: string

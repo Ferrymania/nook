@@ -77,7 +77,7 @@ func deviceListResponse(devices []model.UserDevice, currentBrowserID string) dev
 	items := make([]devicePayload, 0, len(devices))
 	for _, d := range devices {
 		item := toDevicePayload(d)
-		item.Current = d.Browser && currentBrowserID != "" && d.DeviceID == currentBrowserID
+		item.Current = d.Browser && currentBrowserID != "" && (d.DeviceID == currentBrowserID || d.ID == currentBrowserID)
 		items = append(items, item)
 	}
 	return deviceListPayload{Devices: items}
@@ -121,7 +121,7 @@ func myKickDeviceHandler(svc *service.Container) gin.HandlerFunc {
 func myKickAllDevicesHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := sessionUserID(c)
-		if err := svc.Device.KickAllDevices(c.Request.Context(), userID); err != nil {
+		if err := svc.Device.KickOtherDevices(c.Request.Context(), userID, c.GetString(middleware.CtxDeviceSessionID)); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

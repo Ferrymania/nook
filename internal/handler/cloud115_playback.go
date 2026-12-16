@@ -81,6 +81,11 @@ func cloud115HLSMasterHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		definition, _ := strconv.Atoi(c.Query("definition"))
+		finish, ok := checkPlayback(c, svc, m.ID, false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		err = svc.Cloud115.HLSProxy().ServeMaster(c.Request.Context(), c.Writer, c.Request, m.ID, definition)
 		if err == nil {
 			return
@@ -127,6 +132,11 @@ func cloud115HLSSessionHandler(svc *service.Container) gin.HandlerFunc {
 		if !enforceScopedPlaybackToken(c, mediaID) {
 			return
 		}
+		finish, ok := checkPlayback(c, svc, mediaID, false)
+		if !ok {
+			return
+		}
+		defer finishPlayback(c, finish)
 		err := svc.Cloud115.HLSProxy().ServeChild(
 			c.Request.Context(),
 			c.Writer,

@@ -29,8 +29,14 @@ func loginHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		resp, err := svc.Auth.Login(c.Request.Context(), req.Username, req.Password)
+		device := browserLoginDevice(c)
+		resp, err := svc.Auth.Login(c.Request.Context(), req.Username, req.Password, svc.Device.Admission(device))
 		if err != nil {
+			var limit *service.DeviceLimitError
+			if errors.As(err, &limit) {
+				c.JSON(http.StatusForbidden, gin.H{"error": limit.Error()})
+				return
+			}
 			if errors.Is(err, service.ErrWebAccessDisabled) {
 				denyWebAccess(c)
 				return
@@ -47,13 +53,9 @@ func loginHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		if resp.Tokens != nil && !resp.User.ForcePasswordReset {
-			deviceID := rememberBrowserDevice(c, svc, resp.User.ID)
+			setBrowserDeviceCookie(c, device.DeviceID)
 			if svc.Sessions != nil {
-				if deviceID != "" {
-					svc.Sessions.RecordLogin(c.Request.Context(), resp.User.ID, resp.User.Username, deviceID, "", service.BrowserClientName, c.ClientIP())
-				} else {
-					svc.Sessions.RecordLogin(c.Request.Context(), resp.User.ID, resp.User.Username, "", "Web", "Web", c.ClientIP())
-				}
+				svc.Sessions.RecordLogin(c.Request.Context(), resp.User.ID, resp.User.Username, device.DeviceID, "", service.BrowserClientName, c.ClientIP())
 			}
 		}
 		if resp.Tokens != nil {
@@ -74,7 +76,8 @@ func registerHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		u, tokens, err := svc.Auth.Register(c.Request.Context(), req.Username, req.Password)
+		device := browserLoginDevice(c)
+		u, tokens, err := svc.Auth.Register(c.Request.Context(), req.Username, req.Password, svc.Device.Admission(device))
 		if err != nil {
 			if errors.Is(err, service.ErrUsernameTaken) {
 				c.JSON(http.StatusConflict, gin.H{"error": "username taken"})
@@ -93,7 +96,7 @@ func registerHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		if tokens != nil {
-			rememberBrowserDevice(c, svc, u.ID)
+			setBrowserDeviceCookie(c, device.DeviceID)
 			setAccessTokenCookie(c, tokens.AccessToken, int(tokens.ExpiresIn))
 		}
 		c.JSON(http.StatusCreated, gin.H{

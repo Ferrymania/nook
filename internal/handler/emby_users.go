@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/service"
 )
 
@@ -36,26 +37,20 @@ func embyAuthByNameHandler(svc *service.Container) gin.HandlerFunc {
 			embyError(c, http.StatusBadRequest, "missing username or password")
 			return
 		}
-		user, accessToken, err := svc.Auth.LoginEmby(c.Request.Context(), req.Username, password)
+		clientInfo := embyClientInfoFromRequest(c)
+		device := model.UserDevice{DeviceID: clientInfo.DeviceID, DeviceName: clientInfo.DeviceName, Client: clientInfo.Client, LastIP: c.ClientIP()}
+		user, accessToken, err := svc.Auth.LoginEmby(c.Request.Context(), req.Username, password, svc.Device.Admission(device))
 		if err != nil {
 			status := http.StatusUnauthorized
-			if errors.Is(err, service.ErrPasswordResetRequired) {
+			var limit *service.DeviceLimitError
+			if errors.Is(err, service.ErrPasswordResetRequired) || errors.As(err, &limit) {
 				status = http.StatusForbidden
 			}
 			embyError(c, status, err.Error())
 			return
 		}
-		// 记录登录设备会话并执行防共享检测（登录客户端数 / 设备指纹）。
-		clientInfo := embyClientInfoFromRequest(c)
 		if svc.Sessions != nil {
 			svc.Sessions.RecordLogin(c.Request.Context(), user.ID, user.Username,
-				clientInfo.DeviceID,
-				clientInfo.DeviceName,
-				clientInfo.Client,
-				c.ClientIP())
-		}
-		if svc.Device != nil {
-			svc.Device.RecordLogin(c.Request.Context(), user.ID,
 				clientInfo.DeviceID,
 				clientInfo.DeviceName,
 				clientInfo.Client,

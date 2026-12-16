@@ -57,11 +57,19 @@ func updateSettingHandler(svc *service.Container) gin.HandlerFunc {
 			c.Status(http.StatusNoContent)
 			return
 		}
+		if service.IsPlaybackLimitSetting(req.Key) {
+			limits := svc.Sessions.PlaybackLimits()
+			if err := limits.Set(req.Key, req.Value); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+		}
 		if err := svc.Repo.Setting.Set(c.Request.Context(), req.Key, req.Value); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 		service.ApplyRuntimeSetting(svc.Cfg, req.Key, req.Value)
+		svc.Sessions.ApplyPlaybackLimit(req.Key, req.Value)
 		switch req.Key {
 		case service.SettingTelegramEnabled, service.SettingTelegramBotToken, service.SettingTelegramAdminChatID:
 			svc.Telegram.ReloadSettings(c.Request.Context())

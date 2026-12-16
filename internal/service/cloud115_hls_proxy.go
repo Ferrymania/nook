@@ -128,7 +128,7 @@ func (p *Cloud115HLSProxy) ServeMaster(ctx context.Context, w http.ResponseWrite
 // ServeChild 代理 variant/分片；variant 播放列表会继续重写为同源地址。
 func (p *Cloud115HLSProxy) ServeChild(ctx context.Context, w http.ResponseWriter, r *http.Request, sessionID, key string) error {
 	session, upstream, ok := p.lookup(sessionID, key)
-	if !ok {
+	if mediaID := r.URL.Query().Get("media_id"); !ok || (mediaID != "" && mediaID != session.MediaID) {
 		return ErrCloud115HLSSessionNotFound
 	}
 	resp, err := p.fetchUpstream(ctx, upstream, r.Header.Get("Range"))
@@ -341,7 +341,7 @@ func (p *Cloud115HLSProxy) proxyURL(session *cloud115HLSSession, upstream, rawQu
 func childProxyQuery(rawQuery, mediaID string) string {
 	values, _ := url.ParseQuery(rawQuery)
 	keep := url.Values{}
-	for _, key := range []string{"token", "api_key", "apiKey", "ApiKey", "profile_id", "profile_pin_token"} {
+	for _, key := range []string{"token", "api_key", "apiKey", "ApiKey", "profile_id", "profile_pin_token", "player_id"} {
 		if value := strings.TrimSpace(values.Get(key)); value != "" {
 			keep.Set(key, value)
 		}

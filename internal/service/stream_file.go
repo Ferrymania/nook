@@ -71,6 +71,13 @@ func (s *StreamService) ServeFileWithCloudMode(w http.ResponseWriter, r *http.Re
 		// 云盘播放 URL 先规范化为相对路径，免疫扫描时固化的旧 host；
 		// 指向别的 Nook 实例的地址保持原样，按第三方直链透传。
 		target := normalizeCloudPlayTarget(r.Context(), s.repo, s.cfg, r, strmURL)
+		// For a limited public route, handle the fallback here so this same
+		// playback doesn't need a second, anonymous slot after the redirect.
+		if s.strm != nil && strings.HasPrefix(target, "/api/strm/play/") {
+			if s.sessions.PlaybackLimits().GlobalLimit() > 0 {
+				return s.strm.servePlayTarget(r.Context(), w, r, target, false)
+			}
+		}
 		target = withAuthTokenForInternalRedirect(target, r, PublicServerURL(r.Context(), s.repo, s.cfg))
 		setCloudRedirectNoStore(w)
 		http.Redirect(w, r, absoluteInternalRedirect(target, r), http.StatusFound)

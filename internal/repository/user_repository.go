@@ -131,8 +131,16 @@ func (r *UserRepository) ReplacePassword(ctx context.Context, id, currentHash, n
 	if signOutDevices {
 		fields["session_version"] = gorm.Expr("session_version + 1")
 	}
-	result := r.db.WithContext(ctx).Model(&model.User{}).Where("id = ? AND password_hash = ?", id, currentHash).Updates(fields)
-	return result.RowsAffected == 1, result.Error
+	var changed bool
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.User{}).Where("id = ? AND password_hash = ?", id, currentHash).Updates(fields)
+		changed = result.RowsAffected == 1
+		if result.Error != nil || !changed || !signOutDevices {
+			return result.Error
+		}
+		return tx.Model(&model.UserDevice{}).Where("user_id = ? AND kicked = false", id).Update("kicked", true).Error
+	})
+	return changed && err == nil, err
 }
 
 func passwordFields(hash string) map[string]any {

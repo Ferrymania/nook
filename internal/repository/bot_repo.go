@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -78,43 +77,38 @@ func (r *RegistrationCodeRepository) CountUnused(ctx context.Context) (int64, er
 // UserDeviceRepository persists model.UserDevice records.
 type UserDeviceRepository struct{ db *gorm.DB }
 
-// Player policies and kick requests apply only to devices that authenticate
-// through the player device service. Browser rows are login history.
-func playerDeviceRows(q *gorm.DB) *gorm.DB {
-	return q.Where("browser = ?", false)
+// ResolveSession validates a signed session ID. For credentials issued before
+// device binding, use a known browser cookie or player ID when available.
+func (r *UserDeviceRepository) ResolveSession(ctx context.Context, userID, id, legacyDeviceID string) (string, bool, error) {
+	if id == "" && legacyDeviceID == "" {
+		return "", true, nil
+	}
+	q := r.db.WithContext(ctx).Where("user_id = ?", userID)
+	if id != "" {
+		q = q.Where("id = ?", id)
+	} else {
+		q = q.Where("device_id = ?", legacyDeviceID)
+	}
+	var row model.UserDevice
+	res := q.Select("id", "kicked", "last_seen_at").Limit(1).Find(&row)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return "", id == "", res.Error
+	}
+	if row.Kicked {
+		return "", false, nil
+	}
+	// Regular use keeps the slot active without a write on every request.
+	if time.Since(row.LastSeenAt) >= 5*time.Minute {
+		res = r.db.WithContext(ctx).Model(&model.UserDevice{}).Where("id = ? AND kicked = false", row.ID).Update("last_seen_at", time.Now())
+		return row.ID, res.RowsAffected == 1, res.Error
+	}
+	return row.ID, true, nil
 }
 
-func (r *UserDeviceRepository) UpsertBrowser(ctx context.Context, d *model.UserDevice) error {
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_id"}, {Name: "device_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"device_name", "last_ip", "last_seen_at", "updated_at"}),
-		Where: clause.Where{Exprs: []clause.Expression{clause.Expr{
-			SQL: "user_devices.browser AND user_devices.last_seen_at <= EXCLUDED.last_seen_at",
-		}}},
-	}).Create(d).Error
-}
-
-// Find returns a player device for (user, device), or (nil, nil) when absent.
 func (r *UserDeviceRepository) Find(ctx context.Context, userID, deviceID string) (*model.UserDevice, error) {
 	var d model.UserDevice
-	err := playerDeviceRows(r.db.WithContext(ctx)).
+	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND device_id = ?", userID, deviceID).First(&d).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &d, nil
-}
-
-// FindByFingerprint returns the newest row for a terminal fingerprint.
-func (r *UserDeviceRepository) FindByFingerprint(ctx context.Context, userID, fingerprint string) (*model.UserDevice, error) {
-	var d model.UserDevice
-	err := playerDeviceRows(r.db.WithContext(ctx)).
-		Where("user_id = ? AND fingerprint = ?", userID, fingerprint).
-		Order("last_seen_at desc").
-		First(&d).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -129,11 +123,6 @@ func (r *UserDeviceRepository) Create(ctx context.Context, d *model.UserDevice) 
 	return r.db.WithContext(ctx).Create(d).Error
 }
 
-// Save persists changes to an existing device row.
-func (r *UserDeviceRepository) Save(ctx context.Context, d *model.UserDevice) error {
-	return r.db.WithContext(ctx).Save(d).Error
-}
-
 // ListByUser returns all device rows for a user, newest activity first.
 func (r *UserDeviceRepository) ListByUser(ctx context.Context, userID string) ([]model.UserDevice, error) {
 	var rows []model.UserDevice
@@ -142,24 +131,12 @@ func (r *UserDeviceRepository) ListByUser(ctx context.Context, userID string) ([
 	return rows, err
 }
 
-// CountActiveClients counts distinct terminal devices for a user that were
-// seen on or after `since`. Multiple apps on the same terminal share the same
-// fingerprint and count as one terminal; rows remain as login channels.
+// Each browser cookie or player device ID has one unique row per account.
 func (r *UserDeviceRepository) CountActiveClients(ctx context.Context, userID string, since time.Time) (int64, error) {
 	var n int64
-	err := playerDeviceRows(r.db.WithContext(ctx).Model(&model.UserDevice{})).
+	err := r.db.WithContext(ctx).Model(&model.UserDevice{}).
 		Where("user_id = ? AND last_seen_at >= ? AND kicked = ?", userID, since, false).
-		Select("COUNT(DISTINCT COALESCE(NULLIF(fingerprint, ''), device_id))").Scan(&n).Error
-	return n, err
-}
-
-// CountConcurrentPlaying counts terminal devices for a user whose last playback
-// ping was on or after `since` (used for the max concurrent playback rule).
-func (r *UserDeviceRepository) CountConcurrentPlaying(ctx context.Context, userID string, since time.Time) (int64, error) {
-	var n int64
-	err := playerDeviceRows(r.db.WithContext(ctx).Model(&model.UserDevice{})).
-		Where("user_id = ? AND last_play_at IS NOT NULL AND last_play_at >= ?", userID, since).
-		Select("COUNT(DISTINCT COALESCE(NULLIF(fingerprint, ''), device_id))").Scan(&n).Error
+		Count(&n).Error
 	return n, err
 }
 
@@ -173,29 +150,14 @@ func (r *UserDeviceRepository) DeleteByUser(ctx context.Context, userID string) 
 	return r.db.WithContext(ctx).Unscoped().Where("user_id = ?", userID).Delete(&model.UserDevice{}).Error
 }
 
-// DeleteByFingerprintExcept removes stale login-channel rows for the same
-// terminal, leaving the selected canonical row.
-func (r *UserDeviceRepository) DeleteByFingerprintExcept(ctx context.Context, userID, fingerprint, keepID string) error {
-	return playerDeviceRows(r.db.WithContext(ctx).Unscoped()).
-		Where("user_id = ? AND fingerprint = ? AND id <> ?", userID, fingerprint, keepID).
-		Delete(&model.UserDevice{}).Error
-}
-
 // SetKicked marks a device as kicked (forces re-login on next request).
 func (r *UserDeviceRepository) SetKicked(ctx context.Context, id string, kicked bool) error {
-	return playerDeviceRows(r.db.WithContext(ctx).Model(&model.UserDevice{})).Where("id = ?", id).
+	return r.db.WithContext(ctx).Model(&model.UserDevice{}).Where("id = ?", id).
 		Update("kicked", kicked).Error
 }
 
-// SetKickedByFingerprint marks every row for a terminal fingerprint.
-func (r *UserDeviceRepository) SetKickedByFingerprint(ctx context.Context, userID, fingerprint string, kicked bool) error {
-	return playerDeviceRows(r.db.WithContext(ctx).Model(&model.UserDevice{})).
-		Where("user_id = ? AND fingerprint = ?", userID, fingerprint).
-		Update("kicked", kicked).Error
-}
-
-// SetKickedByUser marks every player device for a user as kicked/un-kicked.
+// SetKickedByUser marks every device for a user as kicked/un-kicked.
 func (r *UserDeviceRepository) SetKickedByUser(ctx context.Context, userID string, kicked bool) error {
-	return playerDeviceRows(r.db.WithContext(ctx).Model(&model.UserDevice{})).Where("user_id = ?", userID).
+	return r.db.WithContext(ctx).Model(&model.UserDevice{}).Where("user_id = ?", userID).
 		Update("kicked", kicked).Error
 }

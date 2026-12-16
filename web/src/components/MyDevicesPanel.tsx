@@ -51,7 +51,7 @@ export function MyDevicesPanel() {
     setKickingAll(true)
     try {
       await devicesAPI.kickAllMine()
-      toast.success('全部播放器客户端已下线')
+      toast.success('其他设备已下线')
       await load()
     } catch {
       toast.error('操作失败')
@@ -85,11 +85,11 @@ export function MyDevicesPanel() {
           <button
             type="button"
             onClick={() => void kickAll()}
-            disabled={kickingAll || !devices.some((device) => !device.browser)}
+            disabled={kickingAll || !devices.some((device) => !device.kicked && !device.current)}
             className="inline-flex items-center gap-2 rounded-xl border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-500 transition-colors hover:bg-rose-50 disabled:opacity-40"
           >
             {kickingAll ? <Loader2 size={16} className="animate-spin" /> : <LogOut size={16} />}
-            全部客户端下线
+            下线其他设备
           </button>
         </div>
       </div>
@@ -139,7 +139,7 @@ export function MyDevicesPanel() {
                   )}
                 </div>
               </div>
-              {!device.browser && (
+              {!device.kicked && !device.current && (
                 <button
                   type="button"
                   onClick={() => void kick(device)}

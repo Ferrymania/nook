@@ -116,16 +116,21 @@ const EmbyTokenDuration = model.EmbyTokenDuration
 
 // IssueEmbyToken signs a persistent access token for the Emby/Jellyfin-compatible API.
 func (s *AuthService) IssueEmbyToken(u *model.User) (string, error) {
+	return s.issueEmbyToken(u, "")
+}
+
+func (s *AuthService) issueEmbyToken(u *model.User, deviceSessionID string) (string, error) {
 	if u.ForcePasswordReset {
 		return "", ErrPasswordResetRequired
 	}
 	now := time.Now()
 	claims := Claims{
-		UserID:         u.ID,
-		Role:           u.Role,
-		Tier:           u.Tier,
-		Purpose:        model.EmbyTokenPurpose,
-		SessionVersion: u.SessionVersion,
+		UserID:          u.ID,
+		Role:            u.Role,
+		Tier:            u.Tier,
+		Purpose:         model.EmbyTokenPurpose,
+		DeviceSessionID: deviceSessionID,
+		SessionVersion:  u.SessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(EmbyTokenDuration)),
@@ -140,6 +145,11 @@ func (s *AuthService) IssueEmbyToken(u *model.User) (string, error) {
 // RefreshTokens 使用刷新令牌获取新的令牌对。
 func (s *AuthService) RefreshTokens(ctx context.Context, refreshToken string) (*TokenPair, error) {
 	return s.tokenSvc.Refresh(ctx, refreshToken)
+}
+
+// RefreshBrowserTokens binds a pre-upgrade web session on its first rotation.
+func (s *AuthService) RefreshBrowserTokens(ctx context.Context, token, browserID string) (*TokenPair, error) {
+	return s.tokenSvc.refresh(ctx, token, browserID)
 }
 
 // Logout 撤销用户的所有刷新令牌。

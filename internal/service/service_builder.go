@@ -31,7 +31,7 @@ func normalizeBuildVersion(version string) string {
 }
 
 func newServiceContainer(cfg *config.Config, log *zap.Logger, repos *repository.Container, version string) *Container {
-	ApplyRuntimeSettings(context.Background(), cfg, repos, log)
+	settings := ApplyRuntimeSettings(context.Background(), cfg, repos, log)
 
 	builder := &serviceContainerBuilder{
 		cfg:     cfg,
@@ -50,6 +50,9 @@ func newServiceContainer(cfg *config.Config, log *zap.Logger, repos *repository.
 	builder.initContentServices()
 	builder.initAccessAndStorageServices()
 	builder.initIdentityServices()
+	for _, setting := range settings {
+		builder.c.Sessions.ApplyPlaybackLimit(setting.Key, setting.Value)
+	}
 	// Telegram 在 initIdentityServices 里构建，这里把失败告警接到任务状态机上。
 	builder.wireTaskNotifications()
 	builder.initImageProxy()
@@ -194,6 +197,9 @@ func (b *serviceContainerBuilder) initIdentityServices() {
 	b.c.Token = NewTokenService(b.cfg, b.log, b.repos)
 	b.c.Auth = NewAuthService(b.cfg, b.log, b.repos, b.c.Token, b.c.Permissions)
 	b.c.Sessions = NewSessionTrackerService(b.log)
+	b.c.Emby.sessions = b.c.Sessions
+	b.c.Stream.sessions = b.c.Sessions
+	b.c.Stream.strm = b.c.Strm
 	b.c.Sessions.playbackProbes = b.c.MediaProbe.playbackProbes
 	b.c.Device = NewDeviceService(b.log, b.repos)
 	b.c.Device.SetSessionTracker(b.c.Sessions)

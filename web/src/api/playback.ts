@@ -38,6 +38,7 @@ export interface ExternalPlayer {
 
 export interface PlaybackProgressRequest {
   media_id: string
+  player_id?: string
   position_ms: number
   duration_ms: number
   session_id?: string

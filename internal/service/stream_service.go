@@ -36,6 +36,8 @@ type StreamService struct {
 	repo       *repository.Container
 	transcoder *TranscoderService
 	mediaProbe *MediaProbeService
+	sessions   *SessionTrackerService
+	strm       *StrmService
 	// strmResolve 把 strm 目标解析成最终直链。注入后 /Videos/{id}/stream 能直接
 	// 302 到 CDN 地址，省掉 /api/strm/play 那一跳；未注入时保持原有的两跳行为，
 	// 因此测试与精简部署不受影响。

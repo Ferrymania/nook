@@ -71,6 +71,7 @@ func EmbyAuthRequired(secret string) gin.HandlerFunc {
 		c.Set(CtxUserRole, claims.Role)
 		c.Set(CtxUserTier, claims.Tier)
 		c.Set(CtxSessionVersion, claims.SessionVersion)
+		c.Set(CtxDeviceSessionID, claims.DeviceSessionID)
 		c.Next()
 	}
 }
