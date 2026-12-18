@@ -1,10 +1,12 @@
 package service
 
 import (
+	"context"
 	"sync"
 	"time"
 
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
@@ -26,6 +28,10 @@ type ScraperService struct {
 	probe   *MediaProbeService
 
 	queueWake chan struct{}
+	// Serialize admission and cancellation, never network requests or matching.
+	queueMu       sync.Mutex
+	manualRunning map[string]context.CancelFunc
+	manualLookup  singleflight.Group
 
 	// Caches provider-chain results keyed by media kind/query/year. Per-instance
 	// so services with different provider config never share results.

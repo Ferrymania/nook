@@ -2,6 +2,8 @@ export type ScrapeTaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'canc
 
 export interface ScrapeTask {
   id: string
+  manual_batch_id?: string
+  manual_match_id?: number
   media_id: string
   library_id: string
   library_name: string
@@ -31,7 +33,17 @@ export interface ScrapeQueueCounts {
   canceled: number
 }
 
+export interface ManualBatchProgress {
+  batch_id: string
+  title: string
+  total: number
+  done: number
+  failed: number
+  canceled: number
+}
+
 export interface ScrapeQueueSnapshot {
+  manual_batches?: ManualBatchProgress[]
   version: number
   counts: ScrapeQueueCounts
   tasks: ScrapeTask[]

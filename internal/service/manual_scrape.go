@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
+
+// ManualMatchTimeout applies to one media item, never the whole series.
+const ManualMatchTimeout = 5 * time.Minute
 
 type ManualScrapeRequest struct {
 	Source         string   `json:"source"`
@@ -46,6 +50,12 @@ func (s *ScraperService) ApplyManualMatch(ctx context.Context, mediaID string, r
 }
 
 func (s *ScraperService) ApplyManualMatchWithOptions(ctx context.Context, mediaID string, req ManualScrapeRequest, options ScrapeOptions) (*model.Media, error) {
+	return s.applyManualMatch(ctx, mediaID, options, func(ctx context.Context) (*Match, error) {
+		return s.manualRequestMatch(ctx, req)
+	})
+}
+
+func (s *ScraperService) applyManualMatch(ctx context.Context, mediaID string, options ScrapeOptions, resolve func(context.Context) (*Match, error)) (*model.Media, error) {
 	// A user-triggered match is authoritative. Do not let metadata written by a
 	// previous scrape influence the new result.
 	options.ForceRematch = true
@@ -60,12 +70,15 @@ func (s *ScraperService) ApplyManualMatchWithOptions(ctx context.Context, mediaI
 	if err := s.waitScrapeTurn(ctx); err != nil {
 		return nil, err
 	}
-	match, err := s.manualRequestMatch(ctx, req)
+	match, err := resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(match.Title) == "" {
 		return nil, errors.New("manual match title required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	rebuildManualScrapeIdentity(media, lib, match)
 	if err := s.applyProviderMatchWithOptions(ctx, media, lib, match, options); err != nil {
@@ -99,13 +112,23 @@ func rebuildManualScrapeIdentity(media *model.Media, lib *model.Library, match *
 	}
 }
 
-func (s *ScraperService) manualRequestMatch(ctx context.Context, req ManualScrapeRequest) (*Match, error) {
-	source := strings.ToLower(strings.TrimSpace(req.Source))
-	switch source {
+func (req ManualScrapeRequest) validate() error {
+	switch strings.ToLower(strings.TrimSpace(req.Source)) {
 	case "", "manual", "tmdb", "bangumi", "thetvdb":
 	default:
-		return nil, errors.New("unsupported manual scrape source")
+		return errors.New("unsupported manual scrape source")
 	}
+	if strings.TrimSpace(req.Title) == "" && req.TMDbID <= 0 && req.BangumiID <= 0 && strings.TrimSpace(req.TheTVDBID) == "" {
+		return errors.New("manual match title required")
+	}
+	return nil
+}
+
+func (s *ScraperService) manualRequestMatch(ctx context.Context, req ManualScrapeRequest) (*Match, error) {
+	if err := req.validate(); err != nil {
+		return nil, err
+	}
+	source := strings.ToLower(strings.TrimSpace(req.Source))
 	mediaType := normalizeMediaType(req.MediaType, req.Title, "")
 	fallback := func() (*Match, error) {
 		match := mergeManualRequestIntoMatch(&Match{}, req)

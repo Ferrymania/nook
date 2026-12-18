@@ -21,7 +21,7 @@ func (s *ScraperService) prepareScrapedArtworkURL(ctx context.Context, mediaID, 
 		return candidate, ""
 	}
 	timeout := 15 * time.Second
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	err := s.images.PrefetchCardVariant(fetchCtx, candidate)
 	cancel()
 	if err != nil {

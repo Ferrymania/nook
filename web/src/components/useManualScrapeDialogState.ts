@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import { mediaAPI, type ManualScrapeCandidate } from '../api/library'
 import { useEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreference'
 import type { Media } from '../types'
-import { applyManualScrapeTargets, manualScrapeTargetIds } from '../utils/manualScrapeTargets'
+import { applyManualScrapeTargets, MANUAL_SCRAPE_QUEUED, manualScrapeTargetIds } from '../utils/manualScrapeTargets'
 import {
   candidateKey,
   manualSearchProvidersForSelection,
@@ -241,14 +241,13 @@ async function applyManualScrapeCandidate({
       id => mediaAPI.applyManualScrape(id, item, options),
       ids => mediaAPI.applyManualScrapeBatch(ids, item, options),
     )
-    if (result.errors?.length) {
-      toast.error(`手动匹配：成功 ${result.applied}，失败 ${result.errors.length}\n${result.errors[0]}`, { duration: 8000 })
-    } else if (targetIds.length > 1) {
-      toast.success(`已应用到 ${result.applied} 个媒体`)
+    if ('enqueued' in result) {
+      window.dispatchEvent(new CustomEvent(MANUAL_SCRAPE_QUEUED, { detail: media.library_id }))
+      toast.success(`已将 ${result.enqueued} 个媒体加入刮削队列，可在队列中查看进度`)
     } else {
       toast.success('已应用手动匹配')
+      onApplied?.()
     }
-    onApplied?.()
     onClose()
   } catch (err: unknown) {
     toast.error(apiErrorMessage(err, '应用失败'))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -102,7 +103,7 @@ func (r *ScrapeTaskRepository) List(ctx context.Context, status string, page, pa
 		return nil, 0, err
 	}
 	var rows []model.ScrapeTask
-	err := q.Order("created_at desc").
+	err := q.Order("created_at desc, id desc").
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&rows).Error
@@ -155,8 +156,8 @@ func (r *ScrapeTaskRepository) ClaimPending(ctx context.Context, limit int) ([]m
 	var rows []model.ScrapeTask
 	err := func() error {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Where("status = ?", model.ScrapeTaskPending).
-				Order("created_at asc").Limit(limit).Find(&rows).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status = ?", model.ScrapeTaskPending).
+				Order("created_at asc, id asc").Limit(limit).Find(&rows).Error; err != nil {
 				return err
 			}
 			if len(rows) == 0 {
@@ -183,7 +184,21 @@ func (r *ScrapeTaskRepository) ClaimPending(ctx context.Context, limit int) ([]m
 }
 
 func (r *ScrapeTaskRepository) Update(ctx context.Context, t *model.ScrapeTask) error {
-	return r.afterWrite(r.db.WithContext(ctx).Model(&model.ScrapeTask{}).Where("id = ?", t.ID).Updates(map[string]any{
+	_, err := r.updateTask(ctx, t, false)
+	return err
+}
+
+// A worker finishing after a cancellation or retry must not overwrite it.
+func (r *ScrapeTaskRepository) UpdateIfRunning(ctx context.Context, t *model.ScrapeTask) (bool, error) {
+	return r.updateTask(ctx, t, true)
+}
+
+func (r *ScrapeTaskRepository) updateTask(ctx context.Context, t *model.ScrapeTask, runningOnly bool) (bool, error) {
+	q := r.db.WithContext(ctx).Model(&model.ScrapeTask{}).Where("id = ?", t.ID)
+	if runningOnly {
+		q = q.Where("status = ?", model.ScrapeTaskRunning)
+	}
+	res := q.Updates(map[string]any{
 		"status":        t.Status,
 		"error":         t.Error,
 		"provider":      t.Provider,
@@ -195,7 +210,8 @@ func (r *ScrapeTaskRepository) Update(ctx context.Context, t *model.ScrapeTask) 
 		"started_at":    t.StartedAt,
 		"finished_at":   t.FinishedAt,
 		"updated_at":    time.Now(),
-	}))
+	})
+	return res.RowsAffected > 0, r.afterWrite(res)
 }
 
 func (r *ScrapeTaskRepository) Delete(ctx context.Context, id string) error {
@@ -215,13 +231,22 @@ func (r *ScrapeTaskRepository) DeleteBatch(ctx context.Context, ids []string) (i
 	return count, err
 }
 
+// Do not let an older automatic failure or an obsolete selection race
+// with a newer manual match when an administrator retries the entire queue.
+func (r *ScrapeTaskRepository) retryable(ctx context.Context) *gorm.DB {
+	conflict := r.db.WithContext(ctx).Table("scrape_tasks AS other").Select("1").
+		Where("other.media_id = scrape_tasks.media_id AND other.id <> scrape_tasks.id AND other.deleted_at IS NULL").
+		Where("other.status IN ? OR (other.manual_batch_id <> '' AND other.created_at > scrape_tasks.created_at)", []string{model.ScrapeTaskPending, model.ScrapeTaskRunning})
+	return r.db.WithContext(ctx).Model(&model.ScrapeTask{}).Where("NOT EXISTS (?)", conflict)
+}
+
 func (r *ScrapeTaskRepository) RetryBatch(ctx context.Context, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
 	var count int64
 	err := func() error {
-		res := r.db.WithContext(ctx).Model(&model.ScrapeTask{}).
+		res := r.retryable(ctx).
 			Where("id IN ? AND status IN ?", ids, []string{model.ScrapeTaskFailed, model.ScrapeTaskCanceled}).
 			Updates(map[string]any{
 				"status":      model.ScrapeTaskPending,
@@ -302,7 +327,7 @@ func (r *ScrapeTaskRepository) ClearFailed(ctx context.Context) (int64, error) {
 func (r *ScrapeTaskRepository) RetryAllFailed(ctx context.Context) (int64, error) {
 	var count int64
 	err := func() error {
-		res := r.db.WithContext(ctx).Model(&model.ScrapeTask{}).
+		res := r.retryable(ctx).
 			Where("status = ?", model.ScrapeTaskFailed).
 			Updates(map[string]any{
 				"status":      model.ScrapeTaskPending,

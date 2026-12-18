@@ -125,6 +125,7 @@ export function ScraperQueuePanel() {
     try {
       const res = await action()
       if (res.deleted !== undefined) toast.success(`已清空 ${res.deleted} 条记录`)
+      else if (res.retried === 0) toast('没有可重试的任务，请检查是否已有新匹配或正在刮削')
       else if (res.retried !== undefined) toast.success(`已重新入队 ${res.retried} 个任务`)
       else if (res.canceled !== undefined) toast.success(`已取消 ${res.canceled} 个任务`)
       await refresh()
@@ -147,6 +148,7 @@ export function ScraperQueuePanel() {
         (t) =>
           t.media_title.toLowerCase().includes(q) ||
           t.matched_title.toLowerCase().includes(q) ||
+          (t.manual_match_id && String(t.manual_match_id).includes(q)) ||
           t.library_name.toLowerCase().includes(q) ||
           t.media_path.toLowerCase().includes(q) ||
           (t.error && t.error.toLowerCase().includes(q)),
@@ -186,6 +188,42 @@ export function ScraperQueuePanel() {
           )}
         </div>
       </div>
+
+      {snapshot?.manual_batches?.map((batch) => {
+        const remaining = batch.total - batch.done - batch.failed - batch.canceled
+        if (!remaining && !batch.failed) return null
+        return (
+          <div key={batch.batch_id} className="library-queue-toolbar rounded-xl bg-(--app-brand-soft) p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>手动匹配 · {batch.title}</strong>
+              <span>已匹配 {batch.done} / {batch.total}</span>
+              {batch.failed > 0 && <span>失败 {batch.failed}</span>}
+              {batch.canceled > 0 && <span>已取消 {batch.canceled}</span>}
+            </div>
+            <div className="library-queue-toolbar-actions">
+              {batch.failed > 0 && (
+                <button
+                  type="button" disabled={batchBusy} className="library-queue-action" data-tone="progress"
+                  onClick={() => runGlobalBatch(() => scraperAPI.manualBatchAction('retry', batch.batch_id))}
+                >
+                  <RefreshCw size={12} /> 重试本批失败项
+                </button>
+              )}
+              {remaining > 0 && (
+                <button
+                  type="button" disabled={batchBusy} className="library-queue-action" data-tone="warning"
+                  onClick={() => runGlobalBatch(
+                    () => scraperAPI.manualBatchAction('cancel', batch.batch_id),
+                    `确定取消《${batch.title}》本批剩余的 ${remaining} 个任务？已完成的匹配将保留。`,
+                  )}
+                >
+                  <Ban size={12} /> 取消本批剩余任务
+                </button>
+              )}
+            </div>
+          </div>
+        )
+      })}
 
       <QueueStatusFilters
         filters={FILTERS}
@@ -508,7 +546,11 @@ export function ScraperQueuePanel() {
 
                     {/* Scraped matched result */}
                     <td className="max-w-60">
-                      {task.matched_title ? (
+                      {task.manual_match_id ? (
+                        <span className="text-xs font-medium">
+                          {PROVIDER_LABELS[task.provider] ?? task.provider} #{task.manual_match_id}
+                        </span>
+                      ) : task.matched_title ? (
                         <div className="flex items-center gap-2">
                           {task.poster_url ? (
                             <img
@@ -548,7 +590,7 @@ export function ScraperQueuePanel() {
                     <td className="whitespace-nowrap">
                       {task.provider ? (
                         <span className="library-queue-badge" data-tone="progress">
-                          {PROVIDER_LABELS[task.provider] ?? task.provider}
+                          {task.manual_batch_id && '手动 · '}{PROVIDER_LABELS[task.provider] ?? task.provider}
                         </span>
                       ) : (
                         <span className="text-xs text-(--app-muted)">—</span>
@@ -610,7 +652,7 @@ export function ScraperQueuePanel() {
 
                         {(task.status === 'failed' ||
                           task.status === 'canceled' ||
-                          task.status === 'done') && (
+                          (!task.manual_batch_id && task.status === 'done')) && (
                           <button
                             type="button"
                             onClick={() => retryTask(task)}

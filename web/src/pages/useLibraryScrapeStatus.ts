@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 
 import { libraryAPI } from '../api/library'
 import { scraperAPI } from '../api/scraper'
+import { MANUAL_SCRAPE_QUEUED } from '../utils/manualScrapeTargets'
 import { confirmAction } from '../components/confirmAction'
 
 export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, isAdmin, episodeArtwork, onLibraryChanged }: {
@@ -65,6 +66,20 @@ export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, i
       window.removeEventListener('focus', visible)
     }
   }, [scope, refresh])
+
+  useEffect(() => {
+    if (!enabled) return
+    const onQueued = (event: Event) => {
+      if (!allLibraries && (event as CustomEvent<string>).detail !== libraryID) return
+      // Even small batches can finish before the next status check.
+      controller.current?.abort()
+      controller.current = null
+      apply(true)
+      void refresh()
+    }
+    window.addEventListener(MANUAL_SCRAPE_QUEUED, onQueued)
+    return () => window.removeEventListener(MANUAL_SCRAPE_QUEUED, onQueued)
+  }, [allLibraries, apply, enabled, libraryID, refresh])
 
   const handleScrape = useCallback(async () => {
     if (!enabled || submitting.current || active.current) return

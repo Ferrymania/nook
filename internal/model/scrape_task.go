@@ -31,4 +31,8 @@ type ScrapeTask struct {
 	RefreshMatched bool       `gorm:"default:false" json:"refresh_matched"`
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+
+	// 手动匹配复用 Provider 和 MediaType，重启后按来源和 ID 重新获取资料。
+	ManualBatchID string `gorm:"size:36;index" json:"manual_batch_id,omitempty"`
+	ManualMatchID int    `json:"manual_match_id,omitempty"`
 }

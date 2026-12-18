@@ -11,7 +11,7 @@ import (
 )
 
 func (s *ScraperService) fetchAndSaveTMDbExtendedMetadata(ctx context.Context, mediaID string, tmdbID int, mediaType string) {
-	detailCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tmdbDetailsTimeout)
+	detailCtx, cancel := context.WithTimeout(ctx, tmdbDetailsTimeout)
 	checkedAt := time.Now()
 	details, err := s.tmdb.GetDetails(detailCtx, tmdbID, mediaType)
 	cancel()
@@ -47,7 +47,7 @@ func (s *ScraperService) fetchAndSaveTMDbExtendedMetadata(ctx context.Context, m
 		updates["genres"] = strings.Join(details.Genres, ",")
 	}
 	if len(updates) > 0 {
-		if err := s.repo.DB.Model(&model.Media{}).Where("id = ?", mediaID).
+		if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", mediaID).
 			Updates(updates).Error; err != nil {
 			s.log.Warn("failed to save tmdb extended metadata",
 				zap.String("media_id", mediaID),
@@ -66,7 +66,7 @@ func (s *ScraperService) fetchAndSaveTMDbEpisodeDetails(ctx context.Context, m *
 	if s == nil || s.tmdb == nil || !s.tmdb.Enabled() || m == nil || tmdbID <= 0 || m.EpisodeNum <= 0 {
 		return false
 	}
-	episodeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tmdbDetailsTimeout)
+	episodeCtx, cancel := context.WithTimeout(ctx, tmdbDetailsTimeout)
 	episode, err := s.tmdb.GetTVEpisodeDetails(episodeCtx, tmdbID, m.SeasonNum, m.EpisodeNum)
 	cancel()
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *ScraperService) fetchAndSaveTMDbEpisodeDetails(ctx context.Context, m *
 	if len(updates) == 0 {
 		return false
 	}
-	if err := s.repo.DB.Model(&model.Media{}).Where("id = ?", m.ID).
+	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", m.ID).
 		Updates(updates).Error; err != nil {
 		s.log.Warn("failed to save tmdb episode metadata",
 			zap.String("media_id", m.ID),

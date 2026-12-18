@@ -246,7 +246,7 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 		}
 	}
 
-	if err := s.repo.DB.Model(&model.Media{}).Where("id = ?", m.ID).
+	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", m.ID).
 		Updates(updates).Error; err != nil {
 		return err
 	}
@@ -263,7 +263,9 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 	// details request is slow or unavailable.
 	if match.TMDbID > 0 && s.tmdb != nil && s.tmdb.Enabled() {
 		mediaType := s.determineMediaTypeForMedia(lib, m, match)
-		s.fetchAndSaveTMDbExtendedMetadata(ctx, m.ID, match.TMDbID, mediaType)
+		if !options.hasTMDbTVDetails {
+			s.fetchAndSaveTMDbExtendedMetadata(ctx, m.ID, match.TMDbID, mediaType)
+		}
 		if mediaType == "tv" && !options.DeferEpisodeDetails {
 			s.fetchAndSaveTMDbEpisodeDetails(ctx, m, match.TMDbID, match.Year, options)
 		}

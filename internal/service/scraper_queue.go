@@ -23,12 +23,13 @@ type ScrapeQueueCounts struct {
 }
 
 type ScrapeQueueSnapshot struct {
-	Version  uint64             `json:"version"`
-	Counts   ScrapeQueueCounts  `json:"counts"`
-	Tasks    []model.ScrapeTask `json:"tasks"`
-	Total    int64              `json:"total"`
-	Page     int                `json:"page"`
-	PageSize int                `json:"page_size"`
+	ManualBatches []ManualBatchProgress `json:"manual_batches,omitempty"`
+	Version       uint64                `json:"version"`
+	Counts        ScrapeQueueCounts     `json:"counts"`
+	Tasks         []model.ScrapeTask    `json:"tasks"`
+	Total         int64                 `json:"total"`
+	Page          int                   `json:"page"`
+	PageSize      int                   `json:"page_size"`
 }
 
 // Start 启动刮削任务队列的后台消费者。
@@ -128,22 +129,12 @@ func (s *ScraperService) queueWorker(ctx context.Context) {
 func (s *ScraperService) requeueClaimedScrapeTask(t *model.ScrapeTask) {
 	t.Status = model.ScrapeTaskPending
 	t.StartedAt = nil
-	if err := s.repo.ScrapeTask.Update(context.Background(), t); err != nil && s.log != nil {
+	if _, err := s.repo.ScrapeTask.UpdateIfRunning(context.Background(), t); err != nil && s.log != nil {
 		s.log.Warn("requeue claimed scrape task failed", zap.Error(err), zap.String("id", t.ID))
 	}
 }
 
 func (s *ScraperService) processScrapeTask(ctx context.Context, task *model.ScrapeTask) {
-	media, err := s.repo.Media.FindByID(ctx, task.MediaID)
-	if err != nil || media == nil {
-		now := time.Now()
-		task.Status = model.ScrapeTaskFailed
-		task.Error = "媒体项已不存在或被删除"
-		task.FinishedAt = &now
-		_ = s.repo.ScrapeTask.Update(ctx, task)
-		return
-	}
-
 	epArtwork := task.EpisodeImages
 	usedProvider := ""
 	failureReason := ""
@@ -151,23 +142,40 @@ func (s *ScraperService) processScrapeTask(ctx context.Context, task *model.Scra
 		EpisodeArtwork: &epArtwork,
 		IncludeMatched: task.RefreshMatched,
 		RetryNoMatch:   true,
-		resultProvider: &usedProvider,
 		resultFailure:  &failureReason,
 	}
 
-	enrichErr := s.EnrichOneWithOptions(ctx, media, options)
+	var enrichErr error
+	var refreshed *model.Media
+	if task.ManualBatchID != "" {
+		refreshed, enrichErr = s.runManualTask(ctx, task, options)
+	} else {
+		options.resultProvider = &usedProvider
+		media, err := s.repo.Media.FindByID(ctx, task.MediaID)
+		if err != nil || media == nil {
+			enrichErr = errors.New("媒体项已不存在或被删除")
+		} else {
+			enrichErr = s.EnrichOneWithOptions(ctx, media, options)
+			refreshed, _ = s.repo.Media.FindByID(ctx, media.ID)
+		}
+	}
+	if ctx.Err() != nil {
+		s.requeueClaimedScrapeTask(task)
+		return
+	}
 	now := time.Now()
 	task.FinishedAt = &now
 
-	refreshed, _ := s.repo.Media.FindByID(ctx, media.ID)
 	if enrichErr == nil && refreshed != nil && refreshed.ScrapeStatus == "matched" {
 		task.Status = model.ScrapeTaskDone
 		task.Error = ""
-		task.MatchedTitle = refreshed.Title
-		task.MatchedYear = refreshed.Year
-		task.PosterURL = refreshed.PosterURL
-		task.BackdropURL = refreshed.BackdropURL
-		task.Provider = strings.ToLower(strings.TrimSpace(usedProvider))
+		if task.ManualBatchID == "" {
+			task.MatchedTitle = refreshed.Title
+			task.MatchedYear = refreshed.Year
+			task.PosterURL = refreshed.PosterURL
+			task.BackdropURL = refreshed.BackdropURL
+			task.Provider = strings.ToLower(strings.TrimSpace(usedProvider))
+		}
 		if task.Provider == "" {
 			task.Provider = "unknown"
 		}
@@ -182,9 +190,11 @@ func (s *ScraperService) processScrapeTask(ctx context.Context, task *model.Scra
 		}
 	}
 
-	_ = s.repo.ScrapeTask.Update(ctx, task)
-
-	if s.hub != nil {
+	updated, err := s.repo.ScrapeTask.UpdateIfRunning(ctx, task)
+	if err != nil && s.log != nil {
+		s.log.Warn("failed to save scrape task result", zap.String("id", task.ID), zap.Error(err))
+	}
+	if updated && s.hub != nil {
 		s.hub.Publish("scraper_queue", map[string]any{
 			"task_id": task.ID,
 			"status":  task.Status,
@@ -216,7 +226,13 @@ func (s *ScraperService) EnqueueMedia(ctx context.Context, mediaID string, optio
 		return nil, errors.New("media not found")
 	}
 
-	if active, _ := s.repo.ScrapeTask.FindActiveByMediaID(ctx, mediaID); active != nil {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	active, err := s.repo.ScrapeTask.FindActiveByMediaID(ctx, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	if active != nil {
 		return active, nil
 	}
 	options, err = s.queuedScrapeOptions(ctx, options)
@@ -281,9 +297,11 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 	for _, m := range rows {
 		mediaIDs = append(mediaIDs, m.ID)
 	}
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
 	activeByMedia, err := s.repo.ScrapeTask.FindActiveByMediaIDs(ctx, mediaIDs)
 	if err != nil {
-		activeByMedia = nil // 去重查询失败不阻塞入队，仅退化为不去重
+		return 0, err
 	}
 
 	tasks := make([]model.ScrapeTask, 0, len(rows))
@@ -368,40 +386,41 @@ func (s *ScraperService) ScrapeQueueSnapshot(ctx context.Context, status string,
 		Page:     page,
 		PageSize: pageSize,
 	}
-	return snap, nil
+	snap.ManualBatches, err = s.manualBatchProgress(ctx, tasks)
+	return snap, err
 }
 
 func (s *ScraperService) CancelScrapeTask(ctx context.Context, id string) error {
-	task, err := s.repo.ScrapeTask.FindByID(ctx, id)
-	if err != nil || task == nil {
-		return errors.New("刮削任务不存在")
-	}
-	if task.Status != model.ScrapeTaskPending && task.Status != model.ScrapeTaskRunning {
+	n, err := s.BatchActionScrapeTasks(ctx, "cancel", []string{id})
+	if err == nil && n == 0 {
 		return errors.New("任务已完成或已终止，无法取消")
 	}
-	now := time.Now()
-	task.Status = model.ScrapeTaskCanceled
-	task.Error = "已取消"
-	task.FinishedAt = &now
-	return s.repo.ScrapeTask.Update(ctx, task)
+	return err
 }
 
 func (s *ScraperService) RetryScrapeTask(ctx context.Context, id string) error {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
 	task, err := s.repo.ScrapeTask.FindByID(ctx, id)
 	if err != nil || task == nil {
 		return errors.New("刮削任务不存在")
 	}
-	if task.Status != model.ScrapeTaskFailed && task.Status != model.ScrapeTaskCanceled {
-		// running 任务仅在其长时间无进展（>1h）时允许重试，作为卡死
-		// 任务的逃生通道；正常执行中的任务仍拒绝重试以防双跑。
-		stale := task.Status == model.ScrapeTaskRunning &&
-			(task.StartedAt == nil || time.Since(*task.StartedAt) > time.Hour)
-		if !stale {
-			return errors.New("只有失败或已取消的任务可以重试")
+	if task.Status == model.ScrapeTaskFailed || task.Status == model.ScrapeTaskCanceled {
+		n, err := s.notifyScrapeRetries(s.repo.ScrapeTask.RetryBatch(ctx, []string{id}))
+		if err == nil && n == 0 {
+			return errors.New("该媒体已有活动任务或更新的手动匹配记录")
 		}
-		if s.log != nil {
-			s.log.Warn("retrying stuck running scrape task", zap.String("id", id))
-		}
+		return err
+	}
+	// running 任务仅在其长时间无进展（>1h）时允许重试，作为卡死
+	// 任务的逃生通道；正常执行中的任务仍拒绝重试以防双跑。
+	stale := task.Status == model.ScrapeTaskRunning &&
+		(task.StartedAt == nil || time.Since(*task.StartedAt) > time.Hour)
+	if !stale {
+		return errors.New("只有失败或已取消的任务可以重试")
+	}
+	if s.log != nil {
+		s.log.Warn("retrying stuck running scrape task", zap.String("id", id))
 	}
 	task.Status = model.ScrapeTaskPending
 	task.Error = ""
@@ -420,13 +439,23 @@ func (s *ScraperService) DeleteScrapeTask(ctx context.Context, id string) error 
 }
 
 func (s *ScraperService) BatchActionScrapeTasks(ctx context.Context, action string, ids []string) (int64, error) {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
 	switch action {
 	case "delete":
 		return s.repo.ScrapeTask.DeleteBatch(ctx, ids)
 	case "retry":
 		return s.notifyScrapeRetries(s.repo.ScrapeTask.RetryBatch(ctx, ids))
 	case "cancel":
-		return s.repo.ScrapeTask.CancelBatch(ctx, ids)
+		n, err := s.repo.ScrapeTask.CancelBatch(ctx, ids)
+		if err == nil {
+			for _, id := range ids {
+				if cancel := s.manualRunning[id]; cancel != nil {
+					cancel()
+				}
+			}
+		}
+		return n, err
 	default:
 		return 0, fmt.Errorf("不支持的操作: %s", action)
 	}
@@ -449,9 +478,19 @@ func (s *ScraperService) ClearFailedScrapeTasks(ctx context.Context) (int64, err
 }
 
 func (s *ScraperService) RetryAllFailedScrapeTasks(ctx context.Context) (int64, error) {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
 	return s.notifyScrapeRetries(s.repo.ScrapeTask.RetryAllFailed(ctx))
 }
 
 func (s *ScraperService) CancelPendingScrapeTasks(ctx context.Context) (int64, error) {
-	return s.repo.ScrapeTask.CancelPending(ctx)
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	n, err := s.repo.ScrapeTask.CancelPending(ctx)
+	if err == nil {
+		for _, cancel := range s.manualRunning {
+			cancel()
+		}
+	}
+	return n, err
 }
