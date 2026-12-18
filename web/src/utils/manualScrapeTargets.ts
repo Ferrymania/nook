@@ -1,6 +1,8 @@
 import type { Media } from '../types'
 import { expandSeriesMediaVersions, isTheatricalFeature, seriesTitle, type SeriesCard } from './groupSeries'
 
+export const MANUAL_SCRAPE_QUEUED = 'nook:manual-scrape-queued'
+
 export interface SeriesManualScrapeTarget {
   media: Media
   mediaIds: string[]
@@ -27,8 +29,8 @@ export function seriesManualScrapeTarget(series: SeriesCard, episodes: Media[]):
 export async function applyManualScrapeTargets(
   targetIds: string[],
   applyOne: (id: string) => Promise<unknown>,
-  applyBatch: (ids: string[]) => Promise<{ applied: number; errors?: string[] }>,
-): Promise<{ applied: number; errors?: string[] }> {
+  applyBatch: (ids: string[]) => Promise<{ enqueued: number; batch_id: string }>,
+) {
   if (targetIds.length === 0) throw new Error('没有可手动匹配的媒体，请刷新后重试')
   if (targetIds.length > 1) return applyBatch(targetIds)
   await applyOne(targetIds[0])

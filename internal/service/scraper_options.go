@@ -10,6 +10,7 @@ type ScrapeOptions struct {
 	DeferEpisodeDetails bool
 	ForceRematch        bool
 	RebuildIdentity     bool
+	hasTMDbTVDetails    bool
 	resultProvider      *string
 	resultFailure       *string
 }

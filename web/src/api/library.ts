@@ -402,10 +402,19 @@ export const mediaAPI = {
 
   applyManualScrapeBatch: (mediaIDs: string[], match: ManualScrapeCandidate, options?: ManualScrapeApplyOptions) =>
     api
-      .post<{ applied: number; errors?: string[] }>(
+      .post<{ enqueued: number; batch_id: string }>(
         '/media/scrape/apply',
-        { media_ids: mediaIDs, match, episode_images: episodeImageOption(options) },
-        { timeout: BATCH_REQUEST_TIMEOUT },
+        {
+          media_ids: mediaIDs,
+          match: {
+            source: match.source,
+            media_type: match.media_type,
+            tmdb_id: match.tmdb_id,
+            bangumi_id: match.bangumi_id,
+            thetvdb_id: match.thetvdb_id,
+          },
+          episode_images: episodeImageOption(options),
+        },
       )
       .then((r) => r.data),
 

@@ -54,12 +54,26 @@ func deleteScrapeTaskHandler(svc *service.Container) gin.HandlerFunc {
 
 func batchActionScrapeTasksHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req queueBatchReq
+		var req struct {
+			Action        string   `json:"action" binding:"required"`
+			IDs           []string `json:"ids"`
+			ManualBatchID string   `json:"manual_batch_id"`
+		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		n, err := svc.Scraper.BatchActionScrapeTasks(c.Request.Context(), req.Action, req.IDs)
+		var n int64
+		var err error
+		switch {
+		case req.ManualBatchID != "" && len(req.IDs) == 0 && (req.Action == "cancel" || req.Action == "retry"):
+			n, err = svc.Scraper.ManualBatchAction(c.Request.Context(), req.ManualBatchID, req.Action)
+		case req.ManualBatchID == "" && len(req.IDs) > 0:
+			n, err = svc.Scraper.BatchActionScrapeTasks(c.Request.Context(), req.Action, req.IDs)
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择任务或指定手动匹配批次"})
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

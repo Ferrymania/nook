@@ -48,7 +48,7 @@ export function ScrapeDetailModal({
 
         <div className="space-y-4 p-6 max-h-[70vh] overflow-y-auto text-xs">
           {/* Matched Poster / Info Banner */}
-          {task.matched_title ? (
+          {task.matched_title || task.manual_match_id ? (
             <div className="flex gap-4 rounded-2xl border border-brand-500/20 bg-primary-400/5 p-4">
               {task.poster_url && (
                 <img
@@ -60,7 +60,7 @@ export function ScrapeDetailModal({
               <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="rounded-sm bg-brand-500 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
-                    已匹配
+                    {task.manual_batch_id && task.status !== 'done' ? '手动指定' : '已匹配'}
                   </span>
                   {task.provider && (
                     <span className="rounded-sm border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-ink-600">
@@ -69,7 +69,7 @@ export function ScrapeDetailModal({
                   )}
                 </div>
                 <h4 className="font-display text-base font-extrabold text-ink-600 truncate">
-                  {task.matched_title}
+                  {task.matched_title || `#${task.manual_match_id}`}
                 </h4>
                 <div className="flex items-center gap-3 text-sand-500 text-[11px]">
                   {task.matched_year > 0 && <span>年份：{task.matched_year}</span>}
@@ -100,7 +100,7 @@ export function ScrapeDetailModal({
               <span className="font-medium text-ink-100">{task.library_name}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sand-500 font-medium">媒体库类型</span>
+              <span className="text-sand-500 font-medium">{task.manual_batch_id ? '匹配类型' : '媒体库类型'}</span>
               <span className="font-medium text-ink-100">
                 {TYPE_LABELS[task.media_type] ?? task.media_type}
               </span>
@@ -196,14 +196,16 @@ export function ScrapeDetailModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onRetry(task)}
-              className="neon-button py-2! px-4! text-xs font-semibold"
-            >
-              <RefreshCw size={13} />
-              重新刮削
-            </button>
+            {(!task.manual_batch_id || task.status === 'failed' || task.status === 'canceled') && (
+              <button
+                type="button"
+                onClick={() => onRetry(task)}
+                className="neon-button py-2! px-4! text-xs font-semibold"
+              >
+                <RefreshCw size={13} />
+                重新刮削
+              </button>
+            )}
 
             <button
               type="button"

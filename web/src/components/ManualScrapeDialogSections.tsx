@@ -29,7 +29,7 @@ export function ManualScrapeDialogHeader({
       <div className="min-w-0 flex-1">
         <h2 className="font-display text-xl font-bold text-ink-600">手动搜索刮削</h2>
         <p className="mt-1 truncate text-xs text-sand-500">
-          当前标题：{title} · {targetCount > 1 ? `将应用到 ${targetCount} 个媒体` : '单个媒体'}
+          当前标题：{title} · {targetCount > 1 ? `将通过刮削队列匹配 ${targetCount} 个媒体` : '单个媒体'}
         </p>
         {directory && (
           <dl className="mt-3 grid max-h-28 min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 overflow-y-auto rounded-xl border border-sand-200 bg-sand-50/50 px-3 py-2.5 text-xs">

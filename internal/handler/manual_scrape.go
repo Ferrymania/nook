@@ -2,9 +2,9 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -27,8 +27,6 @@ func (r manualScrapeApplyReq) episodeArtworkOption() *bool {
 	}
 	return r.Match.EpisodeArtworkOption()
 }
-
-const manualScrapeApplyTimeout = 5 * time.Minute
 
 func manualScrapeSearchHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -86,28 +84,25 @@ func manualScrapeApplyBatchHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "media_ids required"})
 			return
 		}
-		applyCtx, cancel := manualScrapeApplyContext(c)
-		defer cancel()
-		options := service.ScrapeOptions{EpisodeArtwork: req.episodeArtworkOption()}
-		applied := 0
-		errorsOut := make([]string, 0)
-		for _, id := range ids {
-			if _, err := svc.Scraper.ApplyManualMatchWithOptions(applyCtx, id, req.Match, options); err != nil {
-				errorsOut = append(errorsOut, id+": "+err.Error())
-				continue
+		req.Match.EpisodeImages = req.episodeArtworkOption()
+		batchID, err := svc.Scraper.EnqueueManualMatch(c.Request.Context(), ids, req.Match)
+		if err != nil {
+			status := http.StatusInternalServerError
+			switch {
+			case errors.Is(err, service.ErrScrapeActive):
+				status = http.StatusConflict
+			case errors.Is(err, service.ErrInvalidManualMatch):
+				status = http.StatusBadRequest
 			}
-			applied++
-		}
-		if applied == 0 && len(errorsOut) > 0 {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": strings.Join(errorsOut, "\n")})
+			c.JSON(status, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"applied": applied, "errors": errorsOut})
+		c.JSON(http.StatusAccepted, gin.H{"batch_id": batchID, "enqueued": len(ids)})
 	}
 }
 
 func manualScrapeApplyContext(c *gin.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(c.Request.Context()), manualScrapeApplyTimeout)
+	return context.WithTimeout(context.WithoutCancel(c.Request.Context()), service.ManualMatchTimeout)
 }
 
 func compactManualScrapeIDs(values []string) []string {

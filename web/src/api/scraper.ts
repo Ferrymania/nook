@@ -31,6 +31,11 @@ export const scraperAPI = {
       .post<{ affected: number; action: string }>('/admin/scraper/queue/batch', { action, ids })
       .then((r) => r.data),
 
+  manualBatchAction: (action: 'retry' | 'cancel', batchId: string) =>
+    api
+      .post<{ affected: number }>('/admin/scraper/queue/batch', { action, manual_batch_id: batchId })
+      .then(({ data }) => action === 'retry' ? { retried: data.affected } : { canceled: data.affected }),
+
   clearDone: () =>
     api.post<{ deleted: number }>('/admin/scraper/queue/clear-done').then((r) => r.data),
 

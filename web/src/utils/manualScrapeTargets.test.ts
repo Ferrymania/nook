@@ -35,14 +35,15 @@ async function main() {
   }
 
   const calls: unknown[] = []
-  const partial = { applied: 3, errors: ['special: 获取元数据失败'] }
+  const queued = { enqueued: 4, batch_id: 'manual-1' }
   const applyOne = async (id: string) => { calls.push(['single', id]) }
-  const applyBatch = async (ids: string[]) => { calls.push(['batch', ids]); return partial }
+  const applyBatch = async (ids: string[]) => { calls.push(['batch', ids]); return queued }
   const result = await applyManualScrapeTargets(target.mediaIds, applyOne, applyBatch)
   check('series uses one batch request with every resolved ID', calls, [['batch', target.mediaIds]])
-  check('partial failures survive the batch response', result, partial)
+  check('series returns a queue receipt instead of a completed match', result, queued)
   calls.length = 0
-  await applyManualScrapeTargets(['later-season'], applyOne, applyBatch)
+  const single = await applyManualScrapeTargets(['later-season'], applyOne, applyBatch)
+  check('single match completes immediately', single, { applied: 1 })
   check('single request uses its actual target ID', calls, [['single', 'later-season']])
   calls.length = 0
   let emptyRejected = false
