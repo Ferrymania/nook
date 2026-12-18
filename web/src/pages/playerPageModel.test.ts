@@ -123,7 +123,7 @@ const stallCopy = directPlayFailureCopy('stall')
 check('stall copy blames the upstream, not the codec', !stallCopy.banner.includes('不支持'))
 check('stall copy keeps the failure prefix', stallCopy.banner.startsWith('直接播放失败'))
 const decodeCopy = directPlayFailureCopy('error')
-check('decode copy still mentions unsupported codec', decodeCopy.banner.includes('支持该编码/封装的播放器'))
+check('decode copy still mentions unsupported codec', decodeCopy.banner.includes('不支持该编码或封装'))
 check(
   'copy defaults to the decode wording',
   directPlayFailureCopy().banner === decodeCopy.banner,
@@ -133,6 +133,6 @@ check(
   directPlayFailureCopy('stall').banner.includes('客户端直连解码') &&
     directPlayFailureCopy('error').banner.includes('客户端直连解码'),
 )
-check('stall toast is not the external-player advice', stallCopy.toast !== decodeCopy.toast)
+check('stall and decode errors have distinct messages', stallCopy.toast !== decodeCopy.toast)
 
 console.log('playerPageModel.test.ts ok')

@@ -22,9 +22,6 @@ func mediaPlaybackInfoHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
-			return
-		}
 		quality, _ := strconv.Atoi(c.Query("quality"))
 		info, err := svc.Cloud115.PlaybackInfo(c.Request.Context(), m.ID, quality)
 		if err != nil {
@@ -50,9 +47,6 @@ func mediaTranscodeHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
-			return
-		}
 		var req struct {
 			Definition int `json:"definition"`
 		}
@@ -75,9 +69,6 @@ func cloud115HLSMasterHandler(svc *service.Container) gin.HandlerFunc {
 		m, err := svc.Media.GetMedia(c.Request.Context(), c.Param("id"))
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-			return
-		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
 			return
 		}
 		definition, _ := strconv.Atoi(c.Query("definition"))
@@ -127,9 +118,6 @@ func cloud115HLSSessionHandler(svc *service.Container) gin.HandlerFunc {
 		mediaID := c.Query("media_id")
 		if mediaID == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "missing media_id"})
-			return
-		}
-		if !enforceScopedPlaybackToken(c, mediaID) {
 			return
 		}
 		finish, ok := checkPlayback(c, svc, mediaID, false)

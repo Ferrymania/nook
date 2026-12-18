@@ -39,7 +39,6 @@ export interface UserPermission {
   user_id: string
   can_view_dashboard: boolean
   can_play_media: boolean
-  can_external_player: boolean
   can_favorite: boolean
   can_view_history: boolean
   can_edit_media: boolean

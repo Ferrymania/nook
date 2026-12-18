@@ -1,18 +1,13 @@
-// Package handler — playback metadata endpoints expected by the Vue UI:
+// Package handler — playback metadata endpoints for the web player:
 //
 //	GET  /playback/:id/info
 //	POST /playback/:id/progress
-//	GET  /playback/:id/external-players
-//	GET  /playback/:id/external-url
 //	GET  /playback/transcode/:job_id/status
 package handler
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
-
-	"go.uber.org/zap"
 
 	"github.com/gin-gonic/gin"
 
@@ -26,8 +21,6 @@ func findMediaForPlaybackEndpoint(c *gin.Context, svc *service.Container, id str
 	return svc.Repo.Media.FindByID(ctx, id)
 }
 
-// playbackInfoHandler returns the media row + a `stream_url` the React
-// player can hit. Mirrors the Python project's surface.
 func playbackInfoHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
@@ -36,12 +29,10 @@ func playbackInfoHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "media not found"})
 			return
 		}
-		token := externalPlaybackToken(c, svc, m.ID, m.DurationSec)
-		hlsURL := "/api/hls/" + m.ID + "/index.m3u8?token=" + url.QueryEscape(token)
 		c.JSON(http.StatusOK, gin.H{
 			"media":      m,
-			"stream_url": "/api/stream/" + m.ID + "?token=" + url.QueryEscape(token),
-			"hls_url":    hlsURL,
+			"stream_url": "/api/stream/" + m.ID,
+			"hls_url":    "/api/hls/" + m.ID + "/index.m3u8",
 		})
 	}
 }
@@ -95,141 +86,6 @@ func playbackResumeHandler(svc *service.Container) gin.HandlerFunc {
 	}
 }
 
-// externalPlayersHandler returns the list of external player URI
-// schemes the UI can offer the user. We lookup the media row to
-// produce the per-player launch URL.
-func externalPlayersHandler(svc *service.Container) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id := c.Param("id")
-		m, err := findMediaForPlaybackEndpoint(c, svc, id)
-		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "media not found"})
-			return
-		}
-		token := externalPlaybackToken(c, svc, m.ID, m.DurationSec)
-		streamURL := externalPlaybackURL(c, svc, "/api/stream/"+m.ID+"?token="+url.QueryEscape(token))
-		escapedStream := url.QueryEscape(streamURL)
-		c.JSON(http.StatusOK, gin.H{
-			"url": streamURL,
-			"players": []gin.H{
-				{"name": "VLC", "scheme": "vlc://", "url": "vlc://" + streamURL},
-				{"name": "PotPlayer", "scheme": "potplayer://", "url": "potplayer://" + streamURL},
-				{"name": "MX Player", "scheme": "intent://", "url": "intent://" + streamURL + "#Intent;package=com.mxtech.videoplayer.ad;end"},
-				{"name": "IINA", "scheme": "iina://", "url": "iina://weblink?url=" + escapedStream},
-				{"name": "nPlayer", "scheme": "nplayer-", "url": "nplayer-" + streamURL},
-			},
-		})
-	}
-}
-
-// externalURLHandler returns just the raw stream URL plus the auth
-// token query string the external player needs.
-func externalURLHandler(svc *service.Container) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id := c.Param("id")
-		m, err := findMediaForPlaybackEndpoint(c, svc, id)
-		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "media not found"})
-			return
-		}
-		token := externalPlaybackToken(c, svc, m.ID, m.DurationSec)
-		c.JSON(http.StatusOK, gin.H{
-			"url": externalPlaybackURL(c, svc, "/api/stream/"+m.ID+"?token="+url.QueryEscape(token)),
-		})
-	}
-}
-
-func externalPlaybackToken(c *gin.Context, svc *service.Container, mediaID string, durationSec int) string {
-	uid, _ := c.Get(middleware.CtxUserID)
-	u, err := svc.Repo.User.FindByID(c.Request.Context(), toString(uid))
-	if err != nil || u == nil {
-		if svc.Log != nil {
-			svc.Log.Warn("external playback token: user lookup failed",
-				zap.String("media_id", mediaID), zap.Error(err))
-		}
-		return ""
-	}
-	if !matchesSessionVersion(c, u) {
-		return ""
-	}
-	token, err := svc.Auth.IssueExternalPlaybackToken(u, mediaID, durationSec)
-	if err != nil {
-		// 静默返回空串会让 stream_url 变成 ?token=（空）、外部播放器只看到
-		// 401 无从排查，至少在服务端日志里留下原因。
-		if svc.Log != nil {
-			svc.Log.Warn("issue external playback token failed",
-				zap.String("media_id", mediaID), zap.Error(err))
-		}
-		return ""
-	}
-	return token
-}
-
-func externalPlaybackURL(c *gin.Context, svc *service.Container, path string) string {
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		return path
-	}
-	headerOrigin := sanitizedPublicOrigin(c.GetHeader("X-Nook-Public-Origin"))
-	if headerOrigin != "" && !isLocalPublicOrigin(headerOrigin) {
-		return joinOriginPath(headerOrigin, path)
-	}
-	if svc != nil {
-		if origin := sanitizedPublicOrigin(service.PublicServerURL(c.Request.Context(), svc.Repo, svc.Cfg)); origin != "" {
-			return joinOriginPath(origin, path)
-		}
-	}
-	if headerOrigin != "" {
-		return joinOriginPath(headerOrigin, path)
-	}
-	return absoluteRequestURL(c, path)
-}
-
-func isLocalPublicOrigin(origin string) bool {
-	u, err := url.Parse(origin)
-	if err != nil || u == nil {
-		return false
-	}
-	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-	switch host {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	default:
-		return strings.HasPrefix(host, "127.")
-	}
-}
-
-func sanitizedPublicOrigin(raw string) string {
-	raw = strings.TrimSpace(strings.Split(raw, ",")[0])
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u == nil {
-		return ""
-	}
-	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	if scheme != "http" && scheme != "https" {
-		return ""
-	}
-	if strings.TrimSpace(u.Host) == "" {
-		return ""
-	}
-	u.Scheme = scheme
-	u.User = nil
-	u.Path = ""
-	u.RawPath = ""
-	u.RawQuery = ""
-	u.Fragment = ""
-	return strings.TrimRight(u.String(), "/")
-}
-
-func joinOriginPath(origin, path string) string {
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return strings.TrimRight(origin, "/") + path
-}
-
 func absoluteRequestURL(c *gin.Context, path string) string {
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
 		return path
@@ -274,7 +130,3 @@ func transcodeStatusHandler(svc *service.Container) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{"job_id": jobID, "status": "idle"})
 	}
 }
-
-// _ keeps imports tidy when the model package isn't otherwise used.
-var _ = model.Media{}
-var _ = service.Container{}

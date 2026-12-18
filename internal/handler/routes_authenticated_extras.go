@@ -59,7 +59,5 @@ func registerAuthedPlaybackExtraRoutes(authed *gin.RouterGroup, svc *service.Con
 	authed.GET("/playback/:id/resume", playbackResumeHandler(svc))
 	authed.GET("/playback/:id/segments", playbackSegmentsHandler(svc))
 	authed.POST("/playback/:id/progress", playbackProgressHandler(svc))
-	authed.GET("/playback/:id/external-players", externalPlayersHandler(svc))
-	authed.GET("/playback/:id/external-url", externalURLHandler(svc))
 	authed.GET("/playback/transcode/:job_id/status", transcodeStatusHandler(svc))
 }

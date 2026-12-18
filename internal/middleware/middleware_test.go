@@ -73,7 +73,6 @@ func TestAuthRequiredKeepsExplicitQueryTokenPriority(t *testing.T) {
 		UserID:  "user-1",
 		Role:    "admin",
 		Purpose: "external_play",
-		MediaID: "media-1",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 		},
@@ -132,34 +131,26 @@ func TestAuthRequiredSyncsAccessTokenCookieFromBearer(t *testing.T) {
 	}
 }
 
-func TestAuthRequiredDoesNotSyncScopedPlaybackTokenCookie(t *testing.T) {
+func TestAuthRequiredRejectsLegacyExternalPlaybackToken(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	secret := "cookie-secret"
-	token := signedMiddlewareTestToken(t, secret, Claims{
-		UserID:  "user-1",
-		Role:    "admin",
-		Purpose: "external_play",
-		MediaID: "media-1",
-		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
-	})
-
+	const secret = "cookie-secret"
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"uid": "user-1", "purpose": "external_play", "media_id": "media-1",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
 	router := gin.New()
 	router.Use(AuthRequired(secret))
-	router.GET("/api/stream/media-1", func(c *gin.Context) {
-		c.Status(http.StatusNoContent)
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/api/stream/media-1?token="+token, nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	if cookie := optionalMiddlewareTestResponseCookie(w, AccessTokenCookieName); cookie != nil {
-		t.Fatalf("scoped playback token should not be synced as web cookie: %#v", cookie)
+	for _, path := range []string{"/api/stream/media-1", "/api/hls/media-1/index.m3u8", "/api/cloud/play/openlist", "/api/cloud115/hls/session/key"} {
+		router.GET(path, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodGet, path+"?media_id=media-1&token="+token, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+			t.Errorf("legacy token on %s returned %d, cookies=%d", path, w.Code, len(w.Result().Cookies()))
+		}
 	}
 }
 

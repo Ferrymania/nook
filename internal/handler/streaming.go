@@ -19,9 +19,6 @@ func hlsPlaylistHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
-			return
-		}
 		finish, ok := checkPlayback(c, svc, m.ID, false)
 		if !ok {
 			return
@@ -53,9 +50,6 @@ func hlsSegmentHandler(svc *service.Container) gin.HandlerFunc {
 		m, err := svc.Media.GetMedia(c.Request.Context(), id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-			return
-		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
 			return
 		}
 		finish, ok := checkPlayback(c, svc, m.ID, false)

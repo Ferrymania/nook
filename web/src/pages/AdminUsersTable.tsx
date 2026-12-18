@@ -274,7 +274,7 @@ function AdminRoleInfo() {
       <div ref={noteRef} id={noteID} role="note"
         className="fixed z-50 w-72 max-w-[calc(100vw-1rem)] space-y-1.5 rounded-xl border border-(--app-border) bg-(--app-panel-elevated) px-3 py-2.5 text-sm leading-6 text-(--app-muted) shadow-lg">
         <p><strong className="font-medium text-(--app-text)">管理员：</strong>全部管理权限。</p>
-        <p><strong className="font-medium text-(--app-text)">普通用户：</strong>可浏览、播放和使用外部播放器，不能下载或操作文件。</p>
+        <p><strong className="font-medium text-(--app-text)">普通用户：</strong>可浏览和播放媒体，不能下载或操作文件。</p>
       </div>, document.body,
     )}
   </>

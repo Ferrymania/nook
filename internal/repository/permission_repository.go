@@ -58,7 +58,6 @@ func (r *PermissionRepository) Upsert(ctx context.Context, p *model.UserPermissi
 		return tx.Model(&existing).Updates(map[string]any{
 			"can_view_dashboard":       p.CanViewDashboard,
 			"can_play_media":           p.CanPlayMedia,
-			"can_external_player":      p.CanExternalPlayer,
 			"can_favorite":             p.CanFavorite,
 			"can_view_history":         p.CanViewHistory,
 			"can_edit_media":           p.CanEditMedia,

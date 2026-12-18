@@ -76,9 +76,6 @@ func TestInitialPasswordResetLoginAndCompletion(t *testing.T) {
 	if _, err := auth.IssueEmbyToken(u); !errors.Is(err, ErrPasswordResetRequired) {
 		t.Fatalf("Emby token: %v", err)
 	}
-	if _, err := auth.IssueExternalPlaybackToken(u, "movie", 120); !errors.Is(err, ErrPasswordResetRequired) {
-		t.Fatalf("external token: %v", err)
-	}
 	for _, input := range []struct{ old, next string }{{"wrong", "valid-password"}, {"admin123", "admin123"}, {"admin123", "short"}} {
 		if err := auth.ChangePassword(ctx, u.ID, input.old, input.next, false); err == nil {
 			t.Fatalf("accepted password change: %#v", input)

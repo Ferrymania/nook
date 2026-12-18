@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Ferrymania/nook/internal/config"
+	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/testutil"
 	"gorm.io/gorm"
 )
@@ -63,5 +64,41 @@ func TestMigrationLeavesRetiredReadingTablesUntouched(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMigrationRemovesExternalPlayerPermission(t *testing.T) {
+	db, err := testutil.Open(t, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrate := func() {
+		t.Helper()
+		if err := AutoMigrate(db); err != nil {
+			t.Fatal(err)
+		}
+		if db.Migrator().HasColumn("user_permissions", "can_external_player") {
+			t.Fatal("retired external player permission still exists")
+		}
+	}
+	migrate() // Fresh install.
+
+	// Recreate the previous schema with non-default permissions.
+	if err := db.Exec("ALTER TABLE user_permissions ADD COLUMN can_external_player boolean DEFAULT true").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO user_permissions
+		(id, user_id, can_external_player, can_play_media, can_edit_media)
+		VALUES ('permission', 'viewer', false, false, true)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	migrate() // Upgrade.
+	migrate() // Subsequent restart.
+	var permission model.UserPermission
+	if err := db.First(&permission, "user_id = ?", "viewer").Error; err != nil {
+		t.Fatal(err)
+	}
+	if permission.CanPlayMedia || !permission.CanEditMedia {
+		t.Fatalf("migration changed other permissions: %+v", permission)
 	}
 }

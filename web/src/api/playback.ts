@@ -30,12 +30,6 @@ export interface PlaylistDetail {
   entries: { id: string; media_id: string; position: number; media: Media }[]
 }
 
-export interface ExternalPlayer {
-  name: string
-  scheme: string
-  url: string
-}
-
 export interface PlaybackProgressRequest {
   media_id: string
   player_id?: string
@@ -46,11 +40,6 @@ export interface PlaybackProgressRequest {
   sequence?: number
   is_paused?: boolean
   stopped?: boolean
-}
-
-function publicOriginHeader() {
-  if (typeof window === 'undefined' || !window.location?.origin) return undefined
-  return { 'X-Nook-Public-Origin': window.location.origin }
 }
 
 export const playbackAPI = {
@@ -120,18 +109,4 @@ export const playbackAPI = {
 
   deletePlaylist: (id: string) =>
     api.delete(`/playlists/${id}`).then((r) => r.data),
-
-  externalPlayers: (mediaId: string) =>
-    api
-      .get<{ players: ExternalPlayer[]; url?: string }>(`/playback/${mediaId}/external-players`, {
-        headers: publicOriginHeader(),
-      })
-      .then((r) => r.data),
-
-  externalURL: (mediaId: string) =>
-    api
-      .get<{ url: string }>(`/playback/${mediaId}/external-url`, {
-        headers: publicOriginHeader(),
-      })
-      .then((r) => r.data),
 }
