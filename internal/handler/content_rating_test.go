@@ -34,13 +34,13 @@ func TestContentRatingBlockedMediaRejectsWebAndEmbyPlaybackEndpoints(t *testing.
 		{"/test/detail/:id", getMediaHandler(svc)},
 		{"/test/stream/:id", streamHandler(svc)},
 		{"/test/hls/:id", hlsPlaylistHandler(svc)},
-		{"/test/external/:id", externalPlayersHandler(svc)},
+		{"/test/playback-info/:id", playbackInfoHandler(svc)},
 		{"/test/emby/:id", embyVideoStreamHandler(svc, "")},
 	}
 	for _, ep := range endpoints {
 		router.GET(ep.path, func(c *gin.Context) { c.Set(middleware.CtxUserID, "user-a"); ep.handler(c) })
 	}
-	for _, path := range []string{"/test/detail/", "/test/stream/", "/test/hls/", "/test/external/", "/test/emby/"} {
+	for _, path := range []string{"/test/detail/", "/test/stream/", "/test/hls/", "/test/playback-info/", "/test/emby/"} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path+m.ID, nil)
 		router.ServeHTTP(w, req)

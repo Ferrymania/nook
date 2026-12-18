@@ -14,11 +14,10 @@ type UserPermission struct {
 	UserID string `gorm:"uniqueIndex;size:36;not null" json:"user_id"`
 
 	// 默认开启 - Basic
-	CanViewDashboard  bool `gorm:"default:true" json:"can_view_dashboard"`
-	CanPlayMedia      bool `gorm:"default:true" json:"can_play_media"`
-	CanExternalPlayer bool `gorm:"default:true" json:"can_external_player"`
-	CanFavorite       bool `gorm:"default:true" json:"can_favorite"`
-	CanViewHistory    bool `gorm:"default:true" json:"can_view_history"`
+	CanViewDashboard bool `gorm:"default:true" json:"can_view_dashboard"`
+	CanPlayMedia     bool `gorm:"default:true" json:"can_play_media"`
+	CanFavorite      bool `gorm:"default:true" json:"can_favorite"`
+	CanViewHistory   bool `gorm:"default:true" json:"can_view_history"`
 
 	// 默认关闭 - Advanced
 	CanEditMedia           bool `gorm:"default:false" json:"can_edit_media"`
@@ -52,7 +51,6 @@ func NewDefaultPermission(userID string) *UserPermission {
 		UserID:                 userID,
 		CanViewDashboard:       true,
 		CanPlayMedia:           true,
-		CanExternalPlayer:      true,
 		CanFavorite:            true,
 		CanViewHistory:         true,
 		CanEditMedia:           false,
@@ -74,7 +72,6 @@ func (p *UserPermission) PermissionMap() map[string]bool {
 	return map[string]bool{
 		"can_view_dashboard":       p.CanViewDashboard,
 		"can_play_media":           p.CanPlayMedia,
-		"can_external_player":      p.CanExternalPlayer,
 		"can_favorite":             p.CanFavorite,
 		"can_view_history":         p.CanViewHistory,
 		"can_edit_media":           p.CanEditMedia,

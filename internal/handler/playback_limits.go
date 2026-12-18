@@ -28,18 +28,14 @@ func playbackIdentity(c *gin.Context, mediaID, playerID string) service.Playback
 		PlaybackTerminal: service.PlaybackTerminal{UserID: c.GetString(middleware.CtxUserID)},
 		MediaID:          mediaID,
 	}
-	purpose := c.GetString(middleware.CtxTokenPurpose)
-	switch {
-	case isEmbyPlayback(c):
+	if isEmbyPlayback(c) {
 		device := embyClientInfoFromRequest(c).DeviceID
 		if device == "" {
 			device = "client:" + playbackClient(c)
 		}
 		r.DeviceID = "emby:" + device
 		r.SessionID = firstQueryValue(c, "PlaySessionId", "playSessionId")
-	case purpose == service.ExternalPlaybackTokenPurpose:
-		r.DeviceID = "external:" + playbackClient(c)
-	default:
+	} else {
 		browser := browserDeviceID(c)
 		if browser == "" {
 			browser = playbackClient(c)

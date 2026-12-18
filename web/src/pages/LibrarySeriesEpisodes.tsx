@@ -4,7 +4,6 @@ import { Play, Search, Trash2 } from 'lucide-react'
 import { ARTWORK, imageURL } from '../api/client'
 import { ArtworkImage } from '../components/ArtworkImage'
 import { artworkSources } from '../utils/artworkSources'
-import { ExternalPlayerButton } from '../components/ExternalPlayerButton'
 import type { Media } from '../types'
 import {
   isTheatricalFeature,
@@ -138,32 +137,29 @@ export function LibrarySeriesEpisodes({
                     </p>
                   </div>
                 </Link>
-                <div className="flex shrink-0 items-center gap-1">
-                  {isAdmin && onManualScrape && isTheatricalFeature(ep) && (
-                    <button
-                      type="button"
-                      onClick={() => onManualScrape(ep)}
-                      className="btn-outline px-2! py-1.5! text-[11px]"
-                      title="手动匹配剧场版"
-                    >
-                      <Search size={12} />
-                      匹配
-                    </button>
-                  )}
-                  <ExternalPlayerButton mediaId={ep.id} label="外部" compact />
-                  {isAdmin && onDeleteEpisode && canDeleteEpisodeOriginal(ep) && (
-                    <button
-                      type="button"
-                      className="btn-outline px-2! py-1.5!"
-                      aria-label={`删除 ${displayTitle} 的 115 原片`}
-                      title="删除此集的 115 原片"
-                      disabled={deleteBusy}
-                      onClick={() => onDeleteEpisode(ep)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </div>
+                {isAdmin && onManualScrape && isTheatricalFeature(ep) && (
+                  <button
+                    type="button"
+                    onClick={() => onManualScrape(ep)}
+                    className="btn-outline px-2! py-1.5! text-[11px]"
+                    title="手动匹配剧场版"
+                  >
+                    <Search size={12} />
+                    匹配
+                  </button>
+                )}
+                {isAdmin && onDeleteEpisode && canDeleteEpisodeOriginal(ep) && (
+                  <button
+                    type="button"
+                    className="btn-outline px-2! py-1.5!"
+                    aria-label={`删除 ${displayTitle} 的 115 原片`}
+                    title="删除此集的 115 原片"
+                    disabled={deleteBusy}
+                    onClick={() => onDeleteEpisode(ep)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
               </div>
             )
           })}

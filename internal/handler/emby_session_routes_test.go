@@ -308,7 +308,7 @@ func TestEmbySessionCapabilitiesIgnoresScopedPlaybackToken(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/emby/Sessions/Capabilities/Full?deviceId=phone-1&device=iPhone&client=Infuse", strings.NewReader(`{}`))
-	req.Header.Set("X-Emby-Token", signedTestTokenWithPurpose(t, secret, service.ExternalPlaybackTokenPurpose))
+	req.Header.Set("X-Emby-Token", signedTestTokenWithPurpose(t, secret, "external_play"))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -400,7 +400,7 @@ func TestEmbyLogoutIgnoresScopedPlaybackToken(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/emby/Sessions/Logout", nil)
-	req.Header.Set("X-MediaBrowser-Authorization", `MediaBrowser Client="Infuse", Device="iPhone", DeviceId="phone-1", Token="`+signedTestTokenWithPurpose(t, secret, service.ExternalPlaybackTokenPurpose)+`"`)
+	req.Header.Set("X-MediaBrowser-Authorization", `MediaBrowser Client="Infuse", Device="iPhone", DeviceId="phone-1", Token="`+signedTestTokenWithPurpose(t, secret, "external_play")+`"`)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 

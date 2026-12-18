@@ -4,7 +4,6 @@ import { ArrowLeft, Play } from 'lucide-react'
 import { ARTWORK, imageURL } from '../api/client'
 import { ArtworkImage } from '../components/ArtworkImage'
 import { artworkSources } from '../utils/artworkSources'
-import { ExternalPlayerButton } from '../components/ExternalPlayerButton'
 import { MediaFavouriteButton } from '../components/MediaFavouriteButton'
 import { MediaManagementPanel } from '../components/MediaManagementPanel'
 import { MediaRating } from '../components/MediaRating'
@@ -92,13 +91,10 @@ export function LibrarySeriesDetailHeader({
 
           <div className="flex flex-wrap gap-2">
             {firstEpisode && (
-              <>
-                <Link to={`/play/${firstEpisode.id}`} state={{ from: playbackFrom }} className="btn-primary inline-flex">
-                  <Play size={16} fill="currentColor" />
-                  从第一集开始播放
-                </Link>
-                <ExternalPlayerButton mediaId={firstEpisode.id} label="外部播放器播放" />
-              </>
+              <Link to={`/play/${firstEpisode.id}`} state={{ from: playbackFrom }} className="btn-primary inline-flex">
+                <Play size={16} fill="currentColor" />
+                从第一集开始播放
+              </Link>
             )}
             {canFavorite && (
               <MediaFavouriteButton

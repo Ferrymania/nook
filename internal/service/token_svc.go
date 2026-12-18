@@ -32,7 +32,6 @@ type Claims struct {
 	Role            string `json:"role"`
 	Tier            string `json:"tier,omitempty"`
 	Purpose         string `json:"purpose,omitempty"`
-	MediaID         string `json:"media_id,omitempty"`
 	DeviceSessionID string `json:"dsid,omitempty"`
 	SessionVersion  int64  `json:"sv,omitempty"`
 	jwt.RegisteredClaims

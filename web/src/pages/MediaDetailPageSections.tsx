@@ -5,7 +5,6 @@ import { AddToPlaylistButton } from '../components/AddToPlaylistButton'
 
 import { PageBackButton } from '../components/PageBackButton'
 
-import { ExternalPlayerButton } from '../components/ExternalPlayerButton'
 import { ManualScrapeDialog } from '../components/ManualScrapeDialog'
 import { MediaVersionSwitcher } from '../components/MediaVersionSwitcher'
 import { MetadataEditDialog } from '../components/MetadataEditDialog'
@@ -110,7 +109,6 @@ export function MediaDetailPlaybackActions({
         <span>立即播放</span>
       </Link>
 
-      <ExternalPlayerButton mediaId={targetId} />
 
       <button
         onClick={onToggleFavourite}

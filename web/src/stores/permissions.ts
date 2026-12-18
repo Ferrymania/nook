@@ -76,7 +76,6 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
 export const defaultPermissions: Record<string, boolean> = {
   can_view_dashboard: true,
   can_play_media: true,
-  can_external_player: true,
   can_favorite: true,
   can_view_history: true,
   can_edit_media: false,
@@ -96,7 +95,6 @@ export const defaultPermissions: Record<string, boolean> = {
 export const permissionDisplayNames: Record<string, string> = {
   can_view_dashboard: '查看仪表盘',
   can_play_media: '播放媒体',
-  can_external_player: '外部播放器',
   can_favorite: '收藏',
   can_view_history: '观看历史',
   can_edit_media: '编辑媒体',
@@ -117,7 +115,6 @@ export const permissionCategories = {
   basic: [
     'can_view_dashboard',
     'can_play_media',
-    'can_external_player',
     'can_favorite',
     'can_view_history',
   ],

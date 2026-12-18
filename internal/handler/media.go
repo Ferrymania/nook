@@ -672,9 +672,6 @@ func streamHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		if !enforceScopedPlaybackToken(c, m.ID) {
-			return
-		}
 		finish, ok := checkPlayback(c, svc, m.ID, false)
 		if !ok {
 			return

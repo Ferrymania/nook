@@ -9,12 +9,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Ferrymania/nook/internal/testutil"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
-
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -24,68 +21,6 @@ import (
 	"github.com/Ferrymania/nook/internal/repository"
 	"github.com/Ferrymania/nook/internal/service"
 )
-
-func TestExternalURLUsesMediaScopedPlaybackToken(t *testing.T) {
-	router, svc, secret := newPlaybackScopeTestRouter(t)
-	loginToken := signedTestToken(t, secret)
-
-	req := httptest.NewRequest(http.MethodGet, "http://nas.local/api/playback/media-1/external-url", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	var payload struct {
-		URL   string `json:"url"`
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if payload.Token != "" {
-		t.Fatalf("external-url should not expose a separate token field")
-	}
-	if strings.Contains(payload.URL, loginToken) {
-		t.Fatalf("external url leaked the caller's login token")
-	}
-	streamURL, err := url.Parse(payload.URL)
-	if err != nil {
-		t.Fatalf("parse stream url: %v", err)
-	}
-	playToken := streamURL.Query().Get("token")
-	if playToken == "" {
-		t.Fatalf("external url missing playback token: %q", payload.URL)
-	}
-	claims := &service.Claims{}
-	parsed, err := jwt.ParseWithClaims(playToken, claims, func(*jwt.Token) (interface{}, error) {
-		return []byte(secret), nil
-	})
-	if err != nil || !parsed.Valid {
-		t.Fatalf("playback token did not parse: %v", err)
-	}
-	if claims.Purpose != service.ExternalPlaybackTokenPurpose || claims.MediaID != "media-1" || claims.UserID != "user-1" {
-		t.Fatalf("unexpected playback claims: %+v", claims)
-	}
-	ttl := time.Until(claims.ExpiresAt.Time)
-	wantTTL := service.ExternalPlaybackTokenDurationForMedia(2 * 60 * 60)
-	if ttl < wantTTL-time.Minute || ttl > wantTTL+time.Second {
-		t.Fatalf("playback token ttl = %v, want about %v", ttl, wantTTL)
-	}
-
-	user, err := svc.Repo.User.FindByID(req.Context(), "user-1")
-	if err != nil || user == nil {
-		t.Fatalf("find user: %v", err)
-	}
-	accountToken, err := svc.Auth.IssueToken(user)
-	if err != nil {
-		t.Fatalf("issue account token: %v", err)
-	}
-	if playToken == accountToken {
-		t.Fatalf("playback token should not be the reusable account token")
-	}
-}
 
 func TestStreamCloudMediaWithoutSTRMURLReturnsBadGateway(t *testing.T) {
 	router, _, secret := newPlaybackScopeTestRouter(t)
@@ -101,167 +36,6 @@ func TestStreamCloudMediaWithoutSTRMURLReturnsBadGateway(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), service.ErrCloudPlaybackUnavailable.Error()) {
 		t.Fatalf("body = %q, want cloud playback unavailable error", w.Body.String())
-	}
-}
-
-func TestExternalPlaybackURLIgnoresLegacyPublicOrigin(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for _, tc := range []struct {
-		name       string
-		origin     string
-		configured string
-		want       string
-	}{
-		{name: "request fallback", want: "https://forwarded.example.test"},
-		{name: "invalid current header", origin: "javascript:alert(1)", want: "https://forwarded.example.test"},
-		{name: "configured public URL", configured: "https://configured.example.test", want: "https://configured.example.test"},
-		{name: "current header", origin: "https://browser.example.test", configured: "https://configured.example.test", want: "https://browser.example.test"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			ctx.Request = httptest.NewRequest(http.MethodGet, "http://origin.internal/api/playback/media-1/external-url", nil)
-			ctx.Request.Header.Set("X-MeBox-Public-Origin", "https://legacy.example.test")
-			ctx.Request.Header.Set("X-Nook-Public-Origin", tc.origin)
-			ctx.Request.Header.Set("X-Forwarded-Proto", "https")
-			ctx.Request.Header.Set("X-Forwarded-Host", "forwarded.example.test")
-			cfg := &config.Config{}
-			cfg.App.ServerURL = tc.configured
-			path := "/api/stream/media-1?token=scoped-playback-token"
-			if got := externalPlaybackURL(ctx, &service.Container{Cfg: cfg}, path); got != tc.want+path {
-				t.Fatalf("externalPlaybackURL = %q, want %q", got, tc.want+path)
-			}
-		})
-	}
-}
-
-func TestExternalURLPrefersBrowserPublicOriginOverForwardedSource(t *testing.T) {
-	router, _, secret := newPlaybackScopeTestRouter(t)
-	loginToken := signedTestToken(t, secret)
-
-	req := httptest.NewRequest(http.MethodGet, "http://origin.internal/api/playback/media-1/external-url", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	req.Header.Set("X-Forwarded-Proto", "https")
-	req.Header.Set("X-Forwarded-Host", "media.v6.agonyz.dpdns.org")
-	req.Header.Set("X-Nook-Public-Origin", "https://media.agonyz.dpdns.org")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	var payload struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	streamURL, err := url.Parse(payload.URL)
-	if err != nil {
-		t.Fatalf("parse stream url: %v", err)
-	}
-	if got, want := streamURL.Scheme+"://"+streamURL.Host, "https://media.agonyz.dpdns.org"; got != want {
-		t.Fatalf("external url origin = %q, want %q; full url=%s", got, want, payload.URL)
-	}
-	if strings.Contains(payload.URL, "media.v6.agonyz.dpdns.org") {
-		t.Fatalf("external url should not use forwarded source host: %s", payload.URL)
-	}
-}
-
-func TestExternalPlayersSanitizeBrowserPublicOrigin(t *testing.T) {
-	router, _, secret := newPlaybackScopeTestRouter(t)
-	loginToken := signedTestToken(t, secret)
-
-	req := httptest.NewRequest(http.MethodGet, "http://origin.internal/api/playback/media-1/external-players", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	req.Header.Set("X-Nook-Public-Origin", "https://user:pass@media.agonyz.dpdns.org/sneaky/path?x=1#frag")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	var payload struct {
-		URL     string `json:"url"`
-		Players []struct {
-			Name string `json:"name"`
-			URL  string `json:"url"`
-		} `json:"players"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.HasPrefix(payload.URL, "https://media.agonyz.dpdns.org/api/stream/media-1?") {
-		t.Fatalf("sanitized stream url = %q", payload.URL)
-	}
-	if strings.Contains(payload.URL, "user:pass") || strings.Contains(payload.URL, "sneaky") || strings.Contains(payload.URL, "x=1") || strings.Contains(payload.URL, "#frag") {
-		t.Fatalf("stream url contains unsafe origin components: %s", payload.URL)
-	}
-	for _, player := range payload.Players {
-		if !strings.Contains(player.URL, "media.agonyz.dpdns.org") {
-			t.Fatalf("%s player url does not include sanitized public host: %s", player.Name, player.URL)
-		}
-		if strings.Contains(player.URL, "user:pass") || strings.Contains(player.URL, "sneaky") {
-			t.Fatalf("%s player url contains unsafe origin components: %s", player.Name, player.URL)
-		}
-	}
-}
-
-func TestExternalURLFallsBackToConfiguredPublicServerURL(t *testing.T) {
-	router, svc, secret := newPlaybackScopeTestRouter(t)
-	loginToken := signedTestToken(t, secret)
-	if err := svc.Repo.Setting.Set(t.Context(), "app.server_url", "https://public.example.test"); err != nil {
-		t.Fatalf("set public url: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "http://origin.internal/api/playback/media-1/external-url", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	req.Header.Set("X-Forwarded-Proto", "https")
-	req.Header.Set("X-Forwarded-Host", "source.example.test")
-	req.Header.Set("X-Nook-Public-Origin", "javascript:alert(1)")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	var payload struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.HasPrefix(payload.URL, "https://public.example.test/api/stream/media-1?") {
-		t.Fatalf("external url = %q, want configured public origin", payload.URL)
-	}
-}
-
-func TestExternalURLPrefersConfiguredPublicServerURLOverLocalBrowserOrigin(t *testing.T) {
-	router, svc, secret := newPlaybackScopeTestRouter(t)
-	loginToken := signedTestToken(t, secret)
-	if err := svc.Repo.Setting.Set(t.Context(), "app.server_url", "https://media.example.test"); err != nil {
-		t.Fatalf("set public url: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/playback/media-1/external-url", nil)
-	req.Header.Set("Authorization", "Bearer "+loginToken)
-	req.Header.Set("X-Nook-Public-Origin", "http://127.0.0.1:8080")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	var payload struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.HasPrefix(payload.URL, "https://media.example.test/api/stream/media-1?") {
-		t.Fatalf("external url = %q, want configured public origin instead of localhost", payload.URL)
-	}
-	if strings.Contains(payload.URL, "127.0.0.1:8080") {
-		t.Fatalf("external url should not keep local browser origin when public url is configured: %s", payload.URL)
 	}
 }
 
@@ -285,80 +59,6 @@ func TestAPIStreamAllowsRedirectPlaybackWhenSTRMModeDisabled(t *testing.T) {
 	loc := w.Header().Get("Location")
 	if !strings.Contains(loc, "/api/cloud/play/openlist?") || !strings.Contains(loc, "token="+url.QueryEscape(loginToken)) {
 		t.Fatalf("redirect Location should target tokenized cloud play endpoint, got %q", loc)
-	}
-}
-
-func TestScopedPlaybackTokenCannotStreamAnotherMedia(t *testing.T) {
-	router, svc, _ := newPlaybackScopeTestRouter(t)
-	user, err := svc.Repo.User.FindByID(t.Context(), "user-1")
-	if err != nil || user == nil {
-		t.Fatalf("find user: %v", err)
-	}
-	playToken, err := svc.Auth.IssueExternalPlaybackToken(user, "media-1", 2*60*60)
-	if err != nil {
-		t.Fatalf("issue playback token: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "http://nas.local/api/stream/media-2?token="+url.QueryEscape(playToken), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestScopedPlaybackTokenCannotCallRegularAPI(t *testing.T) {
-	router, svc, _ := newPlaybackScopeTestRouter(t)
-	api := router.Group("/api")
-	api.Use(middleware.AuthRequired(svc.Cfg.Secrets.JWTSecret))
-	api.GET("/me", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	})
-	user, err := svc.Repo.User.FindByID(t.Context(), "user-1")
-	if err != nil || user == nil {
-		t.Fatalf("find user: %v", err)
-	}
-	playToken, err := svc.Auth.IssueExternalPlaybackToken(user, "media-1", 2*60*60)
-	if err != nil {
-		t.Fatalf("issue playback token: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "http://nas.local/api/me?token="+url.QueryEscape(playToken), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestExternalPlaybackTokenUsesUnknownDurationFallback(t *testing.T) {
-	_, svc, secret := newPlaybackScopeTestRouter(t)
-	user, err := svc.Repo.User.FindByID(t.Context(), "user-1")
-	if err != nil || user == nil {
-		t.Fatalf("find user: %v", err)
-	}
-	playToken, err := svc.Auth.IssueExternalPlaybackToken(user, "media-1", 0)
-	if err != nil {
-		t.Fatalf("issue playback token: %v", err)
-	}
-	claims := &service.Claims{}
-	parsed, err := jwt.ParseWithClaims(playToken, claims, func(*jwt.Token) (interface{}, error) {
-		return []byte(secret), nil
-	})
-	if err != nil || !parsed.Valid {
-		t.Fatalf("parse playback token: %v", err)
-	}
-	ttl := time.Until(claims.ExpiresAt.Time)
-	if ttl < service.ExternalPlaybackTokenUnknownDuration-time.Minute || ttl > service.ExternalPlaybackTokenUnknownDuration+time.Second {
-		t.Fatalf("unknown duration ttl = %v, want about %v", ttl, service.ExternalPlaybackTokenUnknownDuration)
-	}
-}
-
-func TestExternalPlaybackTokenDurationIsCapped(t *testing.T) {
-	if got := service.ExternalPlaybackTokenDurationForMedia(int((72 * time.Hour).Seconds())); got != service.ExternalPlaybackTokenMaxDuration {
-		t.Fatalf("duration cap = %v, want %v", got, service.ExternalPlaybackTokenMaxDuration)
 	}
 }
 
@@ -441,17 +141,25 @@ func newPlaybackScopeTestRouter(t *testing.T) (*gin.Engine, *service.Container, 
 	router := gin.New()
 	api := router.Group("/api")
 	api.Use(middleware.AuthRequired(cfg.Secrets.JWTSecret))
-	api.GET("/playback/:id/info", playbackInfoHandler(svc))
-	api.GET("/playback/:id/segments", playbackSegmentsHandler(svc))
-	api.GET("/playback/:id/external-url", externalURLHandler(svc))
-	api.GET("/playback/:id/external-players", externalPlayersHandler(svc))
+	registerAuthedPlaybackExtraRoutes(api, svc)
 	api.GET("/stream/:id", streamHandler(svc))
 	api.GET("/hls/:id/index.m3u8", hlsPlaylistHandler(svc))
 	api.GET("/media/:id/subtitles", listSubtitlesHandler(svc))
 	return router, svc, cfg.Secrets.JWTSecret
 }
 
-func TestPlaybackInfoForSTRMMediaIncludesHLS(t *testing.T) {
+func TestExternalPlayerRoutesRemoved(t *testing.T) {
+	router := gin.New()
+	registerAuthedPlaybackExtraRoutes(router.Group("/api"), &service.Container{})
+	for _, route := range router.Routes() {
+		switch route.Path {
+		case "/api/playback/:id/external-url", "/api/playback/:id/external-players":
+			t.Errorf("unexpected external playback route %s", route.Path)
+		}
+	}
+}
+
+func TestPlaybackInfoReturnsSessionAuthenticatedPaths(t *testing.T) {
 	router, _, secret := newPlaybackScopeTestRouter(t)
 	loginToken := signedTestToken(t, secret)
 
@@ -470,11 +178,25 @@ func TestPlaybackInfoForSTRMMediaIncludesHLS(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if payload.StreamURL == "" {
-		t.Fatalf("expected non-empty stream_url")
+	if payload.StreamURL != "/api/stream/media-1" || payload.HlsURL != "/api/hls/media-1/index.m3u8" {
+		t.Fatalf("unexpected playback URLs: %+v", payload)
 	}
-	if payload.HlsURL == "" || !strings.Contains(payload.HlsURL, "/api/hls/media-1/") {
-		t.Fatalf("expected strm hls_url, got %q", payload.HlsURL)
+	stream := httptest.NewRequest(http.MethodGet, payload.StreamURL, nil)
+	for _, cookie := range w.Result().Cookies() {
+		stream.AddCookie(cookie)
+	}
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, stream)
+	if res.Code != http.StatusFound || !strings.Contains(res.Header().Get("Location"), "/api/cloud/play/openlist?") {
+		t.Fatalf("authenticated stream did not redirect to cloud playback: status=%d", res.Code)
+	}
+
+	for _, path := range []string{payload.StreamURL, payload.HlsURL} {
+		unauth := httptest.NewRecorder()
+		router.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, path, nil))
+		if unauth.Code != http.StatusUnauthorized {
+			t.Fatalf("anonymous GET %s returned %d", path, unauth.Code)
+		}
 	}
 }
 

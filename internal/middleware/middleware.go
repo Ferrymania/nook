@@ -8,7 +8,6 @@ const (
 	CtxUserRole        = "ctx_user_role"
 	CtxUserTier        = "ctx_user_tier"
 	CtxTokenPurpose    = "ctx_token_purpose"
-	CtxTokenMediaID    = "ctx_token_media_id"
 	CtxDeviceSessionID = "ctx_device_session_id"
 	CtxSessionVersion  = "ctx_session_version"
 

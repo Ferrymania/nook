@@ -18,7 +18,6 @@ type Claims struct {
 	Role            string `json:"role"`
 	Tier            string `json:"tier,omitempty"`
 	Purpose         string `json:"purpose,omitempty"`
-	MediaID         string `json:"media_id,omitempty"`
 	DeviceSessionID string `json:"dsid,omitempty"`
 	SessionVersion  int64  `json:"sv,omitempty"`
 	jwt.RegisteredClaims
@@ -60,7 +59,6 @@ func AuthRequired(secret string) gin.HandlerFunc {
 		c.Set(CtxUserRole, claims.Role)
 		c.Set(CtxUserTier, claims.Tier)
 		c.Set(CtxTokenPurpose, claims.Purpose)
-		c.Set(CtxTokenMediaID, claims.MediaID)
 		c.Set(CtxSessionVersion, claims.SessionVersion)
 		c.Set(CtxDeviceSessionID, claims.DeviceSessionID)
 		c.Next()
@@ -119,8 +117,6 @@ func scopedTokenAllowedForRequest(c *gin.Context, claims *Claims) bool {
 			(c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead)
 	case "password_reset":
 		return PasswordResetRequestAllowed(c)
-	case "external_play":
-		return externalPlaybackTokenAllowedPath(c, strings.TrimSpace(claims.MediaID))
 	default:
 		return false
 	}
@@ -149,30 +145,6 @@ func PasswordResetRequestAllowed(c *gin.Context) bool {
 	default:
 		return false
 	}
-}
-
-func externalPlaybackTokenAllowedPath(c *gin.Context, mediaID string) bool {
-	if c == nil || c.Request == nil || strings.TrimSpace(mediaID) == "" {
-		return false
-	}
-	pathValue := strings.Trim(c.Request.URL.Path, "/")
-	segments := strings.Split(pathValue, "/")
-	for i := range segments {
-		segments[i] = strings.TrimSpace(segments[i])
-	}
-	if len(segments) >= 3 && strings.EqualFold(segments[0], "api") {
-		switch strings.ToLower(segments[1]) {
-		case "stream", "hls":
-			return segments[2] == mediaID
-		case "cloud":
-			return len(segments) >= 3 &&
-				strings.EqualFold(segments[2], "play") &&
-				strings.TrimSpace(c.Query("media_id")) == mediaID
-		case "cloud115":
-			return strings.TrimSpace(c.Query("media_id")) == mediaID
-		}
-	}
-	return false
 }
 
 func extractToken(c *gin.Context) string {
