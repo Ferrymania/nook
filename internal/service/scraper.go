@@ -28,6 +28,9 @@ func (s *ScraperService) EnrichOneWithOptions(ctx context.Context, m *model.Medi
 	if err := s.waitScrapeTurn(ctx); err != nil {
 		return err
 	}
+	if options.Mode == ScrapeMissing && m.ScrapeStatus == "matched" {
+		return s.fillMatchedMetadata(ctx, m, lib, options)
+	}
 	// 管理员开启自动探测后，在同一个刮削工作协程中补齐技术信息。
 	// 影片未匹配也可以探测，探测失败不会改变已保存的影片匹配结果。
 	defer s.probeAfterScrape(ctx, m, lib)
@@ -35,7 +38,7 @@ func (s *ScraperService) EnrichOneWithOptions(ctx context.Context, m *model.Medi
 	seriesLike := mediaIsEpisodic(m, lib)
 	cloudMedia := isCloudMediaPath(m.Path) || (lib != nil && isCloudMediaPath(lib.Path))
 	var local *LocalMetadata
-	if !cloudMedia {
+	if !cloudMedia && preferLocalNFO(lib) && options.Mode != ScrapeFull {
 		if found, err := ReadLocalMetadata(m.Path, lib.Path, seriesLike); err == nil && found != nil {
 			local = found
 		} else if err != nil {

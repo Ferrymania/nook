@@ -4,13 +4,12 @@ import toast from 'react-hot-toast'
 import { libraryAPI } from '../api/library'
 import { scraperAPI } from '../api/scraper'
 import { MANUAL_SCRAPE_QUEUED } from '../utils/manualScrapeTargets'
-import { confirmAction } from '../components/confirmAction'
+import { confirmActionResult } from '../components/confirmAction'
 
-export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, isAdmin, episodeArtwork, onLibraryChanged }: {
+export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, isAdmin, onLibraryChanged }: {
   libraryID?: string
   allLibraries?: boolean
   isAdmin: boolean
-  episodeArtwork: boolean
   onLibraryChanged: () => void
 }) {
   const scope = allLibraries ? 'all' : libraryID
@@ -86,24 +85,23 @@ export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, i
     const version = generation.current
     submitting.current = true
     try {
-      if (allLibraries) {
-        const confirmed = await confirmAction({
-          title: '刮削全部媒体库',
-          message: '将刮削所有已启用的本地媒体库，包括已匹配的媒体，可能产生较多请求。进度可在刮削队列查看。',
-          confirmText: '开始刮削',
-          danger: false,
-        })
-        if (!confirmed || version !== generation.current || active.current) return
-      }
+      const choice = await confirmActionResult({
+        title: allLibraries ? '刮削全部媒体库' : '刮削媒体库',
+        message: (allLibraries ? '将处理所有已启用的媒体库。' : '') + '默认保留已有资料。重新获取会覆盖已有元数据，可能产生较多请求。',
+        choices: ['仅补充缺失资料', '重新获取全部资料'],
+        confirmText: '开始刮削',
+        danger: false,
+      })
+      if (!choice.confirmed || version !== generation.current || active.current) return
       controller.current?.abort()
       controller.current = null
       apply(true)
-      const options = { episode_images: episodeArtwork, refresh_matched: true }
+      const options = { mode: choice.checked ? 'full' as const : 'missing' as const }
       const result = allLibraries
         ? await scraperAPI.enqueueAll(options)
         : await libraryAPI.scrape(libraryID, options)
       if (version !== generation.current) return
-      toast.success(result.enqueued > 0 ? `${allLibraries ? '全部' : ''}媒体库刮削已加入队列，可在刮削队列查看进度` : '没有新增刮削任务，正在核对当前队列')
+      toast.success(result.enqueued > 0 ? `${allLibraries ? '全部' : ''}媒体库刮削已加入队列，可在刮削队列查看进度` : '没有需要刮削的媒体')
     } catch {
       if (version !== generation.current) return
       toast.error('刮削请求未确认，请查看刮削队列')
@@ -113,7 +111,7 @@ export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, i
         void refresh()
       }
     }
-  }, [allLibraries, apply, enabled, episodeArtwork, libraryID, refresh])
+  }, [allLibraries, apply, enabled, libraryID, refresh])
 
   return { scraping: enabled && state.scope === scope && state.active, handleScrape }
 }

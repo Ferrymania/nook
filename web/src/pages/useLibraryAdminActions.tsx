@@ -38,7 +38,7 @@ export function useLibraryAdminActions({
   const [scrapeEpisodeArtwork] = useEpisodeArtworkPreference()
   const [seriesToolBusy, setSeriesToolBusy] = useState('')
   const [movieToolBusy, setMovieToolBusy] = useState('')
-  const { scraping, handleScrape } = useLibraryScrapeStatus({ libraryID, isAdmin: role === 'admin', episodeArtwork: scrapeEpisodeArtwork, onLibraryChanged: reloadCurrentLibrary })
+  const { scraping, handleScrape } = useLibraryScrapeStatus({ libraryID, isAdmin: role === 'admin', onLibraryChanged: reloadCurrentLibrary })
 
   const runSeriesTool = async (key: string, label: string, action: (media: Media) => Promise<unknown>) => {
     if (selectedSeriesEpisodes.length === 0) return

@@ -4,6 +4,7 @@ import type { ScrapeQueueSnapshot } from '../types/scraper'
 export interface EnqueueScrapeOptions {
   episode_images?: boolean
   episode_artwork?: boolean
+  mode?: 'missing' | 'full'
   refresh_matched?: boolean
   include_matched?: boolean
 }

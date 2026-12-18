@@ -32,6 +32,7 @@ type ScraperService struct {
 	queueMu       sync.Mutex
 	manualRunning map[string]context.CancelFunc
 	manualLookup  singleflight.Group
+	seasonLookup  singleflight.Group
 
 	// Caches provider-chain results keyed by media kind/query/year. Per-instance
 	// so services with different provider config never share results.

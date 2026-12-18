@@ -7,6 +7,7 @@ export type ConfirmOptions = {
   confirmText?: string
   cancelText?: string
   danger?: boolean
+  choices?: [string, string]
   checkboxLabel?: string
   checkboxDefaultChecked?: boolean
   alternateCheckbox?: {
@@ -73,6 +74,14 @@ export function ConfirmDialog({
             </h3>
             <p className="mt-2 whitespace-pre-line text-sm leading-6 text-ink-50">{options.message}</p>
             {options.details}
+            {options.choices && <div className="mt-4 space-y-2">
+              {options.choices.map((label, i) => (
+                <label key={label} className="flex cursor-pointer items-center gap-3 rounded-xl border border-(--app-border) px-3 py-2.5 text-sm has-checked:border-primary-500 has-checked:bg-primary-500/5">
+                  <input type="radio" name="confirm-choice" className="accent-primary-500" checked={checked === (i === 1)} onChange={() => setChecked(i === 1)} />
+                  {label}
+                </label>
+              ))}
+            </div>}
             {hasCheckbox ? (
               <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm text-ink-100 has-disabled:cursor-default has-disabled:opacity-60">
                 <input
