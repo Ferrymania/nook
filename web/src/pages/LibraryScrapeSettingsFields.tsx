@@ -4,10 +4,9 @@ import type { LibraryScrapeSettingsView } from '../api/library'
 const API_SETTINGS_URL = '/settings?group=api-configs'
 const PROBE_WARNING = '开启后会在刮削时读取视频技术信息。连续探测大量网盘媒体可能触发限流或风控，建议按需开启。默认关闭；单独手动探测不受影响。'
 
-export function LibraryScrapeSettingsFields({ data, onChange, showEpisodeImages = false, onConfigure }: {
+export function LibraryScrapeSettingsFields({ data, onChange, onConfigure }: {
   data: LibraryScrapeSettingsView
   onChange: (value: LibraryScrapeSettingsView) => void
-  showEpisodeImages?: boolean
   onConfigure?: () => void
 }) {
   const updateSettings = (patch: Partial<LibraryScrapeSettingsView['settings']>) => onChange({ ...data, settings: { ...data.settings, ...patch } })
@@ -27,7 +26,18 @@ export function LibraryScrapeSettingsFields({ data, onChange, showEpisodeImages 
   const configureLink = <a href={API_SETTINGS_URL} className="shrink-0 text-xs text-(--app-brand-text) hover:underline" onClick={onConfigure}>去配置</a>
   return <div className="space-y-5">
             <div className="divide-y divide-(--app-border) overflow-hidden rounded-2xl border border-(--app-border)">
-              <ScrapeSwitch label="扫描后自动刮削" description="扫描发现新增或变化的媒体后，自动补充影片资料。" checked={data.settings.auto_on_scan} onChange={value => updateSettings({ auto_on_scan: value })} />
+              <ScrapeSwitch label="优先读取本地 NFO" description="扫描时先读取本地资料。关闭后跳过 NFO，保留库中已有资料。" checked={data.settings.prefer_nfo ?? true} onChange={value => updateSettings({ prefer_nfo: value })} />
+              <ScrapeSwitch label="扫描后自动刮削" description="自动为新发现或尚未匹配的影片获取资料。" checked={data.settings.auto_on_scan} onChange={value => updateSettings({ auto_on_scan: value })} />
+              <ScrapeSwitch
+                label="自动补全缺失的元数据"
+                description={data.settings.auto_on_scan ? '扫描时也检查已匹配的影片和分集，保留已有资料，只填写缺失项。' : '开启「扫描后自动刮削」后可用。'}
+                disabled={!data.settings.auto_on_scan}
+                checked={data.settings.auto_fill_missing ?? true}
+                onChange={value => updateSettings({ auto_fill_missing: value })}
+              />
+              <ScrapeSwitch label="获取每集图片" description="用于本库自动刮削和整库刮削。关闭后仍可获取分集标题、简介和评分。" checked={data.settings.episode_images ?? data.episode_images} onChange={value => updateSettings({ episode_images: value })} />
+            </div>
+            <div className="divide-y divide-(--app-border) overflow-hidden rounded-2xl border border-(--app-border)">
               <ScrapeSwitch label="刮削时自动探测媒体信息" description="连续探测大量网盘媒体可能触发风控，建议按需开启。" title={PROBE_WARNING} warning checked={data.auto_probe} onChange={value => onChange({ ...data, auto_probe: value })} />
               <ScrapeSwitch label="播放时补齐媒体轨信息" description="开始播放后，在后台探测缺少的音视频轨道和字幕信息。结果会在下次打开详情时显示。" checked={data.settings.probe_on_playback ?? true} onChange={value => updateSettings({ probe_on_playback: value })} />
             </div>
@@ -38,12 +48,6 @@ export function LibraryScrapeSettingsFields({ data, onChange, showEpisodeImages 
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-(--app-muted)">默认关闭。关闭后，播放器仍可在播放时按需获取时间点。查询不读取视频文件，无需 API Key。</p>
             </section>
-            {showEpisodeImages && <section>
-              <h3 className="mb-2 text-sm font-semibold">全局图片偏好</h3>
-              <div className="overflow-hidden rounded-2xl border border-(--app-border)">
-                <ScrapeSwitch label="刮削时获取每集图片" description="对所有媒体库生效。关闭后仍获取每集简介、评分和时长，仅跳过单集剧照；已有图片不受影响。" checked={data.episode_images} onChange={value => onChange({ ...data, episode_images: value })} />
-              </div>
-            </section>}
             <section>
               <div className="mb-2 flex items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold">刮削源与优先级</h3>
@@ -92,11 +96,11 @@ export function LibraryScrapeSettingsFields({ data, onChange, showEpisodeImages 
   </div>
 }
 
-function ScrapeSwitch({ label, description, checked, onChange, title, warning }: {
-  label: string; description: string; checked: boolean; onChange: (checked: boolean) => void; title?: string; warning?: boolean
+function ScrapeSwitch({ label, description, checked, onChange, title, warning, disabled = false }: {
+  label: string; description: string; checked: boolean; onChange: (checked: boolean) => void; title?: string; warning?: boolean; disabled?: boolean
 }) {
-  return <div className="flex items-center justify-between gap-4 px-4 py-3" title={title}>
+  return <div className="flex items-center justify-between gap-4 px-4 py-3 has-disabled:opacity-50" title={title}>
     <div><p className="text-xs font-semibold">{label}</p><p className={`mt-1 flex items-center gap-1 text-[11px] leading-relaxed ${warning ? 'text-amber-600' : 'text-(--app-muted)'}`}>{warning && <ShieldAlert size={12} className="shrink-0" />}{description}</p></div>
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${checked ? 'bg-primary-500' : 'bg-sand-300/70'}`}><span className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${checked ? 'translate-x-4' : ''}`} /></button>
+    <button type="button" role="switch" disabled={disabled} aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors disabled:cursor-not-allowed disabled:grayscale ${checked ? 'bg-primary-500' : 'bg-sand-300/70'}`}><span className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${checked ? 'translate-x-4' : ''}`} /></button>
   </div>
 }

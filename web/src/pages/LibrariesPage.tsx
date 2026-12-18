@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { libraryAPI } from '../api/library'
 import { openManageLibrariesDialog } from '../components/manageLibrariesDialog'
-import { useEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreference'
 import { usePinnedLibraries } from '../hooks/usePinnedLibraries'
 import { useLibraryListSort } from '../hooks/useLibraryListSort'
 import { useAuthStore } from '../stores/auth'
@@ -30,7 +29,6 @@ export function LibrariesPage() {
   const [libraryData, setLibraryData] = useState<Record<string, { cards: SeriesCard[]; total: number }>>({})
   const { pinnedIds, togglePin } = usePinnedLibraries()
   const [loading, setLoading] = useState(() => peekLibraries() === null)
-  const [scrapeEpisodeArtwork] = useEpisodeArtworkPreference()
   const { field: sortField, order: sortOrder, setSort: setLibrarySort } = useLibraryListSort()
 
   // 缓存每个库已加载到的预览数量：入口网格只需要 2 张，横向货架需要 10 张。
@@ -120,7 +118,6 @@ export function LibrariesPage() {
   const { scraping, handleScrape } = useLibraryScrapeStatus({
     allLibraries: true,
     isAdmin,
-    episodeArtwork: scrapeEpisodeArtwork,
     onLibraryChanged: refreshAfterScrape,
   })
 

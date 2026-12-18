@@ -228,12 +228,22 @@ func mediaUpsertUpdates(existing, incoming model.Media, reclaimLibrary bool) map
 func addMediaFileScanUpdates(updates map[string]any, existing, incoming model.Media) {
 	// 已存在：仅刷新文件层面的字段。
 	setIfChanged(updates, "size_bytes", existing.SizeBytes, incoming.SizeBytes)
-	setIfChanged(updates, "duration_sec", existing.DurationSec, incoming.DurationSec)
-	setIfChanged(updates, "width", existing.Width, incoming.Width)
-	setIfChanged(updates, "height", existing.Height, incoming.Height)
-	setIfChanged(updates, "video_codec", existing.VideoCodec, incoming.VideoCodec)
-	setIfChanged(updates, "audio_codec", existing.AudioCodec, incoming.AudioCodec)
-	setIfChanged(updates, "container", existing.Container, incoming.Container)
+	// A metadata-only rescan carries no new probe result. In particular,
+	// a STRM pointer's size and extension say nothing about the linked video.
+	sameFile := existing.SizeBytes == incoming.SizeBytes && (existing.FileID == incoming.FileID || incoming.FileID == "")
+	if incoming.STRMURL != "" {
+		sameFile = existing.STRMURL == incoming.STRMURL
+	}
+	if !sameFile || incoming.DurationSec > 0 {
+		setIfChanged(updates, "duration_sec", existing.DurationSec, incoming.DurationSec)
+	}
+	if !sameFile || incoming.VideoCodec != "" || incoming.AudioCodec != "" || incoming.Width > 0 || incoming.Height > 0 {
+		setIfChanged(updates, "width", existing.Width, incoming.Width)
+		setIfChanged(updates, "height", existing.Height, incoming.Height)
+		setIfChanged(updates, "video_codec", existing.VideoCodec, incoming.VideoCodec)
+		setIfChanged(updates, "audio_codec", existing.AudioCodec, incoming.AudioCodec)
+		setIfChanged(updates, "container", existing.Container, incoming.Container)
+	}
 	if existing.DeletedAt.Valid {
 		updates["deleted_at"] = nil
 	}

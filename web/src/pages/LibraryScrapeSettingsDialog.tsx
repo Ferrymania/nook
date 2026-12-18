@@ -4,7 +4,6 @@ import { Loader2, Save, Settings2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { libraryAPI, type LibraryScrapeSettingsView } from '../api/library'
-import { notifyEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreference'
 import type { Library } from '../types'
 
 import { LibraryScrapeSettingsFields } from './LibraryScrapeSettingsFields'
@@ -17,14 +16,13 @@ export function LibraryScrapeSettingsDialog({ library, onClose, onSaved }: {
   const [data, setData] = useState<LibraryScrapeSettingsView | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const originalEpisodeImages = useRef<boolean | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     let active = true
     libraryAPI.scrapeSettings(library.id)
-      .then(value => { if (active) { originalEpisodeImages.current = value.episode_images; setData(value) } })
+      .then(value => { if (active) setData(value) })
       .catch(() => { if (active) setError('加载刮削设置失败，请关闭后重试') })
     return () => { active = false }
   }, [library.id])
@@ -46,9 +44,7 @@ export function LibraryScrapeSettingsDialog({ library, onClose, onSaved }: {
       const saved = await libraryAPI.saveScrapeSettings(library.id, {
         settings: data.settings,
         auto_probe: data.auto_probe,
-        ...(data.episode_images !== originalEpisodeImages.current ? { episode_images: data.episode_images } : {}),
       })
-      notifyEpisodeArtworkPreference(saved.episode_images)
       onSaved(saved.auto_probe)
       toast.success('本库刮削设置已保存')
       onClose()
@@ -87,7 +83,7 @@ export function LibraryScrapeSettingsDialog({ library, onClose, onSaved }: {
           {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
           {!data && !error && <div className="flex justify-center py-12"><Loader2 className="animate-spin text-(--app-muted)" /></div>}
           {data && <>
-            <LibraryScrapeSettingsFields data={data} onChange={setData} showEpisodeImages onConfigure={onClose} />
+            <LibraryScrapeSettingsFields data={data} onChange={setData} onConfigure={onClose} />
           </>}
         </div>
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-(--app-border) bg-(--app-panel-soft) px-5 py-4 sm:px-7">

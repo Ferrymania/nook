@@ -32,6 +32,9 @@ type LocalMetadata struct {
 	HasNFO       bool
 	HasArtwork   bool
 	PathHint     bool
+
+	InheritedOverview bool
+	InheritedRating   bool
 }
 
 type nfoUniqueID struct {

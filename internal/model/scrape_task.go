@@ -28,6 +28,7 @@ type ScrapeTask struct {
 	Error          string     `gorm:"type:text" json:"error"`
 	RetryCount     int        `gorm:"default:0" json:"retry_count"`
 	EpisodeImages  bool       `gorm:"default:false" json:"episode_images"`
+	Mode           string     `gorm:"size:16" json:"mode,omitempty"` // missing / full，空值沿用原有刮削行为
 	RefreshMatched bool       `gorm:"default:false" json:"refresh_matched"`
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`

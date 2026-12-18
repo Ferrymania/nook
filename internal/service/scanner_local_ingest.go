@@ -52,6 +52,15 @@ func (s *ScannerService) ingestFile(ctx context.Context, lib *model.Library, roo
 		return
 	}
 	if localMeta != nil {
+		// An existing episode may already have its own plot and rating.
+		if !isNewMedia && media.EpisodeNum > 0 {
+			if localMeta.InheritedOverview {
+				media.Overview = ""
+			}
+			if localMeta.InheritedRating {
+				media.Rating = 0
+			}
+		}
 		res.LocalMetadata++
 	}
 
@@ -90,6 +99,9 @@ func (s *ScannerService) recordLocalFileIdentity(ctx context.Context, path strin
 }
 
 func (s *ScannerService) readLocalScanMetadata(lib *model.Library, root *model.LibraryRoot, path string, parsedSeason, parsedEpisode int) *LocalMetadata {
+	if !preferLocalNFO(lib) {
+		return metadataFromArtwork(path, "")
+	}
 	rootPath := lib.Path
 	if root != nil && strings.TrimSpace(root.Path) != "" {
 		rootPath = root.Path

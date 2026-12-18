@@ -225,8 +225,24 @@ func (s *ScraperService) scrapeCandidateRows(ctx context.Context, libraryID stri
 		statusArgs = append(statusArgs, "matched")
 	}
 	q := s.repo.DB.WithContext(ctx).Where(statusFilter, statusArgs...)
+	if options.automatic && options.Mode == ScrapeMissing {
+		q = q.Where("scrape_status IS DISTINCT FROM 'matched' OR id NOT IN (?)", s.recentFills(ctx, options).Select("media_id").Where("media_id IS NOT NULL"))
+	}
 	if len(libraryIDs) > 0 {
 		q = q.Where("library_id IN ?", libraryIDs)
+	}
+	if options.Mode == ScrapeMissing {
+		// Keep complete rows (especially video metadata and STRM URLs) out of
+		// the batch. The worker rechecks the current row before writing.
+		q = q.Select("id", "library_id", "path", "title", "scrape_status", "season_num", "episode_num", "episode_fraction",
+			"episode_title", "overview", "rating", "year", "genres", "duration_sec", "episode_still_url", "poster_url", "backdrop_url").
+			Where(`scrape_status IS DISTINCT FROM 'matched' OR
+				COALESCE(TRIM(overview),'') = '' OR COALESCE(rating,0) <= 0 OR
+				(episode_num > 0 AND (COALESCE(TRIM(episode_title),'') = '' OR COALESCE(duration_sec,0) <= 0
+				  OR (? AND COALESCE(episode_still_url,'') = ''))) OR
+				(COALESCE(episode_num,0) = 0 AND (title = '' OR COALESCE(year,0) <= 0 OR COALESCE(genres,'') = ''
+				  OR COALESCE(poster_url,'') = '' OR COALESCE(backdrop_url,'') = ''))`, options.episodeArtworkEnabled()).
+			Order("tm_db_id, season_num, episode_num")
 	}
 	if err := q.
 		Order("CASE WHEN COALESCE(season_num, 0) > 0 OR COALESCE(episode_num, 0) > 0 THEN 1 ELSE 0 END").

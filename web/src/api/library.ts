@@ -23,6 +23,9 @@ export interface LibraryScanTask {
 
 export interface LibraryScrapeSettings {
   auto_on_scan: boolean
+  prefer_nfo?: boolean
+  auto_fill_missing?: boolean
+  episode_images?: boolean
   providers: string[]
   language: string
   delay_min_ms: number
@@ -135,6 +138,7 @@ export interface ManualScrapeCandidate {
 export interface ScrapeOptions {
   episode_artwork?: boolean
   episode_images?: boolean
+  mode?: 'missing' | 'full'
   refresh_matched?: boolean
   include_matched?: boolean
 }

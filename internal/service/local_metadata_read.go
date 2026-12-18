@@ -80,6 +80,8 @@ func readSeriesMetadata(mediaPath, libraryRoot string) (*LocalMetadata, error) {
 		// title participates in series grouping; a fully partial episode match
 		// below can still demote it.
 		meta.HasNFO = !partial || meta.HasNFO
+		meta.InheritedOverview = meta.Overview != ""
+		meta.InheritedRating = meta.Rating > 0
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		// A damaged show NFO must not discard the whole series: readLocalScanMetadata
 		// treats this as a hard failure and leaves every episode without local
@@ -94,6 +96,8 @@ func readSeriesMetadata(mediaPath, libraryRoot string) (*LocalMetadata, error) {
 			meta = &LocalMetadata{}
 		}
 		mergeEpisodeMetadata(meta, episodeMeta, episodeDoc)
+		meta.InheritedOverview = meta.InheritedOverview && episodeMeta.Overview == ""
+		meta.InheritedRating = meta.InheritedRating && episodeMeta.Rating <= 0
 		// Only a fully valid episode NFO can confirm the match; a truncated one
 		// keeps whatever the show NFO supplied but must not force scrape_status.
 		if episodePartial {

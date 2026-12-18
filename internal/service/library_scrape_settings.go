@@ -30,6 +30,14 @@ func libraryProbeOnPlaybackEnabled(lib *model.Library) bool {
 	return settings == nil || settings.ProbeOnPlayback == nil || *settings.ProbeOnPlayback
 }
 
+func preferLocalNFO(lib *model.Library) bool {
+	return lib == nil || lib.ScrapeSettings == nil || lib.ScrapeSettings.PreferNFO == nil || *lib.ScrapeSettings.PreferNFO
+}
+
+func autoFillMissing(lib *model.Library) bool {
+	return lib == nil || lib.ScrapeSettings == nil || lib.ScrapeSettings.AutoFillMissing == nil || *lib.ScrapeSettings.AutoFillMissing
+}
+
 // Unsaved libraries use fixed defaults; saved preferences belong to that library.
 func libraryScrapeSettings(lib *model.Library) model.LibraryScrapeSettings {
 	if lib != nil && lib.ScrapeSettings != nil {
@@ -140,6 +148,12 @@ func (s *ScraperService) libraryScrapeSettingsView(ctx context.Context, lib *mod
 		return nil, err
 	}
 	view := &LibraryScrapeSettingsView{EpisodeImages: parseBoolSetting(episodeImages, false), Settings: libraryScrapeSettings(lib), AutoProbe: lib.AutoProbe}
+	prefer, fill := preferLocalNFO(lib), autoFillMissing(lib)
+	view.Settings.PreferNFO, view.Settings.AutoFillMissing = &prefer, &fill
+	if view.Settings.EpisodeImages == nil {
+		images := view.EpisodeImages
+		view.Settings.EpisodeImages = &images
+	}
 	prewarmEnabled := librarySegmentPrewarmEnabled(lib)
 	view.Settings.SegmentPrewarmEnabled = &prewarmEnabled
 	probeOnPlayback := libraryProbeOnPlaybackEnabled(lib)
@@ -169,6 +183,15 @@ func (s *ScraperService) SaveLibraryScrapeSettings(ctx context.Context, id strin
 		return nil, err
 	}
 	// Preserve preferences omitted by older clients.
+	if settings.PreferNFO == nil {
+		settings.PreferNFO = current.Settings.PreferNFO
+	}
+	if settings.AutoFillMissing == nil {
+		settings.AutoFillMissing = current.Settings.AutoFillMissing
+	}
+	if settings.EpisodeImages == nil {
+		settings.EpisodeImages = current.Settings.EpisodeImages
+	}
 	if settings.ProbeOnPlayback == nil {
 		settings.ProbeOnPlayback = current.Settings.ProbeOnPlayback
 	}

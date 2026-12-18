@@ -45,10 +45,10 @@ func localMetadataNeedsRefresh(existing existingLocalMedia, local *LocalMetadata
 	if local.ReleaseDate != "" && strings.TrimSpace(existing.ReleaseDate) != strings.TrimSpace(local.ReleaseDate) {
 		return true
 	}
-	if local.Overview != "" && strings.TrimSpace(existing.Overview) != strings.TrimSpace(local.Overview) {
+	if !local.InheritedOverview && local.Overview != "" && strings.TrimSpace(existing.Overview) != strings.TrimSpace(local.Overview) {
 		return true
 	}
-	if local.Rating > 0 && existing.Rating != local.Rating {
+	if !local.InheritedRating && local.Rating > 0 && existing.Rating != local.Rating {
 		return true
 	}
 	if local.PosterURL != "" && strings.TrimSpace(existing.PosterURL) != strings.TrimSpace(local.PosterURL) {

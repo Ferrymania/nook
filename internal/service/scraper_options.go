@@ -1,8 +1,19 @@
 package service
 
-import "context"
+import (
+	"context"
+
+	"github.com/Ferrymania/nook/internal/model"
+)
+
+const (
+	ScrapeMissing = "missing"
+	ScrapeFull    = "full"
+)
 
 type ScrapeOptions struct {
+	Mode                string
+	automatic           bool
 	RetryNoMatch        bool
 	IncludeMatched      bool
 	RefreshWeakMatched  bool
@@ -17,6 +28,20 @@ type ScrapeOptions struct {
 
 func (o ScrapeOptions) episodeArtworkEnabled() bool {
 	return o.EpisodeArtwork == nil || *o.EpisodeArtwork
+}
+
+// Library-wide runs use the library preference. Explicit per-request choices always win.
+func (s *ScraperService) libraryQueueOptions(ctx context.Context, lib *model.Library, o ScrapeOptions) (ScrapeOptions, error) {
+	if o.automatic && autoFillMissing(lib) {
+		o.Mode = ScrapeMissing
+	}
+	if o.Mode != "" {
+		o.IncludeMatched = true
+	}
+	if o.EpisodeArtwork == nil && lib != nil && lib.ScrapeSettings != nil {
+		o.EpisodeArtwork = lib.ScrapeSettings.EpisodeImages
+	}
+	return s.queuedScrapeOptions(ctx, o)
 }
 
 // Resolve omitted options once when a task is queued. An explicit false must

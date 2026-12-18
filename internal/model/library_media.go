@@ -25,11 +25,14 @@ type Library struct {
 }
 
 type LibraryScrapeSettings struct {
-	AutoOnScan bool     `json:"auto_on_scan"`
-	Providers  []string `json:"providers"`
-	Language   string   `json:"language"`
-	DelayMinMS int      `json:"delay_min_ms"`
-	DelayMaxMS int      `json:"delay_max_ms"`
+	PreferNFO       *bool    `json:"prefer_nfo,omitempty"`
+	AutoFillMissing *bool    `json:"auto_fill_missing,omitempty"`
+	EpisodeImages   *bool    `json:"episode_images,omitempty"`
+	AutoOnScan      bool     `json:"auto_on_scan"`
+	Providers       []string `json:"providers"`
+	Language        string   `json:"language"`
+	DelayMinMS      int      `json:"delay_min_ms"`
+	DelayMaxMS      int      `json:"delay_max_ms"`
 	// Unset playback probing defaults to enabled; segment prewarming defaults to disabled.
 	ProbeOnPlayback       *bool `json:"probe_on_playback,omitempty"`
 	SegmentPrewarmEnabled *bool `json:"segment_prewarm_enabled,omitempty"`

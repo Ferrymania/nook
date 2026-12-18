@@ -141,6 +141,7 @@ func (s *ScraperService) processScrapeTask(ctx context.Context, task *model.Scra
 	options := ScrapeOptions{
 		EpisodeArtwork: &epArtwork,
 		IncludeMatched: task.RefreshMatched,
+		Mode:           task.Mode,
 		RetryNoMatch:   true,
 		resultFailure:  &failureReason,
 	}
@@ -226,6 +227,36 @@ func (s *ScraperService) EnqueueMedia(ctx context.Context, mediaID string, optio
 		return nil, errors.New("media not found")
 	}
 
+	libName := ""
+	var lib *model.Library
+	if strings.TrimSpace(media.LibraryID) != "" {
+		lib, err = s.repo.Library.FindByID(ctx, media.LibraryID)
+		if err != nil {
+			return nil, err
+		}
+		if lib != nil {
+			libName = lib.Name
+		}
+	}
+
+	if options.automatic && media.ScrapeStatus != "" && media.ScrapeStatus != "pending" && (media.ScrapeStatus != "matched" || !autoFillMissing(lib)) {
+		return nil, nil
+	}
+	options, err = s.libraryQueueOptions(ctx, lib, options)
+	if err != nil {
+		return nil, err
+	}
+	if options.Mode == ScrapeMissing && media.ScrapeStatus == "matched" {
+		if !needsMetadataFill(lib, media, options, s.canFillEpisodes(ctx, lib)) {
+			return nil, nil
+		}
+		if options.automatic {
+			var count int64
+			if err := s.recentFills(ctx, options).Where("media_id = ?", media.ID).Count(&count).Error; err != nil || count > 0 {
+				return nil, err
+			}
+		}
+	}
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
 	active, err := s.repo.ScrapeTask.FindActiveByMediaID(ctx, mediaID)
@@ -235,20 +266,6 @@ func (s *ScraperService) EnqueueMedia(ctx context.Context, mediaID string, optio
 	if active != nil {
 		return active, nil
 	}
-	options, err = s.queuedScrapeOptions(ctx, options)
-	if err != nil {
-		return nil, err
-	}
-
-	libName := ""
-	var lib *model.Library
-	if strings.TrimSpace(media.LibraryID) != "" {
-		lib, _ = s.repo.Library.FindByID(ctx, media.LibraryID)
-		if lib != nil {
-			libName = lib.Name
-		}
-	}
-
 	task := &model.ScrapeTask{
 		MediaID:        media.ID,
 		LibraryID:      media.LibraryID,
@@ -259,6 +276,7 @@ func (s *ScraperService) EnqueueMedia(ctx context.Context, mediaID string, optio
 		Status:         model.ScrapeTaskPending,
 		EpisodeImages:  options.episodeArtworkEnabled(),
 		RefreshMatched: options.IncludeMatched || options.RefreshWeakMatched,
+		Mode:           options.Mode,
 	}
 
 	if err := s.repo.ScrapeTask.Create(ctx, task); err != nil {
@@ -278,7 +296,7 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 	if err != nil || lib == nil {
 		return 0, errors.New("library not found")
 	}
-	options, err = s.queuedScrapeOptions(ctx, options)
+	options, err = s.libraryQueueOptions(ctx, lib, options)
 	if err != nil {
 		return 0, err
 	}
@@ -289,6 +307,20 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 	}
 	if len(rows) == 0 {
 		return 0, nil
+	}
+
+	if options.Mode == ScrapeMissing {
+		episodes := s.canFillEpisodes(ctx, lib)
+		candidates := rows[:0]
+		for i := range rows {
+			if rows[i].ScrapeStatus != "matched" || needsMetadataFill(lib, &rows[i], options, episodes) {
+				candidates = append(candidates, rows[i])
+			}
+		}
+		rows = candidates
+		if len(rows) == 0 {
+			return 0, nil
+		}
 	}
 
 	// 去重：排除已有 pending/running 任务的媒体，防止"先单集入队再点
@@ -319,6 +351,7 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 			Status:         model.ScrapeTaskPending,
 			EpisodeImages:  options.episodeArtworkEnabled(),
 			RefreshMatched: options.IncludeMatched || options.RefreshWeakMatched,
+			Mode:           options.Mode,
 		})
 	}
 
@@ -336,10 +369,6 @@ func (s *ScraperService) EnqueueLibrary(ctx context.Context, libraryID string, o
 func (s *ScraperService) EnqueueAll(ctx context.Context, options ScrapeOptions) (int, error) {
 	if s == nil || s.repo == nil {
 		return 0, errors.New("scraper service not initialized")
-	}
-	options, err := s.queuedScrapeOptions(ctx, options)
-	if err != nil {
-		return 0, err
 	}
 	libs, err := s.repo.Library.List(ctx)
 	if err != nil {
