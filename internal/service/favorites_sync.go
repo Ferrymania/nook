@@ -44,7 +44,8 @@ func setLocalFavorite(ctx context.Context, repo *repository.Container, userID, m
 		}
 		return err
 	}
-	return repo.DB.WithContext(ctx).
+	// The unique (user_id, media_id) key must be free for the next favorite.
+	return repo.DB.WithContext(ctx).Unscoped().
 		Where("user_id = ? AND media_id = ?", userID, mediaID).
 		Delete(&model.Favorite{}).Error
 }

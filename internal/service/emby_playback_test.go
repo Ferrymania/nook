@@ -95,6 +95,40 @@ func TestEmbyUnsupportedItemTypesDoNotLeakAllMedia(t *testing.T) {
 	}
 }
 
+func TestUnfavoriteHardDeletesOnlySelectedFavorite(t *testing.T) {
+	t.Parallel()
+	svc := newTestEmbyService(t)
+	web := NewPlaybackService(svc.log, svc.repo)
+	ctx := t.Context()
+	const series = "msgo-series-example"
+	if err := svc.SetFavorite(ctx, "other", series, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetFavorite(ctx, "viewer", "movie", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{true, false, false, true} {
+		if err := svc.SetFavorite(ctx, "viewer", series, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := web.SetFavourite(ctx, "viewer", series, false); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := svc.repo.DB.Unscoped().Model(&model.Favorite{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("got %d rows including soft deletes, want 2", count)
+	}
+	for user, media := range map[string]string{"other": series, "viewer": "movie"} {
+		if ok, err := IsUserFavorite(ctx, svc.repo, user, media); err != nil || !ok {
+			t.Fatalf("lost favorite %s/%s: %v", user, media, err)
+		}
+	}
+}
+
 func TestEmbyItemsFiltersFavorites(t *testing.T) {
 	t.Parallel()
 
