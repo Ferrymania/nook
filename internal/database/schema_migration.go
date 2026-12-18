@@ -45,6 +45,12 @@ func AutoMigrateWithConfig(db *gorm.DB, cfg *config.Config, log *zap.Logger) err
 	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
+	// Avoid taking an ALTER TABLE lock on every startup after the upgrade.
+	if db.Migrator().HasColumn(&model.UserPermission{}, "can_external_player") {
+		if err := db.Exec("ALTER TABLE user_permissions DROP COLUMN IF EXISTS can_external_player").Error; err != nil {
+			return fmt.Errorf("remove retired external player permission: %w", err)
+		}
+	}
 	if err := db.Where("key IN ?", []string{"scan.periodic_enabled", "scan.last_periodic_date"}).Delete(&model.Setting{}).Error; err != nil {
 		return fmt.Errorf("remove retired periodic scan settings: %w", err)
 	}
