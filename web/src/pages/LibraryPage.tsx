@@ -132,6 +132,7 @@ export function LibraryPage() {
     library,
     items,
     seriesEpisodeItems,
+    detailSeries,
     total,
     loading,
     loadingMore,
@@ -339,7 +340,7 @@ export function LibraryPage() {
       ) : mediaSections}
 
       <LibrarySeriesDetailSection
-        selectedSeries={selectedSeries}
+        selectedSeries={detailSeries}
         selectedEpisodes={selectedEpisodes}
         selectedSeason={selectedSeason}
         visibleEpisodes={visibleEpisodes}

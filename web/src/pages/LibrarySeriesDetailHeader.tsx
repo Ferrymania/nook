@@ -7,7 +7,6 @@ import { artworkSources } from '../utils/artworkSources'
 import { MediaFavouriteButton } from '../components/MediaFavouriteButton'
 import { MediaManagementPanel } from '../components/MediaManagementPanel'
 import { MediaRating } from '../components/MediaRating'
-import { MediaSegmentQueryButton } from '../components/MediaSegmentQueryButton'
 import type { Media } from '../types'
 import { expandSeriesMediaVersions, isTheatricalFeature, seriesTitle, type SeriesCard } from '../utils/groupSeries'
 import { episodeNumberValue } from '../utils/episodeNumber'
@@ -82,7 +81,7 @@ export function LibrarySeriesDetailHeader({
             referrerPolicy="no-referrer"
           />
         </div>
-        <div className="min-w-0 flex-1 space-y-3">
+        <div className="@container min-w-0 flex-1 space-y-3">
           <MediaRating media={series.rep} />
           <p className="text-sm leading-relaxed text-ink-50">
             {series.rep.overview || '暂无简介'}
@@ -91,13 +90,14 @@ export function LibrarySeriesDetailHeader({
 
           <div className="flex flex-wrap gap-2">
             {firstEpisode && (
-              <Link to={`/play/${firstEpisode.id}`} state={{ from: playbackFrom }} className="btn-primary inline-flex">
+              <Link to={`/play/${firstEpisode.id}`} state={{ from: playbackFrom }} className="btn-primary @max-xs:px-3">
                 <Play size={16} fill="currentColor" />
                 从第一集开始播放
               </Link>
             )}
             {canFavorite && (
               <MediaFavouriteButton
+                className="@max-xs:px-3"
                 favourite={favourite}
                 disabled={favouriteBusy}
                 onToggle={onToggleFavourite}
@@ -107,16 +107,20 @@ export function LibrarySeriesDetailHeader({
 
           {isAdmin && allEpisodes.length > 0 && (
             <MediaManagementPanel
-              scope={`整剧 · ${expandSeriesMediaVersions(allEpisodes).length} 个媒体`}
+              key={series.key}
+              media={series.rep}
+              series={{
+                mediaCount: expandSeriesMediaVersions(allEpisodes).length,
+                queryEpisodes,
+                hasTheatrical: theatricalCount > 0,
+              }}
               busy={seriesToolBusy}
-              manualMatchLabel={theatricalCount > 0 ? '手动匹配 TV 版' : '手动匹配'}
               onSmartScrape={onSmartScrape}
               onManualScrape={onManualScrape}
               onMetadataEdit={onMetadataEdit}
               onProbe={onProbe}
               onExportNFO={onNFO}
               onDelete={onDelete}
-              segmentAction={<MediaSegmentQueryButton key={series.rep.id} media={series.rep} episodes={queryEpisodes} disabled={!!seriesToolBusy} />}
             />
           )}
         </div>

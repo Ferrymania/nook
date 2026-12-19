@@ -148,15 +148,16 @@
 .nook-cast-heading { align-content: start; padding-top: 4px; }
 .nook-cast-heading button { min-height: 36px; }
 .nook-cast-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.nook-movie-tools { display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--app-border); }
-.nook-movie-tools > button {
+.nook-media-tools { display: flex; align-items: center; gap: 6px; }
+.nook-media-tools > button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 36px; padding: 0 10px; border-radius: 9px; color: var(--app-subtle); font-size: 13px; font-weight: 500;
 }
-.nook-movie-tools > button:first-child { color: var(--app-brand-text); }
-.nook-movie-tools > button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--app-hover); }
+.nook-media-tools > button:disabled { opacity: .55; cursor: not-allowed; }
+.nook-media-tools > button:first-child { color: var(--app-brand-text); }
+.nook-media-tools > button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--app-hover); }
 @media (pointer: coarse) {
-  .nook-movie-tools > button, .nook-cast-heading button { min-height: 44px; }
+  .nook-media-tools > button, .nook-cast-heading button { min-height: 44px; }
 }
 @container (width >= 36rem) {
   .nook-cast-list.is-collapsed li:nth-child(n+6),
@@ -171,8 +172,10 @@
   .nook-cast-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .nook-cast-list.is-collapsed li:nth-child(n+4),
   .nook-cast:not(:has(li:nth-child(4))) button { display: none; }
-  .nook-movie-tools { display: grid; grid-template-columns: 1fr 1fr 1.2fr .75fr; gap: 2px; }
-  .nook-movie-tools > button { flex-direction: column; margin: 0; min-height: 48px; gap: 5px; padding: 0; font-size: 12px; }
+}
+@container (width < 28rem) {
+  .nook-media-tools { display: grid; grid-template-columns: 1fr minmax(max-content, 1fr) 1.2fr minmax(max-content, .75fr); gap: 2px; }
+  .nook-media-tools > button { flex-direction: column; margin: 0; min-height: 48px; gap: 5px; padding: 0; font-size: 12px; }
 }
 @container (width < 34rem) {
   .nook-detail-actions { gap: 8px; }
@@ -267,11 +270,6 @@
   .nook-media-detail-content { padding: 24px 18px; gap: 24px; }
   .nook-media-detail-content h1 { font-size: 24px; }
   .nook-detail-poster { width: 144px; }
-  .nook-episode-detail > .nook-detail-playback { order: 1; }
-  .nook-episode-detail > .divider { order: 2; }
-  .nook-episode-detail > .nook-detail-overview { order: 3; }
-  .nook-episode-detail > .nook-detail-taxonomy { order: 4; }
-  .nook-episode-detail > .media-management-panel { order: 5; }
 }
 @media (prefers-reduced-motion: reduce) {
   .nook-app *, .nook-user-menu { transition-duration: .01ms !important; }

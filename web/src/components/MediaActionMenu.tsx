@@ -1,17 +1,23 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { MoreHorizontal } from 'lucide-react'
+import { Loader2, MoreHorizontal } from 'lucide-react'
 
-import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from '../components/mediaManagementActions'
+import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from './mediaManagementActions'
 import type { Media } from '../types'
 
 const pinned = new Set<MediaManagementActionKey>(['scrape', 'match', 'metadata'])
 const pinnedActions = MEDIA_MANAGEMENT_ACTIONS.filter(action => pinned.has(action.key))
 const moreActions = MEDIA_MANAGEMENT_ACTIONS.filter(action => !pinned.has(action.key))
 
-type LibraryMovieActionsProps = {
+type MediaActionMenuProps = {
   media: Media
-  detail?: boolean
+  detail?: {
+    target: '影片' | '单集' | '整剧'
+    scope: string
+    manualMatchLabel?: string
+    segmentsDisabled?: boolean
+    pending?: string
+  }
   busy: boolean
   onSmartScrape: (media: Media) => void
   onManualScrape: (media: Media) => void
@@ -22,9 +28,9 @@ type LibraryMovieActionsProps = {
   onDelete: (media: Media) => void
 }
 
-export function LibraryMovieActions({
+export function MediaActionMenu({
   media,
-  detail = false,
+  detail,
   busy,
   onSmartScrape,
   onManualScrape,
@@ -33,7 +39,7 @@ export function LibraryMovieActions({
   onNFO,
   onQuerySegments,
   onDelete,
-}: LibraryMovieActionsProps) {
+}: MediaActionMenuProps) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -41,6 +47,7 @@ export function LibraryMovieActions({
   const menuID = useId()
   const isOpen = position !== null
   const actions = detail ? moreActions : MEDIA_MANAGEMENT_ACTIONS
+  const pendingMore = moreActions.find(action => action.key === detail?.pending)
 
   useEffect(() => {
     if (!isOpen) return
@@ -108,18 +115,22 @@ export function LibraryMovieActions({
     items[next]?.focus()
   }
 
-
   const handlers: Record<MediaManagementActionKey, (media: Media) => void> = {
     scrape: onSmartScrape, match: onManualScrape, metadata: onMetadataEdit,
     probe: onProbe, nfo: onNFO, segments: onQuerySegments, delete: onDelete,
   }
 
   return <>
-    {detail && pinnedActions.map(action => (
-      <button key={action.key} type="button" disabled={busy} onClick={() => handlers[action.key](media)}>
-        <action.icon size={16} aria-hidden="true" /><span>{action.label}</span>
-      </button>
-    ))}
+    {detail && pinnedActions.map(action => {
+      const label = action.key === 'match' && detail.manualMatchLabel ? detail.manualMatchLabel : action.label
+      const pending = detail.pending === action.key
+      return (
+        <button key={action.key} type="button" disabled={busy} title={`${label} · ${detail.scope}`} onClick={() => handlers[action.key](media)}>
+          {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <action.icon size={16} aria-hidden="true" />}
+          <span>{pending && 'pending' in action ? action.pending : label}</span>
+        </button>
+      )
+    })}
     <button
       ref={triggerRef}
       type="button"
@@ -143,8 +154,8 @@ export function LibraryMovieActions({
         }
       }}
     >
-      <MoreHorizontal size={16} aria-hidden="true" />
-      {detail && <span>更多</span>}
+      {pendingMore ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <MoreHorizontal size={16} aria-hidden="true" />}
+      {detail && <span>{pendingMore && 'pending' in pendingMore ? pendingMore.pending : '更多'}</span>}
     </button>
     {position && createPortal(
       <div
@@ -162,7 +173,7 @@ export function LibraryMovieActions({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            disabled={busy}
+            disabled={busy || (action.key === 'segments' && detail?.segmentsDisabled)}
             className={`nook-media-actions-menu-item${'danger' in action ? ' is-danger' : ''}`}
             onClick={(event) => {
               event.preventDefault()
@@ -171,7 +182,9 @@ export function LibraryMovieActions({
               handlers[action.key](media)
             }}
           >
-            <action.icon size={16} aria-hidden="true" /><span>{detail && action.key === 'delete' ? '删除影片' : action.label}</span>
+            <action.icon size={16} aria-hidden="true" />
+            <span>{detail && action.key === 'delete' ? `删除${detail.target}` :
+              detail?.target === '整剧' && action.key === 'segments' ? '查询整剧片头片尾' : action.label}</span>
           </button>
         ))}
       </div>, document.body,

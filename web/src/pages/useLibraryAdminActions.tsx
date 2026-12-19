@@ -3,11 +3,11 @@ import toast from 'react-hot-toast'
 
 import { api } from '../api/client'
 import { mediaAPI } from '../api/library'
+import { MediaActionMenu } from '../components/MediaActionMenu'
 import { useEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreference'
 import type { Media } from '../types'
 import { expandSeriesMediaVersions, seriesTitle, type SeriesCard } from '../utils/groupSeries'
 import { confirmMediaDelete, confirmRemoteMediaDelete, deleteConfirmedRemoteMedia } from './confirmMediaDelete'
-import { LibraryMovieActions } from './LibraryMovieActions'
 import { useLibraryScrapeStatus } from './useLibraryScrapeStatus'
 
 type UseLibraryAdminActionsOptions = {
@@ -165,7 +165,7 @@ export function useLibraryAdminActions({
   const movieActions = (media: Media): ReactNode => {
     if (role !== 'admin') return undefined
     return (
-      <LibraryMovieActions
+      <MediaActionMenu
         media={media}
         busy={movieToolBusy.endsWith(`:${media.id}`) || manualScrapeLoadingID === media.id}
         onSmartScrape={handleMovieSmartScrape}

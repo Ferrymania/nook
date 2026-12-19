@@ -7,6 +7,7 @@ export interface SeriesEpisodesPage {
   items: Media[]
   total: number
   card?: SeriesCard
+  cast?: Media['cast']
 }
 
 export interface LibraryScanTask {
@@ -330,10 +331,10 @@ export const libraryAPI = {
       })
       .then((r) => r.data),
 
-  listSeriesEpisodes: (id: string, key: string, mediaID?: string) =>
+  listSeriesEpisodes: (id: string, key: string, mediaID?: string, options?: { includeCast?: boolean }) =>
     api
       .get<SeriesEpisodesPage>(`/libraries/${id}/series/episodes`, {
-        params: { key, media_id: mediaID || undefined },
+        params: { key, media_id: mediaID || undefined, include_cast: options?.includeCast ? 1 : undefined },
         timeout: LONG_REQUEST_TIMEOUT,
       })
       .then((r) => r.data),
