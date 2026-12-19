@@ -415,21 +415,3 @@ func (r *MediaRepository) CountByLibraries(ctx context.Context, libraryIDs []str
 	}
 	return out, nil
 }
-
-// DeleteByLibrary purges all media tied to a library.
-func (r *MediaRepository) DeleteByLibrary(ctx context.Context, libraryID string) error {
-	// FTS 行由 media 表上的触发器同步清理（物理删除触发 FTS 清理）。
-	return r.db.WithContext(ctx).Unscoped().Where("library_id = ?", libraryID).Delete(&model.Media{}).Error
-}
-
-func (r *MediaRepository) DeleteByLibraryRoot(ctx context.Context, libraryID, rootID string) error {
-	return r.db.WithContext(ctx).Unscoped().
-		Where("library_id = ? AND library_root_id = ?", libraryID, rootID).
-		Delete(&model.Media{}).Error
-}
-
-// PurgeByLibrary permanently removes media tied to a library. Used when
-// removing a library or virtual mount so indexed rows are dropped immediately.
-func (r *MediaRepository) PurgeByLibrary(ctx context.Context, libraryID string) error {
-	return r.db.WithContext(ctx).Unscoped().Where("library_id = ?", libraryID).Delete(&model.Media{}).Error
-}

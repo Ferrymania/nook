@@ -315,8 +315,8 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 	if input.PreviewToken == "" {
 		return nil, pathChangeError("请先检查新目录，再确认保存")
 	}
-	var queueChanged bool
-	err := s.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	_, err := withMediaPurge(ctx, s.repo, func(p *mediaPurge) error {
+		tx := p.tx
 		// Also protect against other processes writing the index between the
 		// final plan and commit. Lock only during confirmation, never preview.
 		if err := tx.Exec("LOCK TABLE libraries, library_roots, media, scrape_tasks IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
@@ -346,13 +346,8 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 				return pathChangeError("原目录中有正在刮削的媒体，请等待完成后重新检查")
 			}
 			if input.ChangeMode == LibraryPathReplace {
-				result := tx.Unscoped().Where("media_id IN ?", batch).Delete(&model.ScrapeTask{})
-				if result.Error != nil {
-					return fmt.Errorf("清理旧媒体索引失败: %w", result.Error)
-				}
-				queueChanged = queueChanged || result.RowsAffected > 0
-				if err := deleteReplacedLibraryMedia(tx, batch); err != nil {
-					return err
+				if err := p.remove("id IN ?", batch); err != nil {
+					return fmt.Errorf("清理旧媒体索引失败: %w", err)
 				}
 			}
 		}
@@ -368,7 +363,7 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 				if result.Error != nil {
 					return result.Error
 				}
-				queueChanged = queueChanged || result.RowsAffected > 0
+				p.queueChanged = p.queueChanged || result.RowsAffected > 0
 				// Rebind the existing technical cache to the validated file.
 				m := move.Media
 				m.Path = move.Path
@@ -399,21 +394,6 @@ func (s *MediaService) changeLibraryRootPath(ctx context.Context, libraryID, roo
 	if err != nil {
 		return nil, err
 	}
-	if queueChanged {
-		s.repo.ScrapeTask.NotifyChange()
-	}
 	s.invalidateMediaCache(ctx)
 	return s.repo.Library.FindRootByID(ctx, libraryID, rootID)
-}
-
-// Database-only purge: never call DeleteMedia(deleteFiles=true), the organizer,
-// or any filesystem mutation as part of changing a source directory.
-func deleteReplacedLibraryMedia(tx *gorm.DB, ids []string) error {
-	for _, entity := range []any{&model.PlaybackHistory{}, &model.Favorite{}, &model.PlaylistItem{},
-		&model.MediaSegment{}, &model.MediaSegmentFetch{}, &model.MediaProbe{}} {
-		if err := tx.Unscoped().Where("media_id IN ?", ids).Delete(entity).Error; err != nil {
-			return fmt.Errorf("清理旧媒体索引失败: %w", err)
-		}
-	}
-	return tx.Unscoped().Where("id IN ?", ids).Delete(&model.Media{}).Error
 }

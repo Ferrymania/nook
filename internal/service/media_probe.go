@@ -257,9 +257,6 @@ func (s *MediaProbeService) persistProbe(ctx context.Context, m *model.Media, re
 	if err != nil {
 		return err
 	}
-	if err := s.repo.MediaProbe.Upsert(ctx, row); err != nil {
-		return err
-	}
 	updates := map[string]any{
 		"width": row.Width, "height": row.Height,
 		"video_codec": row.VideoCodec, "audio_codec": row.AudioCodec,
@@ -273,7 +270,12 @@ func (s *MediaProbeService) persistProbe(ctx context.Context, m *model.Media, re
 	if result.SizeBytes > 0 {
 		updates["size_bytes"] = result.SizeBytes
 	}
-	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", m.ID).Updates(updates).Error; err != nil {
+	if err := withMediaCacheWrite(ctx, s.repo, m.ID, func(repo *repository.Container) error {
+		if err := repo.DB.Model(&model.Media{}).Where("id = ?", m.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		return repo.MediaProbe.Upsert(ctx, row)
+	}); err != nil {
 		return err
 	}
 	if s.cache != nil {
@@ -315,18 +317,20 @@ func (s *MediaProbeService) markFailure(ctx context.Context, m *model.Media, pro
 	message := truncateProbeError(probeErr)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mediaProbeRecordTimeout)
 	defer cancel()
-	row, err := s.repo.MediaProbe.Get(ctx, m.ID)
-	if err == nil {
+	err := withMediaCacheWrite(ctx, s.repo, m.ID, func(repo *repository.Container) error {
+		row, err := repo.MediaProbe.Get(ctx, m.ID)
+		if err != nil {
+			return err
+		}
 		if row == nil || row.Signature != mediaProbeSignature(m) {
 			// 文件变更后旧信息已失效；不能把旧 Payload 记成新文件的结果。
-			err = s.repo.MediaProbe.Upsert(ctx, &model.MediaProbe{
+			return repo.MediaProbe.Upsert(ctx, &model.MediaProbe{
 				MediaID: m.ID, Signature: mediaProbeSignature(m), Source: mediaProbeInputKind(m),
 				ProbedAt: time.Now(), LastError: message,
 			})
-		} else {
-			err = s.repo.MediaProbe.MarkFailure(ctx, m.ID, message, time.Now())
 		}
-	}
+		return repo.MediaProbe.MarkFailure(ctx, m.ID, message, time.Now())
+	})
 	if err != nil && s.log != nil {
 		s.log.Warn("record media probe failure failed", zap.String("media_id", m.ID), zap.Error(redactSensitiveError(err)))
 	}

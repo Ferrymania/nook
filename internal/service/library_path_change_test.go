@@ -181,7 +181,11 @@ func TestLibraryPathReplacementClearsOnlySelectedIndexAndLeavesFiles(t *testing.
 	if _, err := f.svc.UpdateLibraryRoot(t.Context(), f.lib.ID, f.root.ID, in); err != nil {
 		t.Fatal(err)
 	}
-	for _, entity := range []any{&model.Media{}, &model.PlaybackHistory{}, &model.Favorite{}} {
+	var history model.PlaybackHistory
+	if err := f.repos.DB.Where("media_id = ?", old.ID).First(&history).Error; err != nil || history.PositionMs != 77 {
+		t.Fatalf("old history=%+v err=%v", history, err)
+	}
+	for _, entity := range []any{&model.Media{}, &model.Favorite{}} {
 		query := "media_id IN ?"
 		if _, ok := entity.(*model.Media); ok {
 			query = "id IN ?"
