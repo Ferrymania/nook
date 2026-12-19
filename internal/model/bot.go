@@ -1,4 +1,3 @@
-// Package model — Telegram Bot 相关数据模型：注册兑换码、用户设备会话。
 package model
 
 import (
@@ -7,60 +6,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-// RegistrationCodeKind 区分兑换码用途。
-const (
-	// RegistrationCodeRegister 用于注册一个新账号（兑换后自动绑定 / 创建账号）。
-	RegistrationCodeRegister = "register"
-	// RegistrationCodeRenew 用于给已有账号续期（延长到期时间 DurationDays 天）。
-	RegistrationCodeRenew = "renew"
-)
-
-// RegistrationCode 是兑换码。管理员生成后发给用户，用户通过 Bot 兑换：
-//   - register：创建并绑定一个新账号；兑换时按 DurationDays 设置账号有效期。
-//   - renew：给当前绑定账号延长 DurationDays 天有效期。
-//
-// MaxUses 控制最多可兑换次数，旧数据/零值按 1 次处理。UsedAt 表示达到最大
-// 次数后的耗尽时间；ExpiresAt 是兑换码本身的有效期。
-type RegistrationCode struct {
-	Base
-	Code         string     `gorm:"uniqueIndex;size:32;not null" json:"code"`
-	Kind         string     `gorm:"size:16;not null;default:register" json:"kind"`
-	DurationDays int        `gorm:"default:0" json:"duration_days"` // 账号有效期天数；0 表示永久
-	CreatedByID  string     `gorm:"size:36" json:"created_by_id,omitempty"`
-	UsedByUserID string     `gorm:"index;size:36" json:"used_by_user_id,omitempty"`
-	MaxUses      int        `gorm:"default:1" json:"max_uses"`
-	UsedCount    int        `gorm:"default:0" json:"used_count"`
-	UsedAt       *time.Time `json:"used_at,omitempty"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"` // 兑换码本身的有效期
-}
-
-// BeforeCreate 生成 UUID。
-func (c *RegistrationCode) BeforeCreate(_ *gorm.DB) error {
-	if c.ID == "" {
-		c.ID = uuid.NewString()
-	}
-	return nil
-}
-
-// EffectiveMaxUses returns the configured max uses, treating legacy zero values
-// as one-use codes.
-func (c *RegistrationCode) EffectiveMaxUses() int {
-	if c == nil || c.MaxUses <= 0 {
-		return 1
-	}
-	return c.MaxUses
-}
-
-// IsUsed 报告兑换码是否已耗尽。
-func (c *RegistrationCode) IsUsed() bool {
-	return c != nil && (c.UsedAt != nil || c.UsedCount >= c.EffectiveMaxUses())
-}
-
-// IsExpired 报告兑换码自身是否过期（与账号有效期无关）。
-func (c *RegistrationCode) IsExpired() bool {
-	return c.ExpiresAt != nil && time.Now().After(*c.ExpiresAt)
-}
 
 // UserDevice 按账号和设备 ID 记录登录。浏览器使用独立 Cookie，未提供 ID 的播放器使用设备指纹。
 type UserDevice struct {
@@ -88,12 +33,4 @@ func (d *UserDevice) BeforeCreate(_ *gorm.DB) error {
 		d.ID = uuid.NewString()
 	}
 	return nil
-}
-
-// BotModels 返回 Bot 相关模型，供 AutoMigrate 使用。
-func BotModels() []interface{} {
-	return []interface{}{
-		&RegistrationCode{},
-		&UserDevice{},
-	}
 }
