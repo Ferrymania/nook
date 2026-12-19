@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { EpisodeArtworkToggle } from '../components/EpisodeArtworkToggle'
 import { MediaManagementPanel } from '../components/MediaManagementPanel'
-import { MediaSegmentQueryButton } from '../components/MediaSegmentQueryButton'
+import { MediaSegmentQueryButton, MediaSegmentQueryDialog } from '../components/MediaSegmentQueryButton'
 import type { Media } from '../types'
+import { LibraryMovieActions } from './LibraryMovieActions'
 
 type MediaDetailAdminPanelProps = {
   media: Media
@@ -26,6 +28,20 @@ export function MediaDetailAdminPanel({
   onExportNFO,
   onDelete,
 }: MediaDetailAdminPanelProps) {
+  const [segmentsOpen, setSegmentsOpen] = useState(false)
+  if (!isEpisodeArtworkTarget(media) && !media.series_id) {
+    return (
+      <section className="nook-movie-tools" aria-label="媒体管理 · 当前影片">
+        <LibraryMovieActions
+          media={media} detail busy={false}
+          onSmartScrape={onSmartScrape} onManualScrape={onManualScrape}
+          onMetadataEdit={onMetadataEdit} onProbe={onProbe} onNFO={onExportNFO}
+          onQuerySegments={() => setSegmentsOpen(true)} onDelete={onDelete}
+        />
+        {segmentsOpen && <MediaSegmentQueryDialog media={media} onClose={() => setSegmentsOpen(false)} />}
+      </section>
+    )
+  }
 
   return (
     <MediaManagementPanel

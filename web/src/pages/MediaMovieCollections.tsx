@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Layers, Plus } from 'lucide-react'
+import { Layers } from 'lucide-react'
 
 import { libraryCollectionPath, movieCollectionsAPI, type MovieCollection } from '../api/movieCollections'
 import type { Media } from '../types'
@@ -25,17 +25,15 @@ export function MediaMovieCollections({ media, isAdmin }: { media: Media; isAdmi
   if (!enabled || !collections || (!isAdmin && collections.length === 0)) return null
 
   return (
-    <section className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {collections.length > 0 && <h2 className="text-sm font-semibold text-(--app-text)">所属合集</h2>}
-        {isAdmin && (
-          <button type="button" className="btn-outline min-h-9 gap-1.5 text-xs" onClick={() => setEditing(true)} aria-haspopup="dialog">
-            <Plus size={14} />加入合集
-          </button>
-        )}
-      </div>
+    <>
+      {isAdmin && (
+        <button type="button" className="btn-outline min-h-11 gap-2" onClick={() => setEditing(true)} aria-haspopup="dialog">
+          <Layers size={16} aria-hidden="true" />加入合集
+        </button>
+      )}
       {collections.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="col-span-full flex basis-full flex-wrap items-center gap-2 pt-1">
+          <h2 className="text-sm font-semibold text-(--app-text)">所属合集</h2>
           {collections.map(collection => (
             <Link key={collection.id} to={libraryCollectionPath(libraryID, collection.id)} className="btn-outline min-h-9 gap-1.5 text-xs">
               <Layers size={14} />{collection.name}
@@ -49,6 +47,6 @@ export function MediaMovieCollections({ media, isAdmin }: { media: Media; isAdmi
           onClose={() => setEditing(false)} onSaved={() => setRevision(value => value + 1)}
         />
       )}
-    </section>
+    </>
   )
 }

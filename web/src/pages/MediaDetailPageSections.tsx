@@ -9,6 +9,7 @@ import { ManualScrapeDialog } from '../components/ManualScrapeDialog'
 import { MediaVersionSwitcher } from '../components/MediaVersionSwitcher'
 import { MetadataEditDialog } from '../components/MetadataEditDialog'
 import type { Media } from '../types'
+import { isEpisodeLike } from '../utils/groupSeries'
 import { MediaDetailAdminPanel } from './MediaDetailAdminPanel'
 import { MediaDetailPoster } from './MediaDetailArtwork'
 import { MediaDetailMetadata } from './MediaDetailMetadata'
@@ -17,6 +18,7 @@ import { mediaDetailScrapeMediaType } from './MediaDetailPageModel'
 
 interface MediaDetailPlaybackActionsProps {
   media: Media
+  isAdmin: boolean
   favourite: boolean
   onToggleFavourite: () => void
   playlistEpisodes?: Media[]
@@ -25,7 +27,6 @@ interface MediaDetailPlaybackActionsProps {
 }
 
 interface MediaDetailMainContentProps extends MediaDetailPlaybackActionsProps {
-  isAdmin: boolean
   scrapeEpisodeArtwork: boolean
   onScrapeEpisodeArtworkChange: (checked: boolean) => void
   onSmartScrape: () => void
@@ -91,6 +92,7 @@ export function MediaDetailBackButton({ onBack }: { onBack: () => void }) {
 
 export function MediaDetailPlaybackActions({
   media,
+  isAdmin,
   favourite,
   onToggleFavourite,
   playTargetId,
@@ -99,7 +101,7 @@ export function MediaDetailPlaybackActions({
 }: MediaDetailPlaybackActionsProps) {
   const targetId = media.id || playTargetId || ''
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div className="nook-detail-actions flex flex-wrap items-center gap-2.5">
       <Link
         to={`/play/${targetId}`}
         state={{ from: `/media/${media.id}` }}
@@ -108,9 +110,10 @@ export function MediaDetailPlaybackActions({
         <Play size={16} fill="currentColor" />
         <span>立即播放</span>
       </Link>
-
-
       <button
+        type="button"
+        aria-pressed={favourite}
+        aria-label={favourite ? '取消收藏' : '加入收藏'}
         onClick={onToggleFavourite}
         className={
           'btn-outline h-11 gap-2 ' +
@@ -120,9 +123,10 @@ export function MediaDetailPlaybackActions({
         }
       >
         <Heart size={14} fill={favourite ? 'currentColor' : 'none'} />
-        <span>{favourite ? '取消收藏' : '加入收藏'}</span>
+        <span>{favourite ? '已收藏' : '收藏'}</span>
       </button>
       <AddToPlaylistButton media={media} episodes={playlistEpisodes} disabled={playlistLoading} />
+      <MediaMovieCollections key={media.id} media={media} isAdmin={isAdmin} />
     </div>
   )
 }
@@ -148,12 +152,13 @@ export function MediaDetailMainContent({
     <div className="nook-media-detail-content relative z-10 p-6 sm:p-10 flex flex-col md:flex-row gap-8 lg:gap-12">
       <MediaDetailPoster media={media} />
 
-      <div className="nook-detail-body min-w-0 flex-1">
+      <div className={`nook-detail-body min-w-0 flex-1${media.series_id || isEpisodeLike(media) ? ' nook-episode-detail' : ''}`}>
         <MediaDetailMetadata media={media} />
         <div className="divider" />
         <div className="nook-detail-playback space-y-4">
           <MediaDetailPlaybackActions
             media={media}
+            isAdmin={isAdmin}
             favourite={favourite}
             onToggleFavourite={onToggleFavourite}
             playTargetId={playTargetId}
@@ -161,10 +166,10 @@ export function MediaDetailMainContent({
             playlistLoading={playlistLoading}
           />
           <MediaVersionSwitcher media={media} />
-          <MediaMovieCollections key={media.id} media={media} isAdmin={isAdmin} />
         </div>
         {isAdmin && (
           <MediaDetailAdminPanel
+            key={media.id}
             media={media}
             scrapeEpisodeArtwork={scrapeEpisodeArtwork}
             onScrapeEpisodeArtworkChange={onScrapeEpisodeArtworkChange}

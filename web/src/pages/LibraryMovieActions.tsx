@@ -5,8 +5,13 @@ import { MoreHorizontal } from 'lucide-react'
 import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from '../components/mediaManagementActions'
 import type { Media } from '../types'
 
+const pinned = new Set<MediaManagementActionKey>(['scrape', 'match', 'metadata'])
+const pinnedActions = MEDIA_MANAGEMENT_ACTIONS.filter(action => pinned.has(action.key))
+const moreActions = MEDIA_MANAGEMENT_ACTIONS.filter(action => !pinned.has(action.key))
+
 type LibraryMovieActionsProps = {
   media: Media
+  detail?: boolean
   busy: boolean
   onSmartScrape: (media: Media) => void
   onManualScrape: (media: Media) => void
@@ -19,6 +24,7 @@ type LibraryMovieActionsProps = {
 
 export function LibraryMovieActions({
   media,
+  detail = false,
   busy,
   onSmartScrape,
   onManualScrape,
@@ -34,6 +40,7 @@ export function LibraryMovieActions({
   const initialFocus = useRef<'first' | 'last'>('first')
   const menuID = useId()
   const isOpen = position !== null
+  const actions = detail ? moreActions : MEDIA_MANAGEMENT_ACTIONS
 
   useEffect(() => {
     if (!isOpen) return
@@ -66,7 +73,7 @@ export function LibraryMovieActions({
     if (busy || !triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
     const width = 184
-    const height = Math.min(MEDIA_MANAGEMENT_ACTIONS.length * 44 + 14, window.innerHeight - 16)
+    const height = Math.min(actions.length * 44 + 14, window.innerHeight - 16)
     const spaceBelow = window.innerHeight - rect.bottom
     const top = spaceBelow < height + 8 && rect.top > spaceBelow ? rect.top - height - 6 : rect.bottom + 6
     initialFocus.current = focus
@@ -108,16 +115,21 @@ export function LibraryMovieActions({
   }
 
   return <>
+    {detail && pinnedActions.map(action => (
+      <button key={action.key} type="button" disabled={busy} onClick={() => handlers[action.key](media)}>
+        <action.icon size={16} aria-hidden="true" /><span>{action.label}</span>
+      </button>
+    ))}
     <button
       ref={triggerRef}
       type="button"
-      title="媒体管理"
-      aria-label={`媒体管理：${media.title}`}
+      title={detail ? '更多操作' : '媒体管理'}
+      aria-label={detail ? '更多操作' : `媒体管理：${media.title}`}
       aria-haspopup="menu"
       aria-expanded={isOpen}
       aria-controls={isOpen ? menuID : undefined}
       disabled={busy}
-      className="nook-poster-action"
+      className={detail ? 'ml-auto' : 'nook-poster-action'}
       onClick={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -132,6 +144,7 @@ export function LibraryMovieActions({
       }}
     >
       <MoreHorizontal size={16} aria-hidden="true" />
+      {detail && <span>更多</span>}
     </button>
     {position && createPortal(
       <div
@@ -143,7 +156,7 @@ export function LibraryMovieActions({
         style={position}
         onKeyDown={handleMenuKeyDown}
       >
-        {MEDIA_MANAGEMENT_ACTIONS.map(action => (
+        {actions.map(action => (
           <button
             key={action.key}
             type="button"
@@ -158,7 +171,7 @@ export function LibraryMovieActions({
               handlers[action.key](media)
             }}
           >
-            <action.icon size={16} aria-hidden="true" /><span>{action.label}</span>
+            <action.icon size={16} aria-hidden="true" /><span>{detail && action.key === 'delete' ? '删除影片' : action.label}</span>
           </button>
         ))}
       </div>, document.body,

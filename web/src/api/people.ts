@@ -1,11 +1,7 @@
 import { api, LONG_REQUEST_TIMEOUT } from './client'
-import type { Media } from '../types'
+import type { LibraryPerson, Media } from '../types'
 
-export interface LibraryPerson {
-  id: string
-  name: string
-  image_url?: string
-}
+export type { LibraryPerson }
 
 export interface PersonWorks {
   person: LibraryPerson

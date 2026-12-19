@@ -500,6 +500,9 @@ func getMediaHandler(svc *service.Container) gin.HandlerFunc {
 			}
 		}
 		m.Versions = versions
+		if c.Query("include_cast") == "1" && svc.Emby != nil {
+			m.Cast = svc.Emby.LibraryCast(ctx, visibility, m.ID)
+		}
 		c.JSON(http.StatusOK, m)
 	}
 }

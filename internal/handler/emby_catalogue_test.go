@@ -240,5 +240,24 @@ func TestEmbyCatalogueRatingsAndPeople(t *testing.T) {
 		}
 		request("/api/people/person~tmdb~99", 404, nil)
 		request("/api/people/person~tmdb~88", 404, nil)
+
+		t.Run("media detail only includes visible indexed actors in billing order", func(t *testing.T) {
+			const credits = `[{"Id":"person~tmdb~9","Type":"Director","Name":"Director"},
+				{"Id":"person~tmdb~8","Type":"Actor","Name":"Lead","Role":"Hero","PrimaryImageTag":"tmdb:/lead.jpg?p2"},
+				{"Id":"person~tmdb~2","Type":"Actor","Name":"Second","Role":"Actor"}]`
+			if err := db.Exec("UPDATE emby_work_people SET people = CAST(? AS jsonb) WHERE source_key = 'tmdb:7:movie'", credits).Error; err != nil {
+				t.Fatal(err)
+			}
+			var movie, local, plain service.MediaItem
+			request("/api/media/a?include_cast=1", 200, &movie)
+			request("/api/media/b?include_cast=1", 200, &local)
+			request("/api/media/a", 200, &plain)
+			request("/api/media/x?include_cast=1", 404, nil)
+			request("/api/media/adult?include_cast=1", 404, nil)
+			if len(movie.Cast) != 2 || movie.Cast[0].Role != "Hero" || movie.Cast[0].ImageURL != "https://image.example/t/p/w300/lead.jpg" ||
+				movie.Cast[1].Name != "Second" || movie.Cast[1].Role != "" || len(local.Cast) != 1 || local.Cast[0].ID != similarID || plain.Cast != nil {
+				t.Fatalf("cast: movie=%+v local=%+v plain=%+v", movie.Cast, local.Cast, plain.Cast)
+			}
+		})
 	})
 }

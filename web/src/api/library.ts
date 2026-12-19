@@ -370,7 +370,7 @@ export const mediaAPI = {
       .then((r) => r.data),
 
   get: (id: string, playerId?: string) =>
-    api.get<Media>(`/media/${id}`, { params: { player_id: playerId } }).then((r) => r.data),
+    api.get<Media>(`/media/${id}`, { params: playerId ? { player_id: playerId } : { include_cast: 1 } }).then((r) => r.data),
 
   playbackInfo: (id: string, quality?: number) =>
     api
