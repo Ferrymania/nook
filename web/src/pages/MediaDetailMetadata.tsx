@@ -1,4 +1,8 @@
+import { useId, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
 import { MediaRating } from '../components/MediaRating'
+import { PersonAvatar } from '../components/PersonAvatar'
 
 import type { Media } from '../types'
 import { mediaTechnicalSummary } from '../utils/mediaTechnicalSummary'
@@ -49,7 +53,7 @@ export function MediaDetailTaxonomy({ media, genreNames }: MediaDetailMetadataPr
   const genres = genreNames ?? media.genre_names ?? parseCSV(media.genres)
   const languages = parseCSV(media.languages)
   const countries = parseCSV(media.countries)
-  if (!genres.length && !languages.length && !countries.length && !media.official_rating) return null
+  if (!genres.length && !languages.length && !countries.length && !media.official_rating && !media.cast?.length) return null
 
   return (
     <div className="nook-detail-taxonomy space-y-3">
@@ -57,7 +61,39 @@ export function MediaDetailTaxonomy({ media, genreNames }: MediaDetailMetadataPr
       <MetadataRow label="语言" values={languages} />
       <MetadataRow label="国家/地区" values={countries} />
       {media.official_rating && <MetadataRow label="内容分级" values={[media.rating_country ? `${media.rating_country} · ${media.official_rating}` : media.official_rating]} />}
+      {!!media.cast?.length && <MediaCast key={media.id} actors={media.cast} />}
     </div>
+  )
+}
+
+function MediaCast({ actors }: { actors: NonNullable<Media['cast']> }) {
+  const [expanded, setExpanded] = useState(false)
+  const listID = useId()
+  const { pathname, search } = useLocation()
+  return (
+    <section className="nook-cast grid items-start gap-2" aria-label="演员表">
+      <div className="nook-cast-heading flex flex-wrap items-center gap-x-1.5 text-xs">
+        <h2 className="font-semibold text-gray-500">演员表</h2>
+        <span className="rounded-full bg-(--app-panel-soft) px-1.5 text-(--app-muted)">{actors.length}</span>
+        <button type="button" aria-controls={listID} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="inline-flex items-center gap-0.5 text-(--app-brand-text) hover:underline">
+          {expanded ? '收起' : '查看全部'}<ChevronDown size={14} className={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+        </button>
+      </div>
+      <ul id={listID} className={`nook-cast-list grid min-w-0 gap-x-2 gap-y-4${expanded ? '' : ' is-collapsed'}`}>
+        {actors.map(actor => (
+          <li key={actor.id} className="min-w-0">
+            <Link to={`/people/${encodeURIComponent(actor.id)}`} state={{ from: pathname + search }}
+              title={actor.role ? `${actor.name} 饰 ${actor.role}` : actor.name}
+              className="block rounded-xl py-1 text-center text-[13px] text-(--app-text) hover:bg-(--app-hover)">
+              <PersonAvatar compact name={actor.name} src={actor.image_url} className="mx-auto mb-1.5 size-14 rounded-full sm:size-15" />
+              <span className="block truncate font-medium">{actor.name}</span>
+              {actor.role && <span className="block truncate text-xs text-(--app-muted)">饰 {actor.role}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

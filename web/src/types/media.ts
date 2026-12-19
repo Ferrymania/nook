@@ -1,3 +1,9 @@
+export interface LibraryPerson {
+  id: string
+  name: string
+  image_url?: string
+}
+
 export interface Media {
   id: string
   library_id: string
@@ -9,6 +15,7 @@ export interface Media {
   display_library_path?: string
   series_id?: string
   title: string
+  cast?: (LibraryPerson & { role?: string })[]
   original_name?: string
   episode_title?: string
   path: string
