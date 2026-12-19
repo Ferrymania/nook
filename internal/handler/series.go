@@ -148,7 +148,14 @@ func listLibrarySeriesEpisodesHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		grouped := service.GroupEpisodeVersionsForDisplay(items)
-		c.JSON(http.StatusOK, gin.H{"items": grouped, "total": len(grouped), "card": card})
+		result := gin.H{"items": grouped, "total": len(grouped), "card": card}
+		if c.Query("include_cast") == "1" && svc.Emby != nil {
+			// The representative is a visible media row. Return its work credits once per series.
+			if cast := svc.Emby.LibraryCast(ctx, visibility, card.Rep.ID); len(cast) > 0 {
+				result["cast"] = cast
+			}
+		}
+		c.JSON(http.StatusOK, result)
 	}
 }
 

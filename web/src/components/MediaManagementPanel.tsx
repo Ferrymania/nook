@@ -1,13 +1,16 @@
-import { Fragment, type ReactNode } from 'react'
-import { Loader2, SlidersHorizontal } from 'lucide-react'
-import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from './mediaManagementActions'
+import { useState } from 'react'
+
+import type { Media } from '../types'
+import { isEpisodeLike } from '../utils/groupSeries'
+import { EpisodeArtworkToggle } from './EpisodeArtworkToggle'
+import { MediaActionMenu } from './MediaActionMenu'
+import { MediaSegmentQueryDialog } from './MediaSegmentQueryDialog'
 
 type MediaManagementPanelProps = {
-  scope: string
+  media: Media
+  series?: { mediaCount: number; queryEpisodes: Media[]; hasTheatrical: boolean }
+  episodeArtwork?: { checked: boolean; onChange: (checked: boolean) => void }
   busy?: string
-  headerActions?: ReactNode
-  segmentAction: ReactNode
-  manualMatchLabel?: string
   onSmartScrape: () => void
   onManualScrape: () => void
   onMetadataEdit: () => void
@@ -17,34 +20,41 @@ type MediaManagementPanelProps = {
 }
 
 export function MediaManagementPanel({
-  scope, busy = '', headerActions, segmentAction, manualMatchLabel = '手动匹配',
-  onSmartScrape, onManualScrape, onMetadataEdit, onProbe, onExportNFO, onDelete,
+  media, series, episodeArtwork, busy, onExportNFO, ...actions
 }: MediaManagementPanelProps) {
-  const handlers: Record<Exclude<MediaManagementActionKey, 'segments'>, () => void> = {
-    scrape: onSmartScrape, match: onManualScrape, metadata: onMetadataEdit,
-    probe: onProbe, nfo: onExportNFO, delete: onDelete,
-  }
+  const [segmentsOpen, setSegmentsOpen] = useState(false)
+  const target = series ? '整剧' : isEpisodeLike(media) ? '单集' : '影片'
+  const scope = series ? `整剧 · ${series.mediaCount} 个媒体` : `当前${target}`
 
   return (
-    <section className="media-management-panel" aria-label={`媒体管理 · ${scope}`}>
-      <header className="media-management-header">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="inline-flex items-center gap-2 text-[13px] font-semibold"><SlidersHorizontal size={14} aria-hidden="true" />媒体管理</h2>
-          <span className="text-xs text-(--app-muted)">{scope}</span>
+    <section aria-label={`媒体管理 · ${scope}`} className="space-y-2 border-t border-(--app-border) pt-2.5">
+      {target !== '影片' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--app-muted)">
+          <span>{scope}</span>
+          {episodeArtwork && (
+            <EpisodeArtworkToggle
+              {...episodeArtwork}
+              title="关闭后仍会获取每集简介、评分和时长，只跳过单集图片"
+              className="h-9 text-xs"
+            />
+          )}
         </div>
-        {headerActions}
-      </header>
-      <div className="media-management-actions">
-        {MEDIA_MANAGEMENT_ACTIONS.map(action => {
-          const { key, icon: Icon } = action
-          if (key === 'segments') return <Fragment key={key}>{segmentAction}</Fragment>
-          const label = key === 'match' ? manualMatchLabel : action.label
-          return <button key={key} type="button" onClick={handlers[key]} disabled={!!busy} className={`media-management-action${'danger' in action ? ' media-management-delete' : ''}`} title={`${label} · ${scope}`}>
-            {busy === key ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Icon size={14} aria-hidden="true" />}
-            <span>{busy === key && 'pending' in action ? action.pending : label}</span>
-          </button>
-        })}
+      )}
+      <div className="nook-media-tools">
+        <MediaActionMenu
+          {...actions}
+          media={media}
+          busy={!!busy}
+          detail={{
+            target, scope, pending: busy,
+            manualMatchLabel: series?.hasTheatrical ? '手动匹配 TV 版' : undefined,
+            segmentsDisabled: series?.queryEpisodes.length === 0,
+          }}
+          onNFO={onExportNFO}
+          onQuerySegments={() => setSegmentsOpen(true)}
+        />
       </div>
+      {segmentsOpen && <MediaSegmentQueryDialog media={media} episodes={series?.queryEpisodes} onClose={() => setSegmentsOpen(false)} />}
     </section>
   )
 }

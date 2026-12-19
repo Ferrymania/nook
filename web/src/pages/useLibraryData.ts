@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 
-import { libraryAPI } from '../api/library'
+import { libraryAPI, mediaAPI } from '../api/library'
 import type { Library, Media } from '../types'
 import { peekLibrary, rememberLibrary, resolveLibrary } from '../utils/libraryCache'
 import { groupSeries, isEpisodeLike, type SeriesCard } from '../utils/groupSeries'
@@ -24,7 +24,7 @@ export function useLibraryData(
   const [library, setLibrary] = useState<Library | null>(null)
   const [items, setItems] = useState<Media[]>([])
   const [serverSeriesCards, setServerSeriesCards] = useState<SeriesCard[]>([])
-  const [seriesEpisodeItems, setSeriesEpisodeItems] = useState<Media[]>([])
+  const [seriesDetail, setSeriesDetail] = useState<{ series: SeriesCard; items: Media[]; cast?: Media['cast'] }>()
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -132,7 +132,7 @@ export function useLibraryData(
     setLibrary(null)
     setItems([])
     setServerSeriesCards([])
-    setSeriesEpisodeItems([])
+    setSeriesDetail(undefined)
     setTotal(0)
 
     const bootstrap = async () => {
@@ -213,26 +213,29 @@ export function useLibraryData(
   }, [appendNextPage, getListRequest, libraryID, reloadTick])
 
   useEffect(() => {
-    if (!libraryID || !isSeriesLibrary || !selectedSeries) {
-      setSeriesEpisodeItems([])
+    setSeriesDetail(undefined)
+    if (!libraryID || library?.id !== libraryID || !selectedSeries) {
       setLoadingSeriesEpisodes(false)
       return
     }
     let cancelled = false
-    setLoadingSeriesEpisodes(true)
-    setSeriesEpisodeItems([])
-    libraryAPI.listSeriesEpisodes(libraryID, selectedSeries.key, selectedSeries.rep.id)
-      .then((r) => {
-        if (!cancelled) setSeriesEpisodeItems(r.items ?? [])
+    setLoadingSeriesEpisodes(isSeriesLibrary)
+    // 混合库在本地分组，分集已在列表中，只需取代表条目的演员表。
+    const request = isSeriesLibrary
+      ? libraryAPI.listSeriesEpisodes(libraryID, selectedSeries.key, selectedSeries.rep.id, { includeCast: true })
+      : mediaAPI.get(selectedSeries.rep.id).then(({ cast }) => ({ items: [], cast }))
+    request
+      .then(({ items, cast }) => {
+        if (!cancelled) setSeriesDetail({ series: selectedSeries, items, cast })
       })
       .catch(() => {
-        if (!cancelled) toast.error('剧集列表加载失败')
+        if (!cancelled && isSeriesLibrary) toast.error('剧集列表加载失败')
       })
       .finally(() => {
         if (!cancelled) setLoadingSeriesEpisodes(false)
       })
     return () => { cancelled = true }
-  }, [libraryID, isSeriesLibrary, selectedSeries])
+  }, [libraryID, library?.id, isSeriesLibrary, selectedSeries])
 
   const reloadCurrentLibrary = useCallback(() => {
     setReloadTick((tick) => tick + 1)
@@ -251,10 +254,14 @@ export function useLibraryData(
       ? `已加载 ${loadedCount} / ${total}，向下滚动继续加载`
       : ''
 
+  const detail = seriesDetail?.series === selectedSeries ? seriesDetail : undefined
   return {
     library,
     items,
-    seriesEpisodeItems,
+    seriesEpisodeItems: detail?.items ?? [],
+    detailSeries: detail?.cast?.length
+      ? { ...detail.series, rep: { ...detail.series.rep, cast: detail.cast } }
+      : selectedSeries,
     total,
     loading,
     loadingMore,

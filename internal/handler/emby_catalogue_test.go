@@ -185,6 +185,7 @@ func TestEmbyCatalogueRatingsAndPeople(t *testing.T) {
 			Emby: service.NewEmbyService(cfg, log, repos).SetTMDbProvider(service.NewTMDbProvider(cfg, log, nil)),
 		}
 		api := router.Group("/api", middleware.AuthRequired(secret))
+		registerAuthedLibraryRoutes(api, svc)
 		registerAuthedMediaRoutes(api, svc)
 		registerAuthedSearchRoutes(api, svc)
 		request := func(path string, status int, out any) {
@@ -257,6 +258,33 @@ func TestEmbyCatalogueRatingsAndPeople(t *testing.T) {
 			if len(movie.Cast) != 2 || movie.Cast[0].Role != "Hero" || movie.Cast[0].ImageURL != "https://image.example/t/p/w300/lead.jpg" ||
 				movie.Cast[1].Name != "Second" || movie.Cast[1].Role != "" || len(local.Cast) != 1 || local.Cast[0].ID != similarID || plain.Cast != nil {
 				t.Fatalf("cast: movie=%+v local=%+v plain=%+v", movie.Cast, local.Cast, plain.Cast)
+			}
+		})
+
+		t.Run("series details return the TV cast once and only on request", func(t *testing.T) {
+			const credits = `[{"Id":"person~tmdb~9","Type":"Director","Name":"Director"},
+				{"Id":"person~tmdb~3","Type":"Actor","Name":"TV lead","Role":"Detective"}]`
+			if err := db.Exec("UPDATE emby_work_people SET people = CAST(? AS jsonb) WHERE source_key = 'tmdb:7:tv'", credits).Error; err != nil {
+				t.Fatal(err)
+			}
+			var detail, plain struct {
+				Items []service.MediaItem
+				Cast  []service.LibraryPerson
+			}
+			const path = "/api/libraries/shows/series/episodes?media_id=s2"
+			request(path+"&include_cast=1", 200, &detail)
+			request(path, 200, &plain)
+			request("/api/libraries/private/series/episodes?media_id=x&include_cast=1", 404, nil)
+			var episode service.MediaItem
+			request("/api/media/s1?include_cast=1", 200, &episode)
+			if len(detail.Cast) != 1 || detail.Cast[0].Role != "Detective" || len(episode.Cast) != 1 ||
+				episode.Cast[0] != detail.Cast[0] || len(detail.Items) != 2 || plain.Cast != nil {
+				t.Fatalf("series=%+v episode=%+v items=%d plain=%+v", detail.Cast, episode.Cast, len(detail.Items), plain.Cast)
+			}
+			for _, item := range detail.Items {
+				if item.Cast != nil {
+					t.Fatalf("cast duplicated on episode %s", item.ID)
+				}
 			}
 		})
 	})

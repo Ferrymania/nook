@@ -1,6 +1,6 @@
 import { ManualScrapeDialog } from '../components/ManualScrapeDialog'
 import { MetadataEditDialog } from '../components/MetadataEditDialog'
-import { MediaSegmentQueryDialog } from '../components/MediaSegmentQueryButton'
+import { MediaSegmentQueryDialog } from '../components/MediaSegmentQueryDialog'
 import type { Media } from '../types'
 import { isTheatricalFeature, seriesTitle, type SeriesCard } from '../utils/groupSeries'
 import type { SeriesManualScrapeTarget } from '../utils/manualScrapeTargets'

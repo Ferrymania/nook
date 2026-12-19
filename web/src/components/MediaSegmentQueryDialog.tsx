@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
-import { CircleCheck, Database, ListVideo, Loader2, RefreshCw, X } from 'lucide-react'
+import { CircleCheck, Database, Loader2, RefreshCw, X } from 'lucide-react'
 
 import { playbackAPI, type MediaSegmentQueryResult } from '../api/playback'
 import type { Media, PlaybackSegmentKind } from '../types'
@@ -12,16 +12,6 @@ import { querySegmentBatch, segmentQueryError, segmentQueryTargets, type Segment
 const KIND_LABELS: Record<PlaybackSegmentKind, string> = { intro: '片头', credits: '片尾', recap: '前情回顾', preview: '预告' }
 
 type MediaSegmentQueryProps = { media: Media; episodes?: Media[] }
-
-export function MediaSegmentQueryButton({ media, episodes, disabled = false }: MediaSegmentQueryProps & { disabled?: boolean }) {
-  const [open, setOpen] = useState(false)
-  return <>
-    <button type="button" disabled={disabled || (episodes !== undefined && segmentQueryTargets(episodes).length === 0)} aria-haspopup="dialog" onClick={() => setOpen(true)} className="media-management-action">
-      <ListVideo size={14} aria-hidden="true" /><span>{episodes !== undefined ? '查询整剧片头片尾' : '查询片头片尾'}</span>
-    </button>
-    {open && <MediaSegmentQueryDialog media={media} episodes={episodes} onClose={() => setOpen(false)} />}
-  </>
-}
 
 export function MediaSegmentQueryDialog({ media, episodes, onClose }: MediaSegmentQueryProps & { onClose: () => void }) {
   const { pathname, search } = useLocation()

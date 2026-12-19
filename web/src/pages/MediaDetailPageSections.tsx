@@ -6,11 +6,10 @@ import { AddToPlaylistButton } from '../components/AddToPlaylistButton'
 import { PageBackButton } from '../components/PageBackButton'
 
 import { ManualScrapeDialog } from '../components/ManualScrapeDialog'
+import { MediaManagementPanel } from '../components/MediaManagementPanel'
 import { MediaVersionSwitcher } from '../components/MediaVersionSwitcher'
 import { MetadataEditDialog } from '../components/MetadataEditDialog'
 import type { Media } from '../types'
-import { isEpisodeLike } from '../utils/groupSeries'
-import { MediaDetailAdminPanel } from './MediaDetailAdminPanel'
 import { MediaDetailPoster } from './MediaDetailArtwork'
 import { MediaDetailMetadata } from './MediaDetailMetadata'
 import { MediaMovieCollections } from './MediaMovieCollections'
@@ -152,7 +151,7 @@ export function MediaDetailMainContent({
     <div className="nook-media-detail-content relative z-10 p-6 sm:p-10 flex flex-col md:flex-row gap-8 lg:gap-12">
       <MediaDetailPoster media={media} />
 
-      <div className={`nook-detail-body min-w-0 flex-1${media.series_id || isEpisodeLike(media) ? ' nook-episode-detail' : ''}`}>
+      <div className="nook-detail-body min-w-0 flex-1">
         <MediaDetailMetadata media={media} />
         <div className="divider" />
         <div className="nook-detail-playback space-y-4">
@@ -168,11 +167,10 @@ export function MediaDetailMainContent({
           <MediaVersionSwitcher media={media} />
         </div>
         {isAdmin && (
-          <MediaDetailAdminPanel
+          <MediaManagementPanel
             key={media.id}
             media={media}
-            scrapeEpisodeArtwork={scrapeEpisodeArtwork}
-            onScrapeEpisodeArtworkChange={onScrapeEpisodeArtworkChange}
+            episodeArtwork={{ checked: scrapeEpisodeArtwork, onChange: onScrapeEpisodeArtworkChange }}
             onSmartScrape={onSmartScrape}
             onManualScrape={onManualScrape}
             onMetadataEdit={onMetadataEdit}
