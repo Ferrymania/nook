@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
@@ -385,27 +386,31 @@ func (s *MediaService) UpdateLibraryRoot(ctx context.Context, libraryID, rootID 
 }
 
 func (s *MediaService) DeleteLibraryRoot(ctx context.Context, libraryID, rootID string) error {
-	root, err := s.repo.Library.FindRootByID(ctx, libraryID, rootID)
-	if err != nil {
-		return err
+	_, err := withMediaPurge(ctx, s.repo, func(p *mediaPurge) error {
+		var roots []model.LibraryRoot
+		if err := p.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("library_id = ?", libraryID).Order("sort_order asc, created_at asc").Find(&roots).Error; err != nil {
+			return err
+		}
+		i := slices.IndexFunc(roots, func(r model.LibraryRoot) bool { return r.ID == rootID })
+		if i < 0 {
+			return errors.New("library root not found")
+		}
+		if len(roots) <= 1 {
+			return errors.New("library must keep at least one path")
+		}
+		if err := p.remove("library_id = ? AND library_root_id = ?", libraryID, rootID); err != nil {
+			return err
+		}
+		if err := repository.New(p.tx).Library.DeleteRoot(ctx, libraryID, rootID); err != nil {
+			return err
+		}
+		roots = slices.Delete(roots, i, i+1)
+		return p.tx.Model(&model.Library{}).Where("id = ?", libraryID).Update("path", roots[0].Path).Error
+	})
+	if err == nil {
+		s.invalidateMediaCache(ctx)
 	}
-	if root == nil {
-		return errors.New("library root not found")
-	}
-	roots, err := s.repo.Library.ListRoots(ctx, libraryID)
-	if err != nil {
-		return err
-	}
-	if len(roots) <= 1 {
-		return errors.New("library must keep at least one path")
-	}
-	if err := s.repo.Media.DeleteByLibraryRoot(ctx, libraryID, rootID); err != nil {
-		return err
-	}
-	if err := s.repo.Library.DeleteRoot(ctx, libraryID, rootID); err != nil {
-		return err
-	}
-	return s.syncLibraryPrimaryRoot(ctx, libraryID)
+	return err
 }
 
 func (s *MediaService) ensureLibraryRoots(ctx context.Context, libraryID string) error {

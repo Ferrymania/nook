@@ -19,7 +19,7 @@ import (
 func TestRemoteMediaDeleteRequiresMatchingPreview(t *testing.T) {
 	svc := testStrmService(t)
 	db := svc.repo.DB
-	if err := db.AutoMigrate(&model.Media{}); err != nil {
+	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

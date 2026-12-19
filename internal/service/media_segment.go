@@ -12,7 +12,6 @@ import (
 
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
-	"gorm.io/gorm"
 
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
@@ -287,8 +286,7 @@ func (s *MediaSegmentService) refreshOnce(ctx context.Context, m *model.Media, t
 		})
 	}
 	// Keep timestamps and their query ledger consistent if either write fails.
-	if err := s.repo.DB.WithContext(fetchCtx).Transaction(func(tx *gorm.DB) error {
-		repo := repository.New(tx)
+	if err := withMediaCacheWrite(fetchCtx, s.repo, m.ID, func(repo *repository.Container) error {
 		if err := repo.MediaSegment.ReplaceForMedia(fetchCtx, m.ID, IntroDBSource, rows); err != nil {
 			return err
 		}
@@ -348,7 +346,9 @@ func (s *MediaSegmentService) propagateIntroToSeason(ctx context.Context, m *mod
 				Source:   SegmentSourcePropagated,
 			})
 		}
-		if err := s.repo.MediaSegment.ReplaceForMedia(ctx, sib.ID, SegmentSourcePropagated, copied); err != nil {
+		if err := withMediaCacheWrite(ctx, s.repo, sib.ID, func(repo *repository.Container) error {
+			return repo.MediaSegment.ReplaceForMedia(ctx, sib.ID, SegmentSourcePropagated, copied)
+		}); err != nil {
 			s.debug("propagate intro failed", sib.ID, err)
 		}
 	}

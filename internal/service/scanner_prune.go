@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,13 +64,11 @@ func (s *ScannerService) RemovePath(ctx context.Context, path string) (int64, er
 		removed += res.RowsAffected
 	}
 	if len(hardIDs) > 0 {
-		res := s.repo.DB.WithContext(ctx).Unscoped().
-			Where("id IN ?", hardIDs).
-			Delete(&model.Media{})
-		if res.Error != nil {
-			return removed, res.Error
+		n, err := s.deleteMediaByIDs(ctx, hardIDs)
+		removed += n
+		if err != nil {
+			return removed, err
 		}
-		removed += res.RowsAffected
 	}
 	if removed > 0 {
 		s.invalidateMediaCache(ctx)
@@ -87,9 +86,7 @@ const strmRenameTombstoneRetention = 7 * 24 * time.Hour
 // workflow; normal deletions are still hard-deleted immediately.
 func (s *ScannerService) purgeExpiredSTRMTombstones(ctx context.Context) {
 	cutoff := time.Now().Add(-strmRenameTombstoneRetention)
-	if err := s.repo.DB.WithContext(ctx).Unscoped().
-		Where("deleted_at IS NOT NULL AND deleted_at < ? AND path LIKE ?", cutoff, "%.strm").
-		Delete(&model.Media{}).Error; err != nil && s.log != nil {
+	if _, err := purgeMedia(ctx, s.repo, "deleted_at IS NOT NULL AND deleted_at < ? AND path LIKE ?", cutoff, "%.strm"); err != nil && s.log != nil {
 		s.log.Warn("purge expired STRM rename tombstones failed", zap.Error(err))
 	}
 }
@@ -123,7 +120,7 @@ func (s *ScannerService) pruneMissingMedia(ctx context.Context, libraryID string
 		}
 		stale = append(stale, row.ID)
 	}
-	return s.deleteMediaByIDs(ctx, stale, true)
+	return s.deleteMediaByIDs(ctx, stale)
 }
 
 func (s *ScannerService) pruneMissingMediaForRoot(ctx context.Context, libraryID, rootID, rootPath string, seen map[string]struct{}) (int64, error) {
@@ -160,7 +157,7 @@ func (s *ScannerService) pruneMissingMediaForRoot(ctx context.Context, libraryID
 		}
 		stale = append(stale, row.ID)
 	}
-	return s.deleteMediaByIDs(ctx, stale, true)
+	return s.deleteMediaByIDs(ctx, stale)
 }
 
 func pathBelongsToRoot(pathValue, rootPath string) bool {
@@ -174,23 +171,14 @@ func pathBelongsToRoot(pathValue, rootPath string) bool {
 
 // deleteMediaByIDs removes media rows in fixed-size batches so each write
 // transaction stays short and the global write gate is released frequently.
-func (s *ScannerService) deleteMediaByIDs(ctx context.Context, ids []string, hard bool) (int64, error) {
-	const batch = 500
+func (s *ScannerService) deleteMediaByIDs(ctx context.Context, ids []string) (int64, error) {
 	var removed int64
-	for i := 0; i < len(ids); i += batch {
-		end := i + batch
-		if end > len(ids) {
-			end = len(ids)
+	for batch := range slices.Chunk(ids, purgeBatchSize) {
+		n, err := purgeMedia(ctx, s.repo, "id IN ? AND deleted_at IS NULL", batch)
+		if err != nil {
+			return removed, err
 		}
-		q := s.repo.DB.WithContext(ctx)
-		if hard {
-			q = q.Unscoped()
-		}
-		res := q.Where("id IN ?", ids[i:end]).Delete(&model.Media{})
-		if res.Error != nil {
-			return removed, res.Error
-		}
-		removed += res.RowsAffected
+		removed += n
 	}
 	return removed, nil
 }
@@ -221,7 +209,7 @@ func (s *ScannerService) pruneMissingCloudMediaForRoot(ctx context.Context, libr
 		}
 		stale = append(stale, row.ID)
 	}
-	return s.deleteMediaByIDs(ctx, stale, true)
+	return s.deleteMediaByIDs(ctx, stale)
 }
 
 func (s *ScannerService) pruneMissingCloudMediaForLibraries(ctx context.Context, libraryIDs []string, seen map[string]struct{}) (int64, error) {
@@ -246,7 +234,7 @@ func (s *ScannerService) pruneMissingCloudMediaForLibraries(ctx context.Context,
 		}
 		stale = append(stale, row.ID)
 	}
-	return s.deleteMediaByIDs(ctx, stale, true)
+	return s.deleteMediaByIDs(ctx, stale)
 }
 
 func (s *ScannerService) autoScrapeEnabled(lib *model.Library) bool {

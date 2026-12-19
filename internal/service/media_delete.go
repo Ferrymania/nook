@@ -45,7 +45,7 @@ func (s *MediaService) deleteMedia(ctx context.Context, id string, deleteFiles b
 		}
 	}
 
-	err = s.repo.DB.WithContext(ctx).Unscoped().Where("id = ?", id).Delete(&model.Media{}).Error
+	_, err = purgeMedia(ctx, s.repo, "id = ? AND path = ?", id, media.Path)
 	if err == nil {
 		s.invalidateMediaCache(ctx)
 	}
