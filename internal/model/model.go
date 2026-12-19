@@ -55,7 +55,6 @@ func AllModels() []interface{} {
 		&APIConfig{},
 		&UserPermission{},
 		&RefreshToken{},
-		&RegistrationCode{},
 		&UserDevice{},
 		&StrmAccount{},
 		&StrmSyncPath{},

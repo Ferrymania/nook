@@ -32,7 +32,6 @@ type Container struct {
 	Permission     *PermissionRepository
 	RefreshToken   *RefreshTokenRepository
 	ApiConfig      *ApiConfigRepository
-	RegCode        *RegistrationCodeRepository
 	UserDevice     *UserDeviceRepository
 	StrmAccount    *StrmAccountRepository
 	StrmSyncPath   *StrmSyncPathRepository
@@ -64,7 +63,6 @@ func New(db *gorm.DB) *Container {
 		Permission:     &PermissionRepository{db: db},
 		RefreshToken:   &RefreshTokenRepository{db: db},
 		ApiConfig:      &ApiConfigRepository{db: db},
-		RegCode:        &RegistrationCodeRepository{db: db},
 		UserDevice:     &UserDeviceRepository{db: db},
 		StrmAccount:    &StrmAccountRepository{db: db},
 		StrmSyncPath:   &StrmSyncPathRepository{db: db},
