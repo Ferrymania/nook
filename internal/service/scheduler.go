@@ -5,6 +5,7 @@
 //
 //	transcode_cleanup every 24 h   — purge HLS transcode artefacts
 //	                                  older than 24 h.
+//	refresh_token_cleanup every 24 h — remove expired web refresh tokens.
 //	segment_prewarm   every 6 h    — fill IntroDB skip segments for queryable media.
 //
 // Each job runs at most once at a time (an in-flight run blocks the
@@ -35,6 +36,7 @@ type SchedulerService struct {
 
 	imagesPolicyProvider func() ImageCachePolicy
 
+	tokens   *TokenService
 	segments *MediaSegmentService
 
 	mu     sync.Mutex
@@ -111,6 +113,13 @@ func (s *SchedulerService) Start(ctx context.Context) {
 			interval: 1 * time.Hour,
 			run:      s.jobCleanImageCache,
 		},
+	}
+	if s.tokens != nil {
+		s.jobs = append(s.jobs, &scheduledJob{
+			name:     "refresh_token_cleanup",
+			interval: 24 * time.Hour,
+			run:      s.tokens.CleanupExpired,
+		})
 	}
 	// 片头预热只在注入了 Segments 时注册，避免测试跑无转外网任务。
 	if s.segments != nil {
