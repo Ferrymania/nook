@@ -142,7 +142,9 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	auth := service.NewAuthService(cfg, log, repos, service.NewTokenService(cfg, log, repos), service.NewPermissionService(log, repos))
 	svc := &service.Container{Cfg: cfg, Log: log, Repo: repos, Auth: auth, Audit: service.NewAuditService(log, repos), Emby: service.NewEmbyService(cfg, log, repos)}
 	ctx := t.Context()
-	user, pair, err := auth.Register(ctx, "owner", "original-password")
+	device := service.NewDeviceService(log, repos)
+	browser := device.Admission(model.UserDevice{Browser: true, DeviceID: "browser:test"})
+	user, pair, err := auth.Register(ctx, "owner", "original-password", browser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,8 +152,8 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device := service.NewDeviceService(log, repos)
-	_, embyToken, err := auth.LoginEmby(ctx, user.Username, "original-password", device.Admission(model.UserDevice{DeviceID: "player", DeviceName: "TV"}))
+	player := device.Admission(model.UserDevice{DeviceID: "player", DeviceName: "TV"})
+	_, embyToken, err := auth.LoginEmby(ctx, user.Username, "original-password", player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,10 +174,20 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 		}
 		return w
 	}
+	request("GET", "/emby/Users/Me", embyToken, "", 200)
 	request("POST", "/api/me/password", pair.AccessToken, `{"old_password":"original-password","new_password":"updated-password"}`, 204)
 	request("POST", "/api/me/password", pair.AccessToken, `{"old_password":"wrong-password","new_password":"final-password","sign_out_devices":true}`, 400)
 	request("GET", "/api/me", pair.AccessToken, "", 200)
-	request("GET", "/emby/Users/Me", embyToken, "", 200)
+	request("GET", "/emby/Users/Me", embyToken, "", 401)
+	if _, err := player(ctx, user.ID, user.PasswordHash); err != service.ErrInvalidCredentials {
+		t.Fatalf("login verified before password change should not open a session: %v", err)
+	}
+	_, updatedToken, err := auth.LoginEmby(ctx, user.Username, "updated-password", player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/emby/Users/Me", updatedToken, "", 200)
+	request("GET", "/emby/Users/Me", embyToken, "", 401)
 
 	rotated, err := auth.RefreshTokens(ctx, pair.RefreshToken)
 	if err != nil {
@@ -191,7 +203,7 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	}
 	request("GET", "/api/me", pair.AccessToken, "", 401)
 	request("GET", "/api/admin/users/limit", rotated.AccessToken, "", 401)
-	request("GET", "/emby/Users/Me", embyToken, "", 401)
+	request("GET", "/emby/Users/Me", updatedToken, "", 401)
 	for _, refreshToken := range []string{pair.RefreshToken, rotated.RefreshToken} {
 		request("POST", "/api/auth/refresh", "", `{"refresh_token":"`+refreshToken+`"}`, 401)
 	}
@@ -202,11 +214,15 @@ func TestChangePasswordOptionRevokesExistingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, newEmbyToken, err := auth.LoginEmby(ctx, user.Username, "final-password")
+	_, newEmbyToken, err := auth.LoginEmby(ctx, user.Username, "final-password", player)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request("GET", "/api/me", login.Tokens.AccessToken, "", 200)
 	request("GET", "/emby/Users/Me", newEmbyToken, "", 200)
+	if err := auth.ResetPassword(ctx, user.ID, "admin-reset-password"); err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/emby/Users/Me", newEmbyToken, "", 401)
 	request("POST", "/api/auth/refresh", "", `{"refresh_token":"`+login.Tokens.RefreshToken+`"}`, 200)
 }

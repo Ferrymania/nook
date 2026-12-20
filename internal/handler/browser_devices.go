@@ -55,7 +55,7 @@ func rememberBrowserDevice(c *gin.Context, svc *service.Container, userID string
 			return device.DeviceID
 		}
 	}
-	if _, err := svc.Device.Admission(device)(c.Request.Context(), userID); err != nil {
+	if _, err := svc.Device.Admission(device)(c.Request.Context(), userID, ""); err != nil {
 		return ""
 	}
 	setBrowserDeviceCookie(c, device.DeviceID)

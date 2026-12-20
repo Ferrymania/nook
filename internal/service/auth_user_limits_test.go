@@ -409,14 +409,9 @@ func TestDefaultAdminCannotBeDemoted(t *testing.T) {
 	}
 }
 
-// TestIssueEmbyTokenIsLongLived verifies the Emby/Jellyfin compatibility token
-// outlives the 60-minute access token (Emby clients have no refresh mechanism,
-// so a short token caused them to drop login / fail playback hourly), parses
-// with the JWT secret, and carries the user's identity/role/tier.
-func TestIssueEmbyTokenIsLongLived(t *testing.T) {
+func TestEmbyTokensWithoutDeviceStillExpire(t *testing.T) {
 	t.Parallel()
-
-	_, auth, _, _ := newAuthTestServices(t)
+	auth := &AuthService{cfg: &config.Config{Secrets: config.SecretsConfig{JWTSecret: "test-secret"}}}
 	u := &model.User{Base: model.Base{ID: "u-emby"}, Username: "emby", Role: "user", Tier: "plus"}
 
 	tok, err := auth.IssueEmbyToken(u)
@@ -434,11 +429,7 @@ func TestIssueEmbyTokenIsLongLived(t *testing.T) {
 	if claims.UserID != "u-emby" || claims.Role != "user" || claims.Tier != "plus" {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
-	ttl := time.Until(claims.ExpiresAt.Time)
-	if ttl <= AccessTokenDuration {
-		t.Fatalf("emby token ttl %v not longer than access token ttl %v", ttl, AccessTokenDuration)
-	}
-	if ttl < EmbyTokenDuration-time.Hour {
-		t.Fatalf("emby token ttl %v shorter than expected ~%v", ttl, EmbyTokenDuration)
+	if claims.ExpiresAt == nil || claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != model.EmbyTokenDuration {
+		t.Fatal("unbound token must retain its fixed expiry")
 	}
 }

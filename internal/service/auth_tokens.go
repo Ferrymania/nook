@@ -53,15 +53,8 @@ func (s *AuthService) issuePasswordResetToken(u *model.User) (*TokenPair, error)
 	return &TokenPair{AccessToken: token, ExpiresIn: int64(ttl.Seconds()), TokenType: "Bearer"}, nil
 }
 
-// EmbyTokenDuration 是第三方 Emby/Jellyfin 客户端访问令牌的有效期。
-// Emby 协议没有 refresh token 机制——客户端登录一次后把 AccessToken
-// 长期保存并反复使用，直到用户主动登出。若给它们签发 60 分钟的普通
-// access token，客户端每小时就会掉登录、无法播放、媒体库无法刷新。
-// 因此为这些设备签发长期令牌（与 refresh token 一致的 30 天），匹配
-// Emby 持久化令牌的语义。
-const EmbyTokenDuration = model.EmbyTokenDuration
-
-// IssueEmbyToken signs a persistent access token for the Emby/Jellyfin-compatible API.
+// IssueEmbyToken keeps internal playback tokens without a revocable device
+// session time-limited.
 func (s *AuthService) IssueEmbyToken(u *model.User) (string, error) {
 	return s.issueEmbyToken(u, "")
 }
@@ -79,11 +72,15 @@ func (s *AuthService) issueEmbyToken(u *model.User, deviceSessionID string) (str
 		DeviceSessionID: deviceSessionID,
 		SessionVersion:  u.SessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(EmbyTokenDuration)),
-			Issuer:    "nook",
-			Subject:   u.ID,
+			IssuedAt: jwt.NewNumericDate(now),
+			Issuer:   "nook",
+			Subject:  u.ID,
 		},
+	}
+	// A signed device session is checked on every request. Emby clients
+	// keep the same token until logout and have no refresh exchange.
+	if deviceSessionID == "" {
+		claims.ExpiresAt = jwt.NewNumericDate(now.Add(model.EmbyTokenDuration))
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return t.SignedString([]byte(s.cfg.Secrets.JWTSecret))

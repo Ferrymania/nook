@@ -26,7 +26,7 @@ func TestLoginLockoutSharedByWebAndEmby(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}, &model.AccessLog{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserDevice{}, &model.UserPermission{}, &model.RefreshToken{}, &model.Setting{}, &model.AccessLog{}); err != nil {
 		t.Fatal(err)
 	}
 	repos := repository.New(db)
