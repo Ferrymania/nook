@@ -84,18 +84,32 @@ func queryPeoplePage(db, credits *gorm.DB, search string, offset, limit int, ord
 	}
 	grouped := credits.Select("credit->>'Id' AS id, min(credit->>'Name') AS name, max(credit->>'PrimaryImageTag') AS image_tag").
 		Group("credit->>'Id'")
-	query := db.Table("(?) AS persons", grouped)
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
+	// Expand and group the visible credits once. Anchor the join on the count
+	// so an empty page (including a media-only mixed page) still has a total.
+	var page []struct {
+		Person catalogueCredit `gorm:"embedded"`
+		Total  int64
+	}
+	err := db.Raw(`
+		WITH persons AS MATERIALIZED (?)
+		SELECT page.*, counts.total
+		FROM (SELECT count(*) AS total FROM persons) AS counts
+		LEFT JOIN (SELECT * FROM persons ORDER BY ? LIMIT ? OFFSET ?) AS page ON true
+		ORDER BY ?`, grouped, order, limit, offset, order).Scan(&page).Error
+	if err != nil || len(page) == 0 {
 		return nil, 0, err
 	}
+	total := page[0].Total
 	if limit == 0 || int64(offset) >= total {
 		return nil, total, nil
 	}
-	var rows []catalogueCredit
-	err := query.Clauses(clause.OrderBy{Expression: order}).Offset(offset).Limit(limit).Scan(&rows).Error
-	return rows, total, err
+	rows := make([]catalogueCredit, len(page))
+	for i := range page {
+		rows[i] = page[i].Person
+	}
+	return rows, total, nil
 }
+
 func (e *EmbyService) Person(ctx context.Context, nameOrID, userID string) (map[string]any, error) {
 	p := ItemsParams{UserID: userID, Limit: 1}
 	if embyIsPersonID(nameOrID) {

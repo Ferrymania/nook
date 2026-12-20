@@ -3,10 +3,13 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Ferrymania/nook/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestEmbyIndexBackfillsExistingPeopleAndKeepsLocalCreditsFileSpecific(t *testing.T) {
@@ -65,5 +68,63 @@ func TestEmbyIndexBackfillsExistingPeopleAndKeepsLocalCreditsFileSpecific(t *tes
 	p.Person = "New Actor"
 	if err := e.resolvePersonFilter(t.Context(), &p); err != nil || !p.matchesMedia(&a) || !p.matchesMedia(&b) {
 		t.Fatalf("canonical credits lost on retry: %v %v", p.workKeys, err)
+	}
+}
+
+func TestPeoplePageUsesOneQuery(t *testing.T) {
+	db := newServiceTestDB(t)
+	media := []model.Media{
+		{Base: model.Base{ID: "one"}, Path: "/one.mkv"},
+		{Base: model.Base{ID: "two"}, Path: "/two.mkv"},
+	}
+	if err := db.Create(&media).Error; err != nil {
+		t.Fatal(err)
+	}
+	actor := map[string]any{"Id": "a", "Name": "Alice"}
+	works := []model.EmbyWorkPeople{
+		{SourceKey: "media:one", People: []map[string]any{actor, {"Id": "b", "Name": "Alison"}}},
+		{SourceKey: "media:two", People: []map[string]any{actor}},
+	}
+	if err := db.Create(&works).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	queries := 0
+	count := func(tx *gorm.DB) {
+		if !tx.DryRun {
+			queries++
+		}
+	}
+	if err := db.Callback().Query().After("gorm:query").Register("test:people_query", count); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Row().After("gorm:row").Register("test:people_row", count); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		search        string
+		offset, limit int
+		total         int64
+		ids           []string
+	}{
+		{"ALI", 0, 2, 2, []string{"b", "a"}},
+		{"ali", 1, 1, 2, []string{"a"}},
+		{"ali", 3, 1, 2, nil},
+		{"ali", 0, 0, 2, nil},
+		{"missing", 0, 1, 0, nil},
+	} {
+		queries = 0
+		credits := indexedCredits(db, db.Model(&model.Media{}), EmbyCatalogueFilter{})
+		rows, total, err := queryPeoplePage(db, credits, tc.search, tc.offset, tc.limit, clause.Expr{SQL: "lower(name) DESC, id"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		if queries != 1 || total != tc.total || !slices.Equal(ids, tc.ids) {
+			t.Errorf("%+v: queries=%d total=%d ids=%v", tc, queries, total, ids)
+		}
 	}
 }
