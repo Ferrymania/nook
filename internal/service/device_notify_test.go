@@ -247,7 +247,7 @@ func TestKickOtherDevicesKeepsCurrentBrowser(t *testing.T) {
 	svc, repos, uid := newDeviceServiceForTest(t)
 	ctx := t.Context()
 	browser := func(id string) string {
-		session, err := svc.Admission(model.UserDevice{DeviceID: "browser:" + id, Client: BrowserClientName, Browser: true})(ctx, uid)
+		session, err := svc.Admission(model.UserDevice{DeviceID: "browser:" + id, Client: BrowserClientName, Browser: true})(ctx, uid, "")
 		if err != nil {
 			t.Fatal(err)
 		}

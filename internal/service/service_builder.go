@@ -195,6 +195,7 @@ func (b *serviceContainerBuilder) initAccessAndStorageServices() {
 
 func (b *serviceContainerBuilder) initIdentityServices() {
 	b.c.Token = NewTokenService(b.cfg, b.log, b.repos)
+	b.c.Scheduler.tokens = b.c.Token
 	b.c.Auth = NewAuthService(b.cfg, b.log, b.repos, b.c.Token, b.c.Permissions)
 	b.c.Sessions = NewSessionTrackerService(b.log)
 	b.c.Emby.sessions = b.c.Sessions

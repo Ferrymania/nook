@@ -62,27 +62,27 @@ func (e *DeviceLimitError) Error() string {
 }
 
 // LoginAdmission runs after password verification and before token issuance.
-type LoginAdmission func(context.Context, string) (string, error)
+type LoginAdmission func(ctx context.Context, userID, verifiedHash string) (string, error)
 
 func (s *DeviceService) Admission(device model.UserDevice) LoginAdmission {
-	return func(ctx context.Context, userID string) (string, error) {
+	return func(ctx context.Context, userID, verifiedHash string) (string, error) {
 		if s == nil {
 			return "", nil
 		}
 		d := device
 		d.UserID = userID
-		return s.admitLogin(ctx, &d)
+		return s.admitLogin(ctx, &d, verifiedHash)
 	}
 }
 
 func (s *DeviceService) RecordLogin(ctx context.Context, userID, deviceID, deviceName, client, ip string) error {
-	_, err := s.admitLogin(ctx, &model.UserDevice{UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: client, LastIP: ip})
+	_, err := s.admitLogin(ctx, &model.UserDevice{UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: client, LastIP: ip}, "")
 	return err
 }
 
 // Serialize admissions on the user row, including the first login when no device
 // row exists yet. A rejected login must leave all existing sessions untouched.
-func (s *DeviceService) admitLogin(ctx context.Context, d *model.UserDevice) (string, error) {
+func (s *DeviceService) admitLogin(ctx context.Context, d *model.UserDevice, verifiedHash string) (string, error) {
 	if !d.Browser {
 		d.Fingerprint = fingerprint(d.Client, d.DeviceName)
 		if d.DeviceID == "" {
@@ -96,6 +96,15 @@ func (s *DeviceService) admitLogin(ctx context.Context, d *model.UserDevice) (st
 	err := s.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", d.UserID).Error; err != nil {
 			return err
+		}
+		// The password may have changed while this login waited for the user lock.
+		if verifiedHash != "" {
+			if user.PasswordHash != verifiedHash {
+				return ErrInvalidCredentials
+			}
+			if err := passwordLoginError(&user, time.Now()); err != nil {
+				return err
+			}
 		}
 		repos := repository.New(tx)
 		now := s.now()
@@ -154,6 +163,9 @@ func (s *DeviceService) admitLogin(ctx context.Context, d *model.UserDevice) (st
 		return devices.Create(ctx, d)
 	})
 	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrUserInactive) || errors.Is(err, ErrUserExpired) {
+			return "", err
+		}
 		var limit *DeviceLimitError
 		if errors.As(err, &limit) {
 			s.notifyAdminMsg(ctx, fmt.Sprintf("⚠️ 账号 <b>%s</b> 已达到登录设备上限（%d/%d），已拒绝新设备 %s 登录。", html.EscapeString(user.Username), limit.Count, limit.Limit, html.EscapeString(deviceLabel(d.DeviceName, d.Client))))
@@ -184,7 +196,7 @@ func (s *DeviceService) RecordPlayback(ctx context.Context, userID, deviceID, de
 		}
 		if d == nil {
 			d = &model.UserDevice{UserID: userID, DeviceID: deviceID, DeviceName: deviceName, Client: client}
-			if _, err := s.admitLogin(ctx, d); err != nil {
+			if _, err := s.admitLogin(ctx, d, ""); err != nil {
 				return
 			}
 		}

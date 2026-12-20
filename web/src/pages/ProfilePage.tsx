@@ -139,8 +139,8 @@ export function ProfilePage() {
             <label className="flex min-h-11 items-start gap-3 py-2 text-sm sm:col-span-2">
               <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-500" checked={signOutDevices} onChange={(event) => setSignOutDevices(event.target.checked)} />
               <span>
-                <span className="block font-medium">改密后退出所有已登录设备</span>
-                <span className="mt-1 block text-xs text-(--app-muted)">包括当前网页。所有设备都需要重新登录。</span>
+                <span className="block font-medium">改密后同时退出所有网页</span>
+                <span className="mt-1 block text-xs text-(--app-muted)">改密后播放器需重新登录。勾选后，所有网页（包括当前网页）也会退出。</span>
               </span>
             </label>
           </fieldset>

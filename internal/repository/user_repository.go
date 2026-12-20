@@ -118,14 +118,8 @@ func (r *UserRepository) UpdateFields(ctx context.Context, id string, updates ma
 	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).Updates(updates).Error
 }
 
-// UpdatePassword sets a new password hash and clears ForcePasswordReset.
-func (r *UserRepository) UpdatePassword(ctx context.Context, id, hash string) error {
-	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
-		Updates(passwordFields(hash)).Error
-}
-
-// ReplacePassword changes only the password that was verified. The same write
-// can invalidate every existing session, including tokens pending persistence.
+// ReplacePassword revokes player sessions when the verified password changes.
+// Signing out all devices also revokes browser and pending credentials.
 func (r *UserRepository) ReplacePassword(ctx context.Context, id, currentHash, newHash string, signOutDevices bool) (bool, error) {
 	fields := passwordFields(newHash)
 	if signOutDevices {
@@ -135,10 +129,14 @@ func (r *UserRepository) ReplacePassword(ctx context.Context, id, currentHash, n
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&model.User{}).Where("id = ? AND password_hash = ?", id, currentHash).Updates(fields)
 		changed = result.RowsAffected == 1
-		if result.Error != nil || !changed || !signOutDevices {
+		if result.Error != nil || !changed {
 			return result.Error
 		}
-		return tx.Model(&model.UserDevice{}).Where("user_id = ? AND kicked = false", id).Update("kicked", true).Error
+		devices := tx.Model(&model.UserDevice{}).Where("user_id = ? AND kicked = false", id)
+		if !signOutDevices {
+			devices = devices.Where("browser = false")
+		}
+		return devices.Update("kicked", true).Error
 	})
 	return changed && err == nil, err
 }

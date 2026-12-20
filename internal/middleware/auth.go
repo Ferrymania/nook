@@ -23,6 +23,15 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
+// Validate requires a revocable session for Emby tokens without an expiry.
+// The JWT parser still enforces the expiry of older tokens.
+func (claims Claims) Validate() error {
+	if strings.TrimSpace(claims.Purpose) == model.EmbyTokenPurpose && claims.ExpiresAt == nil && strings.TrimSpace(claims.DeviceSessionID) == "" {
+		return jwt.ErrTokenRequiredClaimMissing
+	}
+	return nil
+}
+
 // AuthRequired parses and validates a JWT from the Authorization header
 // (Bearer ...) or the `token` query parameter (used by <video>.src).
 func AuthRequired(secret string) gin.HandlerFunc {

@@ -41,7 +41,7 @@ func TestWebAccessPermissionPreservesEmbyPlayback(t *testing.T) {
 	auth := service.NewAuthService(cfg, log, repos, tokens, service.NewPermissionService(log, repos))
 	svc := &service.Container{
 		Cfg: cfg, Log: log, Repo: repos, Auth: auth, Audit: service.NewAuditService(log, repos),
-		Emby:  service.NewEmbyService(cfg, log, repos),
+		Emby: service.NewEmbyService(cfg, log, repos), Device: service.NewDeviceService(log, repos),
 		Media: service.NewMediaService(cfg, log, repos), Stream: service.NewStreamService(cfg, log, repos, nil),
 	}
 	// Seed a viewer with the old schema, then check the new column defaults to enabled.
@@ -142,14 +142,22 @@ func TestWebAccessPermissionPreservesEmbyPlayback(t *testing.T) {
 		}
 	}
 
-	w = request(http.MethodPost, "/emby/Users/AuthenticateByName", "", `{"Username":"viewer","Pw":"test-password"}`)
-	requireStatus(w, http.StatusOK)
-	var embyLogin struct{ AccessToken string }
-	if err := json.Unmarshal(w.Body.Bytes(), &embyLogin); err != nil {
-		t.Fatal(err)
+	loginPlayer := func() string {
+		t.Helper()
+		w := request(http.MethodPost, "/emby/Users/AuthenticateByName", "", `{"Username":"viewer","Pw":"test-password"}`)
+		requireStatus(w, http.StatusOK)
+		var login struct{ AccessToken string }
+		if err := json.Unmarshal(w.Body.Bytes(), &login); err != nil {
+			t.Fatal(err)
+		}
+		return login.AccessToken
 	}
-	claims, err := tokens.ValidateAccessToken(embyLogin.AccessToken)
-	if err != nil || claims.Purpose != model.EmbyTokenPurpose {
+	playerToken := loginPlayer()
+	claims := &middleware.Claims{}
+	_, err = jwt.ParseWithClaims(playerToken, claims, func(*jwt.Token) (any, error) {
+		return []byte(secret), nil
+	}, jwt.WithTimeFunc(func() time.Time { return time.Now().AddDate(1, 0, 0) }))
+	if err != nil || claims.Purpose != model.EmbyTokenPurpose || claims.DeviceSessionID == "" || claims.ExpiresAt != nil {
 		t.Fatalf("Emby login token = %#v, error %v", claims, err)
 	}
 	now := time.Now()
@@ -163,7 +171,7 @@ func TestWebAccessPermissionPreservesEmbyPlayback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range []string{embyLogin.AccessToken, legacyToken} {
+	for _, token := range []string{playerToken, legacyToken} {
 		requireStatus(request(http.MethodGet, "/emby/Users/Me", token, ""), http.StatusOK)
 		requireStatus(request(http.MethodGet, "/emby/Items", token, ""), http.StatusOK)
 		requireStatus(request(http.MethodGet, "/api/me", token, ""), http.StatusForbidden)
@@ -173,6 +181,33 @@ func TestWebAccessPermissionPreservesEmbyPlayback(t *testing.T) {
 			t.Fatalf("shared playback body or cookies: %q %v", w.Body, w.Result().Cookies())
 		}
 	}
+
+	unbound := *claims
+	unbound.DeviceSessionID = ""
+	invalid, err := jwt.NewWithClaims(jwt.SigningMethodHS256, unbound).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", invalid, ""), http.StatusUnauthorized)
+
+	// A legacy expiry must still be honored even when the device is active.
+	claims.ExpiresAt = jwt.NewNumericDate(now.Add(-time.Hour))
+	expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", expired, ""), http.StatusUnauthorized)
+	requireStatus(request(http.MethodPost, "/emby/Sessions/Logout", playerToken, ""), http.StatusNoContent)
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", playerToken, ""), http.StatusUnauthorized)
+	requireStatus(request(http.MethodGet, "/api/stream/"+media.ID, playerToken, ""), http.StatusUnauthorized)
+
+	playerToken = loginPlayer()
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", playerToken, ""), http.StatusOK)
+	statusPath := "/api/admin/users/" + user.ID + "/status"
+	requireStatus(request(http.MethodPatch, statusPath, adminToken, `{"is_active":false}`), http.StatusOK)
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", playerToken, ""), http.StatusForbidden)
+	requireStatus(request(http.MethodPatch, statusPath, adminToken, `{"is_active":true}`), http.StatusOK)
+	requireStatus(request(http.MethodGet, "/emby/Users/Me", playerToken, ""), http.StatusUnauthorized)
 
 	requireStatus(request(http.MethodPatch, "/api/admin/users/"+admin.ID+"/libraries", adminToken, `{"web_access_disabled":true}`), http.StatusOK)
 	requireStatus(request(http.MethodGet, "/api/me", adminToken, ""), http.StatusOK)

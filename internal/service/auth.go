@@ -185,7 +185,7 @@ func (s *AuthService) LoginEmby(ctx context.Context, username, password string, 
 	if u.ForcePasswordReset {
 		return nil, "", ErrPasswordResetRequired
 	}
-	sessionID, err := admitDevice(ctx, u.ID, admission)
+	sessionID, err := admitDevice(ctx, u, admission)
 	if err != nil {
 		return nil, "", err
 	}
@@ -235,18 +235,18 @@ func (s *AuthService) requirePasswordReset(ctx context.Context, u *model.User) e
 	return nil
 }
 
-func admitDevice(ctx context.Context, userID string, admission []LoginAdmission) (string, error) {
+func admitDevice(ctx context.Context, u *model.User, admission []LoginAdmission) (string, error) {
 	if len(admission) == 0 {
 		return "", nil
 	}
-	return admission[0](ctx, userID)
+	return admission[0](ctx, u.ID, u.PasswordHash)
 }
 
 func (s *AuthService) loginTokens(ctx context.Context, u *model.User, bestEffort bool, admission []LoginAdmission) (*TokenPair, error) {
 	if u.ForcePasswordReset {
 		return s.issuePasswordResetToken(u)
 	}
-	sessionID, err := admitDevice(ctx, u.ID, admission)
+	sessionID, err := admitDevice(ctx, u, admission)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,11 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, oldPwd, newPwd
 	if err != nil {
 		return err
 	}
-	changed, err := s.repo.User.ReplacePassword(ctx, userID, u.PasswordHash, hash, signOutDevices || u.ForcePasswordReset)
+	return s.replacePassword(ctx, u, hash, signOutDevices || u.ForcePasswordReset)
+}
+
+func (s *AuthService) replacePassword(ctx context.Context, u *model.User, hash string, signOutDevices bool) error {
+	changed, err := s.repo.User.ReplacePassword(ctx, u.ID, u.PasswordHash, hash, signOutDevices)
 	if err != nil {
 		return err
 	}
@@ -326,7 +330,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, userID, newPwd string) 
 	if err != nil {
 		return err
 	}
-	return s.repo.User.UpdatePassword(ctx, userID, hash)
+	return s.replacePassword(ctx, u, hash, false)
 }
 
 // VerifyPassword checks a user's current password without mutating account
