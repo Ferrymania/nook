@@ -108,9 +108,10 @@ func wsHandler(svc *service.Container) gin.HandlerFunc {
 					return
 				}
 			case <-ticker.C:
-				user, err := svc.Repo.User.FindByID(c.Request.Context(), c.GetString(middleware.CtxUserID))
+				valid, err := svc.Repo.User.SessionVersionMatches(c.Request.Context(),
+					c.GetString(middleware.CtxUserID), c.GetInt64(middleware.CtxSessionVersion))
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err == nil && (user == nil || !matchesSessionVersion(c, user)) {
+				if err == nil && !valid {
 					_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(wsSessionRevoked, "Session revoked"))
 					return
 				}
