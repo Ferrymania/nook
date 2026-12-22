@@ -35,7 +35,19 @@ func mediaYearHint(m *model.Media) int {
 	return yearFromText(m.Path)
 }
 
+// The show folder supplies the premiere year even when a nested season
+// folder has its own date. A dotted folder name has no file extension.
+func seriesPremiereYearHint(path string) int {
+	folder := seriesFolderTitle(path, "")
+	_, _, year := queryReleaseYear(cleanQueryReleaseName(folder))
+	return year
+}
+
 func seriesPathYearHint(path string) int {
+	if year := seriesPremiereYearHint(path); year > 0 {
+		return year
+	}
+	// A season release folder may be the only dated directory.
 	if showDir := showDirFromEpisodePath(path); showDir != "" {
 		if _, year := CleanQuery(showDir); year > 0 {
 			return year

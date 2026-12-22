@@ -207,7 +207,12 @@ func uniqueAutomaticMetadataMatch(query string, year int, expectedType string, c
 	if failure == nil {
 		failure = &scrapeLookupFailure{}
 	}
+	// TMDb can fall back to an unfiltered result page. Prefer a verified
+	// premiere year over adjacent years, without guessing between namesakes
+	// that premiered in the same year.
+	preferPremiere := year > 0 && isTVMetadataKind(expectedType)
 	var unique *Match
+	ambiguous := false
 	for _, candidate := range candidates {
 		if candidate == nil || !metadataMatchCompatibleWithType(expectedType, candidate) {
 			if candidate != nil {
@@ -219,11 +224,23 @@ func uniqueAutomaticMetadataMatch(query string, year int, expectedType string, c
 			failure.reject(query, year, candidate)
 			continue
 		}
+		if preferPremiere && unique != nil {
+			if unique.Year == year && candidate.Year != year {
+				continue
+			}
+			if unique.Year != year && candidate.Year == year {
+				unique, ambiguous = candidate, false
+				continue
+			}
+		}
 		if unique != nil && (unique.TMDbID <= 0 || unique.TMDbID != candidate.TMDbID) {
-			failure.ambiguous = true
-			return nil
+			ambiguous = true
 		}
 		unique = candidate
+	}
+	if ambiguous {
+		failure.ambiguous = true
+		return nil
 	}
 	return unique
 }

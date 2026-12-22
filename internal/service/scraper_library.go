@@ -38,8 +38,10 @@ func (s *ScraperService) lookup(ctx context.Context, lib *model.Library, media *
 		kind = "tv"
 	}
 
+	// Search and cache the series across seasons. Only scope the lookup to
+	// a later season when the supplied year belongs to that season instead.
 	season := 0
-	if media != nil {
+	if media != nil && media.SeasonNum > 1 && year > 0 && seriesPremiereYearHint(media.Path) != year {
 		season = media.SeasonNum
 	}
 	cacheKey := s.lookupSettingsCacheKey(ctx, kind, query, year, isTheatrical, season)
