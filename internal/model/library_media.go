@@ -16,7 +16,7 @@ type Library struct {
 	Enabled                  bool                   `gorm:"default:true" json:"enabled"`
 	SortOrder                int                    `gorm:"index;default:0" json:"sort_order"`        // 手动拖拽排序用，越小越靠前
 	CarouselEnabled          bool                   `gorm:"default:true" json:"carousel_enabled"`     // 是否参与首页海报轮播（默认参与）
-	AutoProbe                bool                   `gorm:"not null;default:false" json:"auto_probe"` // 刮削时按需探测技术信息（默认关闭）
+	AutoProbe                bool                   `gorm:"not null;default:false" json:"auto_probe"` // 入库和刮削时按需探测技术信息（默认关闭）
 	PlayedThresholdPct       int                    `gorm:"not null;default:90" json:"played_threshold_pct"`
 	MinResumePct             int                    `gorm:"not null;default:5" json:"min_resume_pct"`
 	MinResumeDurationSeconds int                    `gorm:"not null;default:180" json:"min_resume_duration_seconds"`

@@ -18,7 +18,7 @@ export interface Library {
   enabled: boolean
   sort_order?: number
   carousel_enabled?: boolean
-  /** 刮削时按需探测媒体技术信息，默认关闭。 */
+  /** 入库和刮削时按需探测媒体技术信息，默认关闭。 */
   auto_probe?: boolean
   /** 本库播放完成的百分比阈值，默认 90。 */
   played_threshold_pct?: number

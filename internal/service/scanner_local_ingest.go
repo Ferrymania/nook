@@ -70,7 +70,7 @@ func (s *ScannerService) ingestFile(ctx context.Context, lib *model.Library, roo
 		media:      media,
 		isNewMedia: isNewMedia,
 		writeBatch: writeBatch,
-		after:      s.localProbeAfter(path, ext),
+		after:      s.localProbeAfter(path, ext, isNewMedia && lib.AutoProbe),
 		res:        res,
 	})
 }
@@ -232,11 +232,15 @@ func (s *ScannerService) buildLocalScanMedia(in localScanMediaInput) *model.Medi
 	return media
 }
 
-func (s *ScannerService) localProbeAfter(path, ext string) func() {
+func (s *ScannerService) localProbeAfter(path, ext string, full bool) func(string) {
+	// 入库成功后按媒体 ID 排队，独立于 NFO 匹配和刮削。完整探测已包含本地基础信息。
+	if full && s.onNewMediaProbe != nil {
+		return s.onNewMediaProbe
+	}
 	if !mediaExtensionSupportsProbe(ext) || s.probe == nil {
 		return nil
 	}
-	return func() {
+	return func(string) {
 		s.queueLocalMediaProbe(path)
 	}
 }
@@ -247,7 +251,7 @@ type localScanWriteInput struct {
 	media      *model.Media
 	isNewMedia bool
 	writeBatch *localMediaWriteBatch
-	after      func()
+	after      func(string)
 	res        *ScanResult
 }
 
@@ -265,7 +269,7 @@ func (s *ScannerService) writeLocalScanMedia(in localScanWriteInput) {
 		s.onCatalogueChange([]string{in.media.ID}, false)
 	}
 	if in.after != nil {
-		in.after()
+		in.after(in.media.ID)
 	}
 	if in.isNewMedia {
 		in.res.Added++
