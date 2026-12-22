@@ -129,6 +129,7 @@ func (c *Container) Boot() {
 	}
 
 	if c.MediaProbe != nil {
+		helper.Go(c.Log, "service.scanMediaProbes", func() { c.MediaProbe.runScanProbes(c.stopCtx) })
 		helper.Go(c.Log, "service.playbackMediaProbes", func() { c.MediaProbe.runPlaybackProbes(c.stopCtx) })
 	}
 

@@ -153,10 +153,11 @@ func (b *serviceContainerBuilder) initContentServices() {
 	b.c.Transcoder.SetStrmPlayTargetResolver(b.c.Strm.ResolvePlayTarget)
 	b.c.Transcoder.SetProbe(b.c.FFprobe)
 	b.c.Subtitle.SetStrmPlayTargetResolver(b.c.Strm.ResolvePlayTarget)
-	// 刮削、播放上报和手动探测共用去重及远程并发限制。
+	// 入库、刮削、播放上报和手动探测共用去重及远程并发限制。
 	b.c.MediaProbe = NewMediaProbeService(b.log, b.repos, b.c.FFprobe).
 		SetPlayTargetResolver(b.c.Strm.ResolvePlayTargetWithUA).
 		SetRuntimeCache(b.c.Cache)
+	b.c.Scan.onNewMediaProbe = b.c.MediaProbe.enqueueScanProbe
 	b.c.Scraper.SetMediaProbe(b.c.MediaProbe)
 	b.c.Stream.SetMediaProbe(b.c.MediaProbe)
 	// 网页与兼容客户端共用换链和原画代理能力，由全局播放设置决定传输方式。

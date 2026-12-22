@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, ShieldAlert } from 'lucide-react'
 import type { LibraryScrapeSettingsView } from '../api/library'
 
 const API_SETTINGS_URL = '/settings?group=api-configs'
-const PROBE_WARNING = '开启后会在刮削时读取视频技术信息。连续探测大量网盘媒体可能触发限流或风控，建议按需开启。默认关闭；单独手动探测不受影响。'
+const PROBE_WARNING = '新文件入库时会在后台探测，即使已有 NFO 或关闭自动刮削也会执行。默认关闭，不影响手动探测和播放时补齐。'
 
 export function LibraryScrapeSettingsFields({ data, onChange, onConfigure }: {
   data: LibraryScrapeSettingsView
@@ -38,7 +38,7 @@ export function LibraryScrapeSettingsFields({ data, onChange, onConfigure }: {
               <ScrapeSwitch label="获取每集图片" description="用于本库自动刮削和整库刮削。关闭后仍可获取分集标题、简介和评分。" checked={data.settings.episode_images ?? data.episode_images} onChange={value => updateSettings({ episode_images: value })} />
             </div>
             <div className="divide-y divide-(--app-border) overflow-hidden rounded-2xl border border-(--app-border)">
-              <ScrapeSwitch label="刮削时自动探测媒体信息" description="连续探测大量网盘媒体可能触发风控，建议按需开启。" title={PROBE_WARNING} warning checked={data.auto_probe} onChange={value => onChange({ ...data, auto_probe: value })} />
+              <ScrapeSwitch label="入库和刮削时自动探测媒体轨" description="新文件即使已有 NFO，也会独立探测。大量探测网盘文件可能触发限流或风控。" title={PROBE_WARNING} warning checked={data.auto_probe} onChange={value => onChange({ ...data, auto_probe: value })} />
               <ScrapeSwitch label="播放时补齐媒体轨信息" description="开始播放后，在后台探测缺少的音视频轨道和字幕信息。结果会在下次打开详情时显示。" checked={data.settings.probe_on_playback ?? true} onChange={value => updateSettings({ probe_on_playback: value })} />
             </div>
             <section>

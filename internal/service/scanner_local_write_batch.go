@@ -22,7 +22,7 @@ type localMediaWriteItem struct {
 	path    string
 	media   *model.Media
 	aliases []string
-	after   func()
+	after   func(string)
 }
 
 func newLocalMediaWriteBatch(scanner *ScannerService, ctx context.Context, res *ScanResult, limit int) *localMediaWriteBatch {
@@ -36,7 +36,7 @@ func (b *localMediaWriteBatch) Add(path string, media *model.Media) {
 	b.AddWithAfter(path, media, nil)
 }
 
-func (b *localMediaWriteBatch) AddWithAfter(path string, media *model.Media, after func()) {
+func (b *localMediaWriteBatch) AddWithAfter(path string, media *model.Media, after func(string)) {
 	if b == nil || b.scanner == nil || media == nil {
 		return
 	}
@@ -98,9 +98,9 @@ func (b *localMediaWriteBatch) Flush() {
 			}
 			b.scanner.onCatalogueChange(ids, false)
 		}
-		for _, item := range createItems {
+		for i, item := range createItems {
 			if item.after != nil {
-				item.after()
+				item.after(createMedia[i].ID)
 			}
 		}
 		b.publish()
@@ -126,7 +126,7 @@ func (b *localMediaWriteBatch) Flush() {
 			b.res.Added++
 		}
 		if item.after != nil {
-			item.after()
+			item.after(item.media.ID)
 		}
 	}
 	b.publish()
@@ -221,7 +221,7 @@ func (b *localMediaWriteBatch) flushUpserts(upsertItems []localMediaWriteItem) {
 		}
 		for _, item := range upsertItems {
 			if item.after != nil {
-				item.after()
+				item.after(item.media.ID)
 			}
 		}
 		return
@@ -248,7 +248,7 @@ func (b *localMediaWriteBatch) upsertExistingItem(item localMediaWriteItem) {
 		b.scanner.onCatalogueChange([]string{item.media.ID}, false)
 	}
 	if item.after != nil {
-		item.after()
+		item.after(item.media.ID)
 	}
 }
 

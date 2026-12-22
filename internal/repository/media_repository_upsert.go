@@ -226,13 +226,15 @@ func mediaUpsertUpdates(existing, incoming model.Media, reclaimLibrary bool) map
 }
 
 func addMediaFileScanUpdates(updates map[string]any, existing, incoming model.Media) {
-	// 已存在：仅刷新文件层面的字段。
-	setIfChanged(updates, "size_bytes", existing.SizeBytes, incoming.SizeBytes)
 	// A metadata-only rescan carries no new probe result. In particular,
 	// a STRM pointer's size and extension say nothing about the linked video.
 	sameFile := existing.SizeBytes == incoming.SizeBytes && (existing.FileID == incoming.FileID || incoming.FileID == "")
 	if incoming.STRMURL != "" {
 		sameFile = existing.STRMURL == incoming.STRMURL
+	}
+	// 同一播放目标重扫时，不能用 STRM 文本的字节数覆盖已探测的视频大小。
+	if !sameFile || incoming.Container != "strm" || existing.SizeBytes <= 0 {
+		setIfChanged(updates, "size_bytes", existing.SizeBytes, incoming.SizeBytes)
 	}
 	if !sameFile || incoming.DurationSec > 0 {
 		setIfChanged(updates, "duration_sec", existing.DurationSec, incoming.DurationSec)

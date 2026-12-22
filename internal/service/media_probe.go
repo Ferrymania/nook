@@ -40,7 +40,7 @@ type mediaProber interface {
 // MediaProbeService 用 ffprobe 提取媒体的基础信息（容器、每路轨道、内嵌章节）
 // 并落库缓存。
 //
-// 刮削和播放上报可按库设置补齐信息，也支持管理员手动探测。
+// 入库、刮削和播放上报可按库设置补齐信息，也支持管理员手动探测。
 //
 // 它**不参与片头/片尾判定**：章节标题绝大多数没有语义（生产库实测抽样 64 个
 // 文件，命中 0 个），拿它去猜跳过点只会给出错误的位置，时间轴数据仍然只信
@@ -52,6 +52,8 @@ type MediaProbeService struct {
 	cache          *RuntimeCacheService
 	remoteSlots    chan struct{}
 	playbackProbes chan playbackProbeRequest
+	scanWake       chan struct{}
+	scanPending    []string // protected by mu
 	// resolve 把 strm 播放目标解析成最终直链（含绑定 UA 的请求头）。与转码、
 	// 内嵌字幕发现走同一条换链路径，否则会踩到网盘 CDN 的防盗链 403。
 	resolve func(ctx context.Context, raw, userAgent string) (*StrmPlayResult, error)
@@ -68,6 +70,7 @@ func NewMediaProbeService(log *zap.Logger, repo *repository.Container, probe *FF
 		inFlight:       make(map[string]struct{}),
 		remoteSlots:    make(chan struct{}, 1),
 		playbackProbes: make(chan playbackProbeRequest, 128),
+		scanWake:       make(chan struct{}, 1),
 	}
 	if probe != nil {
 		svc.probe = probe
@@ -271,7 +274,8 @@ func (s *MediaProbeService) persistProbe(ctx context.Context, m *model.Media, re
 		updates["size_bytes"] = result.SizeBytes
 	}
 	if err := withMediaCacheWrite(ctx, s.repo, m.ID, func(repo *repository.Container) error {
-		if err := repo.DB.Model(&model.Media{}).Where("id = ?", m.ID).Updates(updates).Error; err != nil {
+		// 探测与刮削并行，技术字段不推进元数据补全用作乐观锁的 updated_at。
+		if err := repo.DB.Model(&model.Media{}).Where("id = ?", m.ID).UpdateColumns(updates).Error; err != nil {
 			return err
 		}
 		return repo.MediaProbe.Upsert(ctx, row)

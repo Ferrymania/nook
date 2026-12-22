@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -122,7 +123,8 @@ func tmdbEpisodeMetadataUpdates(m *model.Media, episode *TMDbEpisodeDetails, mat
 		updates["year"] = episode.AirYear
 	}
 	if m != nil && episode.Runtime > 0 && m.DurationSec <= 0 {
-		updates["duration_sec"] = episode.Runtime * 60
+		// 等待 TMDB 返回时，入库探测可能已经写入实际时长。
+		updates["duration_sec"] = gorm.Expr("CASE WHEN duration_sec > 0 THEN duration_sec ELSE ? END", episode.Runtime*60)
 	}
 	return updates
 }
