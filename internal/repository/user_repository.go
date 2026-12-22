@@ -77,6 +77,15 @@ func (r *UserRepository) FindByID(ctx context.Context, id string) (*model.User, 
 	return &u, nil
 }
 
+// SessionVersionMatches checks a live session without loading the user profile.
+func (r *UserRepository) SessionVersionMatches(ctx context.Context, id string, expected int64) (bool, error) {
+	var version int64
+	result := r.db.WithContext(ctx).Model(&model.User{}).
+		Select("session_version").Where("id = ?", id).Find(&version)
+	// A missing or soft-deleted user must not match even when expected is zero.
+	return result.RowsAffected == 1 && version == expected, result.Error
+}
+
 // Count returns the total number of non-deleted users.
 func (r *UserRepository) Count(ctx context.Context) (int64, error) {
 	var n int64
