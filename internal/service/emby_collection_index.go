@@ -76,6 +76,7 @@ func (e *EmbyService) indexMovieCollectionPage(ctx context.Context, apiKey strin
 			if err = saveTMDbMovieCollection(ctx, db, e.tmdb, id, ref, checked); err != nil {
 				return 0, err
 			}
+			e.cache.DeletePrefix(ctx, embyCollectionCountPrefix)
 			continue
 		}
 		// Keep known membership on transient failures and give the provider time to recover.

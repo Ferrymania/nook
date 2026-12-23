@@ -31,6 +31,10 @@ type RuntimeCacheService struct {
 	// lastUsed, and Go map iteration order is random, so eviction used to pick an
 	// arbitrary "oldest" entry. seq turns recency into a total order.
 	seq uint64
+
+	// Only fixed namespaces that opt into concurrent cache fills are tracked.
+	// Their generation separates in-flight reads across invalidations.
+	generations map[string]uint64
 }
 
 func (c *RuntimeCacheService) nextSeqLocked() uint64 {
@@ -396,9 +400,29 @@ func (c *RuntimeCacheService) removeObjectLocked(key string) {
 	}
 }
 
+func (c *RuntimeCacheService) prefixGeneration(namespace string) uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generations == nil {
+		c.generations = make(map[string]uint64)
+	}
+	if _, ok := c.generations[namespace]; !ok {
+		c.generations[namespace] = 0
+	}
+	return c.generations[namespace]
+}
+
 func (c *RuntimeCacheService) deleteMemoryPrefix(prefix string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for namespace := range c.generations {
+		if strings.HasPrefix(namespace, prefix) {
+			c.generations[namespace]++
+		}
+	}
 	for key := range c.memory {
 		if strings.HasPrefix(key, prefix) {
 			c.removeMemoryLocked(key)

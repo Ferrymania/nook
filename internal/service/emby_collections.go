@@ -38,8 +38,12 @@ type MovieCollectionSummary struct {
 }
 
 func (e *EmbyService) collectionMovieQuery(ctx context.Context, userID string) *gorm.DB {
+	return e.visibleCollectionMovies(ctx, e.mediaVisibility(ctx, userID))
+}
+
+func (e *EmbyService) visibleCollectionMovies(ctx context.Context, visibility MediaVisibility) *gorm.DB {
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{})
-	return e.filterMovieItems(ctx, e.applyUserMediaVisibility(ctx, q, userID)).
+	return e.filterMovieItems(ctx, visibility.applyToMedia(q)).
 		Where("media.library_id IN (SELECT id FROM libraries WHERE deleted_at IS NULL AND enabled AND LOWER(type) <> 'music')")
 }
 
@@ -72,8 +76,19 @@ func movieCollectionSummaryQuery(db, movies, matching *gorm.DB, includeEmpty boo
 	if matching != nil {
 		visible = visible.Select(columns+", media.id IN (?) AS matches", matching.Select("media.id"))
 	}
+	manual, auto := movieCollectionGroups(db, visible, includeEmpty)
+	if matching != nil {
+		manual = manual.Having("BOOL_OR(v.matches)")
+		auto = auto.Having("BOOL_OR(v.matches)")
+	}
+	manual = manual.Select("'" + embyManualCollectionPrefix + "' || c.id AS id, c.name, '' AS poster_url, '' AS backdrop_url, COALESCE(MIN(v.id) FILTER (WHERE v.poster_url <> ''), '') AS cover_item_id, COUNT(DISTINCT v.movie_key) AS child_count, FALSE AS automatic")
+	auto = auto.Select("'" + embyTMDbCollectionPrefix + "' || c.collection_id AS id, MAX(c.name) AS name, MAX(c.poster_url) AS poster_url, MAX(c.backdrop_url) AS backdrop_url, COALESCE(MIN(v.id) FILTER (WHERE v.poster_url <> ''), '') AS cover_item_id, COUNT(DISTINCT c.movie_id) AS child_count, TRUE AS automatic")
+	return db.Table("(? UNION ALL ?) AS collections", manual, auto)
+}
+
+// Lists and counts use the same visibility and minimum membership rules.
+func movieCollectionGroups(db, visible *gorm.DB, includeEmpty bool) (*gorm.DB, *gorm.DB) {
 	manual := db.Table("movie_collections AS c").
-		Select("'"+embyManualCollectionPrefix+"' || c.id AS id, c.name, '' AS poster_url, '' AS backdrop_url, COALESCE(MIN(v.id) FILTER (WHERE v.poster_url <> ''), '') AS cover_item_id, COUNT(DISTINCT v.movie_key) AS child_count, FALSE AS automatic").
 		Joins("LEFT JOIN movie_collection_members AS m ON m.collection_id = c.id").
 		Joins("LEFT JOIN (?) AS v ON v.movie_key = "+collectionMemberKeySQL, visible).
 		Where("c.deleted_at IS NULL").Group("c.id, c.name")
@@ -81,22 +96,28 @@ func movieCollectionSummaryQuery(db, movies, matching *gorm.DB, includeEmpty boo
 		manual = manual.Having("COUNT(v.id) > 0")
 	}
 	auto := db.Table("tm_db_movie_collections AS c").
-		Select("'"+embyTMDbCollectionPrefix+"' || c.collection_id AS id, MAX(c.name) AS name, MAX(c.poster_url) AS poster_url, MAX(c.backdrop_url) AS backdrop_url, COALESCE(MIN(v.id) FILTER (WHERE v.poster_url <> ''), '') AS cover_item_id, COUNT(DISTINCT c.movie_id) AS child_count, TRUE AS automatic").
 		Joins("JOIN (?) AS v ON v.tm_db_id = c.movie_id", visible).
 		Where("c.collection_id > 0").Group("c.collection_id").Having("COUNT(DISTINCT c.movie_id) >= 2")
-	if matching != nil {
-		manual = manual.Having("BOOL_OR(v.matches)")
-		auto = auto.Having("BOOL_OR(v.matches)")
-	}
-	return db.Table("(? UNION ALL ?) AS collections", manual, auto)
+	return manual, auto
+}
+
+func (e *EmbyService) collectionCount(ctx context.Context, userID string) (int, error) {
+	return cachedEmbyCount(ctx, e, embyCollectionCountPrefix, userID, func(ctx context.Context, scope embyVisibilityCacheEntry) (int, error) {
+		db := e.repo.DB.WithContext(ctx)
+		visible := e.visibleCollectionMovies(ctx, scope.visibility).Select("media.id, media.tm_db_id, " + collectionMovieKeySQL + " AS movie_key")
+		manual, auto := movieCollectionGroups(db, visible, scope.admin)
+		var count int64
+		err := db.Table("(? UNION ALL ?) AS collections", manual.Select("1"), auto.Select("1")).Count(&count).Error
+		return int(count), err
+	})
 }
 
 func (e *EmbyService) collectionsFolder(ctx context.Context, userID string) (map[string]any, error) {
-	rows, err := e.collectionSummaries(ctx, ItemsParams{UserID: userID})
+	count, err := e.collectionCount(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"Id": EmbyCollectionsFolderID, "Name": "合集", "Type": "CollectionFolder", "CollectionType": "boxsets", "IsFolder": true, "ServerId": embyServerID, "ChildCount": len(rows)}, nil
+	return map[string]any{"Id": EmbyCollectionsFolderID, "Name": "合集", "Type": "CollectionFolder", "CollectionType": "boxsets", "IsFolder": true, "ServerId": embyServerID, "ChildCount": count}, nil
 }
 
 func (e *EmbyService) collectionList(ctx context.Context, p ItemsParams) (map[string]any, error) {

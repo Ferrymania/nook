@@ -328,6 +328,7 @@ func updateUserLibrariesHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		svc.Emby.InvalidateUserVisibility(c.Request.Context(), userID)
 
 		updated, err := svc.Repo.User.FindByID(c.Request.Context(), userID)
 		if err != nil || updated == nil {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestEmbyCollectionBackfillStoresOneRelationshipPerMovie(t *testing.T) {
-	e := newTestEmbyService(t)
+	e := newTestEmbyService(t).SetRuntimeCache(NewRuntimeCacheService(nil))
 	lib := model.Library{Name: "Films", Path: "/films", Type: "movie"}
 	if err := e.repo.DB.Create(&lib).Error; err != nil {
 		t.Fatal(err)
@@ -38,9 +38,15 @@ func TestEmbyCollectionBackfillStoresOneRelationshipPerMovie(t *testing.T) {
 	}))
 	defer server.Close()
 	e.tmdb = NewTMDbProvider(&config.Config{Secrets: config.SecretsConfig{TMDbAPIKey: "test-key", TMDbAPIProxy: server.URL}}, e.log, nil)
+	if count, err := e.collectionCount(t.Context(), ""); err != nil || count != 0 {
+		t.Fatalf("before indexing: count=%d err=%v", count, err)
+	}
 	n, err := e.indexMovieCollectionPage(t.Context(), "test-key", nil)
 	if err != nil || n != 3 || calls.Load() != 3 {
 		t.Fatalf("first batch: n=%d calls=%d err=%v", n, calls.Load(), err)
+	}
+	if count, err := e.collectionCount(t.Context(), ""); err != nil || count != 1 {
+		t.Fatalf("after indexing: count=%d err=%v", count, err)
 	}
 	n, err = e.indexMovieCollectionPage(t.Context(), "test-key", nil)
 	if err != nil || n != 0 || calls.Load() != 3 {

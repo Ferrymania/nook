@@ -29,6 +29,8 @@ func (s *ScraperService) fetchAndSaveTMDbExtendedMetadata(ctx context.Context, m
 	if mediaType == "movie" {
 		if err := saveTMDbMovieCollection(ctx, s.repo.DB, s.tmdb, tmdbID, details.MovieCollection, checkedAt); err != nil {
 			s.log.Warn("save TMDb movie collection failed", zap.Int("tmdb_id", tmdbID), zap.Error(err))
+		} else {
+			s.cache.DeletePrefix(ctx, embyCollectionCountPrefix)
 		}
 	}
 	if m, err := s.repo.Media.FindByID(ctx, mediaID); err == nil && m != nil {

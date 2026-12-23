@@ -3,8 +3,58 @@ package service
 import (
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/Ferrymania/nook/internal/model"
 )
+
+func TestEmbyVirtualSeriesArtworkReadsOnlySeriesOnCacheMiss(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestEmbyService(t)
+	ctx := t.Context()
+	episode := model.Media{
+		LibraryID: "shows", Title: "Show", ScrapeStatus: "matched",
+		Path: "/shows/Show/S01E01.mkv", SeasonNum: 1, EpisodeNum: 1, PosterURL: "/episode.jpg",
+	}
+	if err := svc.repo.DB.Create(&episode).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := svc.seriesIDForMedia(ctx, &episode)
+	series := model.Series{
+		Base: model.Base{ID: seriesMetadataStorageID(id)}, LibraryID: episode.LibraryID,
+		Title: episode.Title, PosterURL: "/poster.jpg", BackdropURL: "/backdrop.jpg",
+	}
+	if err := svc.repo.DB.Create(&series).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var tables []string
+	if err := svc.repo.DB.Callback().Query().After("gorm:query").Register("test:artwork", func(tx *gorm.DB) {
+		tables = append(tables, tx.Statement.Table)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ kind, want string }{
+		{"Primary", series.PosterURL}, {"Backdrop", series.BackdropURL}, {"Art", series.BackdropURL},
+	} {
+		if got, err := svc.ImageURL(ctx, id, tc.kind); err != nil || got != tc.want {
+			t.Fatalf("%s = %q, %v, want %q", tc.kind, got, err, tc.want)
+		}
+	}
+	if len(tables) != 1 || tables[0] != "series" {
+		t.Fatalf("artwork queries = %v, want a single series lookup", tables)
+	}
+
+	restricted := WithContentRatingPolicy(ctx, model.ContentRatingPolicy{HideUnrated: true})
+	if got, err := svc.ImageURL(restricted, id, "Primary"); err != nil || got != "" {
+		t.Fatalf("unrated series returned cached artwork %q, %v", got, err)
+	}
+	svc.invalidateSeriesMetadata()
+	if got, err := svc.ImageURL(restricted, id, "Primary"); err != nil || got != "" {
+		t.Fatalf("unrated series returned stored artwork %q, %v", got, err)
+	}
+}
 
 func TestImageURLFallsBackToLibraryCoverURL(t *testing.T) {
 	t.Parallel()
