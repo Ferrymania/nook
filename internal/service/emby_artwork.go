@@ -27,12 +27,6 @@ func (e *EmbyService) ImageURL(ctx context.Context, id, imageType string) (strin
 		return e.collectionArtwork(ctx, id, imageType)
 	}
 	if strings.HasPrefix(id, embyVirtualSeasonPrefix) || strings.HasPrefix(id, embyVirtualSeriesPrefix) {
-		if raw, ok := e.cachedArtworkURL(id, imageType); ok {
-			return raw, nil
-		}
-		// Latest JSON can outlive (or be served after) the in-memory artwork
-		// map. Rebuild from the library instead of handing the client a 1x1
-		// placeholder that it then caches as a successful image.
 		return e.resolveVirtualArtwork(ctx, id, imageType, pick)
 	}
 	m, err := e.repo.Media.FindByID(ctx, id)
@@ -63,12 +57,34 @@ func (e *EmbyService) ImageURL(ctx context.Context, id, imageType string) (strin
 }
 
 func (e *EmbyService) resolveVirtualArtwork(ctx context.Context, id, imageType string, pick func(primary, backdrop string) string) (string, error) {
-	if strings.HasPrefix(id, embyVirtualSeasonPrefix) {
+	isSeason := strings.HasPrefix(id, embyVirtualSeasonPrefix)
+	// 有分级限制时仍需通过分集判断整剧是否可见，不能直接复用其他请求的剧集海报。
+	restricted := !isSeason && contentRatingPolicyFromContext(ctx).Restricted()
+	if !restricted {
+		if raw, ok := e.cachedArtworkURL(id, imageType); ok {
+			return raw, nil
+		}
+	}
+	if isSeason {
 		season, ok, err := e.findSeasonGroup(ctx, id, "")
 		if err != nil || !ok {
 			return "", err
 		}
 		return pick(season.Series.PosterURL, season.Series.BackdropURL), nil
+	}
+	// 首页可能先请求海报再拉取列表。按整剧主键取图，避免每张海报都读取并分组全库分集。
+	if !restricted {
+		var art model.Series
+		if err := e.repo.DB.WithContext(ctx).Select("poster_url", "backdrop_url").
+			Where("id = ?", seriesMetadataStorageID(id)).Limit(1).Find(&art).Error; err != nil {
+			return "", err
+		}
+		if raw := pick(art.PosterURL, art.BackdropURL); raw != "" {
+			e.rememberArtworkRefs(map[string]embyArtworkRef{
+				id: {Primary: art.PosterURL, Backdrop: art.BackdropURL},
+			})
+			return raw, nil
+		}
 	}
 	series, ok, err := e.findSeriesGroup(ctx, id, "")
 	if err != nil || !ok {
