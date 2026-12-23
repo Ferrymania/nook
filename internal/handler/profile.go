@@ -80,6 +80,7 @@ func adminUpdateRoleHandler(svc *service.Container) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		svc.Emby.InvalidateUserVisibility(c.Request.Context(), c.Param("id"))
 		c.JSON(http.StatusOK, u)
 	}
 }

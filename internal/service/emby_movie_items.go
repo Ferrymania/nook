@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
@@ -77,11 +78,8 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		if epQ == nil {
 			return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
 		}
-		episodicClause := clause
-		if ids := e.episodicLibraryIDs(ctx); len(ids) > 0 {
-			episodicClause += " OR library_id IN ?"
-			args = append(args, ids)
-		}
+		episodicClause := clause + " OR media.library_id IN (?)"
+		args = append(args, e.episodicLibraryIDs(ctx))
 		epQ = epQ.Where("(season_num > 0 OR episode_num > 0) AND ("+episodicClause+")", args...).
 			Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit)
 		if err := epQ.Find(&episodicRows).Error; err != nil {
@@ -273,41 +271,34 @@ func embyLibraryTypeIsEpisodic(typ string) bool {
 }
 
 func (e *EmbyService) filterMovieItems(ctx context.Context, q *gorm.DB) *gorm.DB {
-	episodicIDs := e.episodicLibraryIDs(ctx)
-	if len(episodicIDs) == 0 {
-		return filterLikelyEpisodicPathsFromMovieQuery(q)
-	}
-	q = q.Where("(media.season_num = 0 AND media.episode_num = 0) OR media.library_id NOT IN ?", episodicIDs)
-	return filterLikelyEpisodicPathsFromMovieQuery(q)
+	return q.Where(embyMoviePredicate(e.episodicLibraryIDs(ctx)))
 }
 
 func (e *EmbyService) filterEpisodeItems(ctx context.Context, q *gorm.DB) *gorm.DB {
-	episodicIDs := e.episodicLibraryIDs(ctx)
-	if len(episodicIDs) == 0 {
-		return q.Where("1 = 0")
-	}
-	return q.Where("media.library_id IN ? AND (media.season_num > 0 OR media.episode_num > 0)", episodicIDs)
+	return q.Where(embyEpisodePredicate(e.episodicLibraryIDs(ctx)))
 }
 
-func (e *EmbyService) episodicLibraryIDs(ctx context.Context) []string {
-	if e == nil || e.repo == nil || e.repo.DB == nil {
-		return nil
+// Share the same predicates between item lists and aggregate FILTER clauses.
+func embyMoviePredicate(episodicIDs *gorm.DB) clause.Expr {
+	paths, args := embyLikelyEpisodicPathSQL()
+	excludeEpisodes := gorm.Expr("NOT ((media.season_num > 0 OR media.episode_num > 0) AND ("+paths+"))", args...)
+	if episodicIDs == nil {
+		return excludeEpisodes
 	}
-	var ids []string
-	if err := e.repo.DB.WithContext(ctx).Model(&model.Library{}).
-		Where("LOWER(type) IN ?", []string{"tv", "anime", "variety"}).
-		Pluck("id", &ids).Error; err != nil {
-		return nil
-	}
-	return ids
+	return gorm.Expr("((media.season_num = 0 AND media.episode_num = 0) OR media.library_id NOT IN (?)) AND ?", episodicIDs, excludeEpisodes)
+}
+
+func embyEpisodePredicate(episodicIDs *gorm.DB) clause.Expr {
+	return gorm.Expr("media.library_id IN (?) AND (media.season_num > 0 OR media.episode_num > 0)", episodicIDs)
+}
+
+func (e *EmbyService) episodicLibraryIDs(ctx context.Context) *gorm.DB {
+	return e.repo.DB.WithContext(ctx).Model(&model.Library{}).Select("id").
+		Where("LOWER(type) IN ?", []string{"tv", "anime", "variety"})
 }
 
 func filterLikelyEpisodicPathsFromMovieQuery(q *gorm.DB) *gorm.DB {
-	clause, args := embyLikelyEpisodicPathSQL()
-	if clause == "" {
-		return q
-	}
-	return q.Where("NOT ((media.season_num > 0 OR media.episode_num > 0) AND ("+clause+"))", args...)
+	return q.Where(embyMoviePredicate(nil))
 }
 
 // embyEpisodicPathExpr normalizes path separators before matching episode folders.

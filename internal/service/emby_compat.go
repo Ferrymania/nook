@@ -56,8 +56,10 @@ type EmbyService struct {
 	virtualSeasons map[string]embySeasonCacheEntry
 	virtualArtwork map[string]embyArtworkCacheEntry
 
-	visibilityMu    sync.RWMutex
-	visibilityCache map[string]embyVisibilityCacheEntry
+	visibilityMu       sync.RWMutex
+	visibilityCache    map[string]embyVisibilityCacheEntry
+	visibilityFlight   singleflight.Group
+	visibilityRevision uint64
 
 	libraryCoverMu    sync.Mutex
 	libraryCoverCache map[string]embyArtworkCacheEntry
@@ -72,6 +74,7 @@ type EmbyService struct {
 	// library in parallel.
 	latestFlight  singleflight.Group
 	latestRefresh sync.Map
+	countsFlight  singleflight.Group
 
 	tmdb          *TMDbProvider
 	personImageMu sync.RWMutex
@@ -187,6 +190,7 @@ var (
 
 type embyVisibilityCacheEntry struct {
 	visibility MediaVisibility
+	admin      bool
 	expiresAt  time.Time
 }
 

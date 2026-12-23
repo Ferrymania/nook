@@ -41,6 +41,7 @@ func (e *EmbyService) createCollection(ctx context.Context, userID, name string,
 	if err != nil {
 		return nil, err
 	}
+	e.cache.DeletePrefix(ctx, embyCollectionCountPrefix)
 	return map[string]any{"Id": embyManualCollectionPrefix + collection.ID, "Name": collection.Name}, nil
 }
 
@@ -113,11 +114,15 @@ func (e *EmbyService) withManualCollection(ctx context.Context, userID, id strin
 	if !ok || native == "" || len(native) > 36 {
 		return gorm.ErrRecordNotFound
 	}
-	return e.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := e.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var collection model.MovieCollection
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", native).First(&collection).Error; err != nil {
 			return err
 		}
 		return fn(tx, &collection)
 	})
+	if err == nil {
+		e.cache.DeletePrefix(ctx, embyCollectionCountPrefix)
+	}
+	return err
 }

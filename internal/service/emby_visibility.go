@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,7 +13,10 @@ import (
 )
 
 func (e *EmbyService) applyUserMediaVisibility(ctx context.Context, q *gorm.DB, userID string) *gorm.DB {
-	visibility := e.mediaVisibility(ctx, userID)
+	return e.mediaVisibility(ctx, userID).applyToMedia(q)
+}
+
+func (visibility MediaVisibility) applyToMedia(q *gorm.DB) *gorm.DB {
 	if len(visibility.AllowedLibraryIDs) > 0 {
 		q = q.Where("library_id IN ?", visibility.AllowedLibraryIDs)
 	}
@@ -34,36 +38,69 @@ func (e *EmbyService) filterMediaRowsForUser(ctx context.Context, rows []model.M
 }
 
 func (e *EmbyService) mediaVisibility(ctx context.Context, userID string) MediaVisibility {
+	entry, err := e.userVisibility(ctx, userID)
+	if err != nil {
+		// An empty library allow-list would grant access to every library.
+		return MediaVisibility{AllowedLibraryIDs: []string{"__no_access__"}}
+	}
+	return entry.visibility
+}
+
+// Coalesce the account lookup, then apply any request-specific rating override
+// separately. Only the account defaults belong in the shared cache.
+func (e *EmbyService) userVisibility(ctx context.Context, userID string) (embyVisibilityCacheEntry, error) {
 	if e == nil {
-		return MediaVisibility{}
+		return embyVisibilityCacheEntry{}, nil
 	}
 	key := strings.TrimSpace(userID)
-	now := time.Now()
 	e.visibilityMu.RLock()
-	entry, ok := e.visibilityCache[key]
+	entry := e.visibilityCache[key]
+	revision := e.visibilityRevision
 	e.visibilityMu.RUnlock()
-	if ok && now.Before(entry.expiresAt) {
-		return requestContentRatingVisibility(ctx, cloneMediaVisibility(entry.visibility))
+	if !time.Now().Before(entry.expiresAt) {
+		result, err, _ := e.visibilityFlight.Do(strconv.FormatUint(revision, 10)+":"+key, func() (any, error) {
+			return e.loadUserVisibility(ctx, key, revision)
+		})
+		if err != nil {
+			return embyVisibilityCacheEntry{}, err
+		}
+		entry = result.(embyVisibilityCacheEntry)
 	}
+	entry.visibility = requestContentRatingVisibility(ctx, cloneMediaVisibility(entry.visibility))
+	return entry, nil
+}
 
-	visibility := UserDefaultMediaVisibility(ctx, e.repo, userID)
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, e.repo, visibility)
-	visibility = cloneMediaVisibility(visibility)
-
+func (e *EmbyService) loadUserVisibility(ctx context.Context, key string, revision uint64) (embyVisibilityCacheEntry, error) {
+	e.visibilityMu.RLock()
+	cached := e.visibilityCache[key]
+	e.visibilityMu.RUnlock()
+	if time.Now().Before(cached.expiresAt) {
+		return cached, nil
+	}
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var user *model.User
+	if key != "" && e.repo != nil && e.repo.User != nil {
+		var err error
+		user, err = e.repo.User.FindByID(loadCtx, key)
+		if err != nil {
+			return embyVisibilityCacheEntry{}, err
+		}
+	}
+	cached = embyVisibilityCacheEntry{
+		visibility: ExpandMediaVisibilityForMergedCloudLibraries(loadCtx, e.repo, defaultMediaVisibility(user)),
+		admin:      user != nil && user.Role == "admin",
+		expiresAt:  time.Now().Add(embyVisibilityCacheTTL),
+	}
 	e.visibilityMu.Lock()
-	if e.visibilityCache == nil {
-		e.visibilityCache = make(map[string]embyVisibilityCacheEntry)
+	defer e.visibilityMu.Unlock()
+	if revision == e.visibilityRevision {
+		if e.visibilityCache == nil || len(e.visibilityCache) > 1000 {
+			e.visibilityCache = make(map[string]embyVisibilityCacheEntry)
+		}
+		e.visibilityCache[key] = cached
 	}
-	if len(e.visibilityCache) > 1000 {
-		e.visibilityCache = make(map[string]embyVisibilityCacheEntry)
-	}
-	e.visibilityCache[key] = embyVisibilityCacheEntry{
-		visibility: cloneMediaVisibility(visibility),
-		expiresAt:  now.Add(embyVisibilityCacheTTL),
-	}
-	e.visibilityMu.Unlock()
-
-	return requestContentRatingVisibility(ctx, visibility)
+	return cached, nil
 }
 
 func (e *EmbyService) mergedLibraryIDs(ctx context.Context, libraryID string) []string {

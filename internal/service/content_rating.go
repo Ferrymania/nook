@@ -121,6 +121,7 @@ func (e *EmbyService) InvalidateUserVisibility(ctx context.Context, userID strin
 	}
 	e.visibilityMu.Lock()
 	delete(e.visibilityCache, strings.TrimSpace(userID))
+	e.visibilityRevision++
 	e.visibilityMu.Unlock()
 	e.invalidateSeriesMetadata()
 	if e.cache != nil {

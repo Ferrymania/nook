@@ -2,92 +2,131 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Ferrymania/nook/internal/model"
-	"gorm.io/gorm"
 )
 
+const (
+	embyMediaCountPrefix      = "media:emby:counts:items:"
+	embyCollectionCountPrefix = "media:emby:counts:collections:"
+)
+
+// Counts and Views share only the collection count. Keep the more expensive
+// series count warm when someone edits a collection.
+func cachedEmbyCount[T any](ctx context.Context, e *EmbyService, prefix, userID string, load func(context.Context, embyVisibilityCacheEntry) (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	generation := e.cache.prefixGeneration(prefix)
+	scope, err := e.userVisibility(ctx, userID)
+	if err != nil {
+		return zero, err
+	}
+	v := scope.visibility
+	key := fmt.Sprintf("%s%d:%q:%t:%d:%t:%q", prefix, generation, userID, scope.admin, v.MaxContentRatingLevel, v.HideUnrated, v.AllowedLibraryIDs)
+	if value, ok := e.cache.GetObject(key); ok {
+		return value.(T), nil
+	}
+
+	result := e.countsFlight.DoChan(key, func() (any, error) {
+		if value, ok := e.cache.GetObject(key); ok {
+			return value, nil
+		}
+		// A disconnected first caller must not cancel the other waiters.
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+		defer cancel()
+		value, err := load(loadCtx, scope)
+		if err == nil && generation == e.cache.prefixGeneration(prefix) {
+			e.cache.SetObject(key, value, time.Duration(e.mediaCacheTTLSeconds())*time.Second)
+		}
+		return value, err
+	})
+	select {
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return zero, r.Err
+		}
+		return r.Val.(T), nil
+	}
+}
+
 func (e *EmbyService) ItemCounts(ctx context.Context, userID string) (map[string]any, error) {
-	collections, err := e.collectionSummaries(ctx, ItemsParams{UserID: userID})
+	collections, err := e.collectionCount(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	cacheKey := e.embyItemsCacheKey(ctx, "counts-v1", ItemsParams{UserID: userID})
-	var cached embyCountsCacheValue
-	if e.cache != nil && e.cache.GetJSON(ctx, cacheKey, &cached) {
-		return map[string]any{
-			"MovieCount":   cached.MovieCount,
-			"BoxSetCount":  len(collections),
-			"SeriesCount":  int(cached.SeriesCount),
-			"EpisodeCount": cached.EpisodeCount,
-			"ItemCount":    cached.ItemCount,
-		}, nil
-	}
-
-	base := func() *gorm.DB {
-		q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("deleted_at IS NULL")
-		return e.applyUserMediaVisibility(ctx, q, userID)
-	}
-
-	var itemCount int64
-	if err := base().Count(&itemCount).Error; err != nil {
-		return nil, err
-	}
-
-	var movieCount int64
-	if err := e.filterMovieItems(ctx, base()).Count(&movieCount).Error; err != nil {
-		return nil, err
-	}
-
-	var episodeCount int64
-	if err := e.filterEpisodeItems(ctx, base()).Count(&episodeCount).Error; err != nil {
-		return nil, err
-	}
-
-	seriesCount, err := e.countVisibleSeries(ctx, userID)
+	counts, err := cachedEmbyCount(ctx, e, embyMediaCountPrefix, userID, e.loadMediaCounts)
 	if err != nil {
 		return nil, err
-	}
-
-	if e.cache != nil {
-		e.cache.SetJSON(ctx, cacheKey, embyCountsCacheValue{
-			MovieCount:   movieCount,
-			SeriesCount:  int64(seriesCount),
-			EpisodeCount: episodeCount,
-			ItemCount:    itemCount,
-		}, time.Duration(e.mediaCacheTTLSeconds())*time.Second)
 	}
 	return map[string]any{
-		"MovieCount":   movieCount,
-		"BoxSetCount":  len(collections),
-		"SeriesCount":  seriesCount,
-		"EpisodeCount": episodeCount,
-		"ItemCount":    itemCount,
+		"MovieCount":   counts.MovieCount,
+		"BoxSetCount":  collections,
+		"SeriesCount":  int(counts.SeriesCount),
+		"EpisodeCount": counts.EpisodeCount,
+		"ItemCount":    counts.ItemCount,
 	}, nil
 }
 
-func (e *EmbyService) countVisibleSeries(ctx context.Context, userID string) (int, error) {
-	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
-		Select("id, library_id, series_id, title, original_name, path, season_num, episode_num").
-		Where("season_num > 0 OR episode_num > 0")
-	q = e.applyUserMediaVisibility(ctx, q, userID)
+func (e *EmbyService) loadMediaCounts(ctx context.Context, scope embyVisibilityCacheEntry) (embyCountsCacheValue, error) {
+	var counts embyCountsCacheValue
+	ids := e.episodicLibraryIDs(ctx)
+	q := scope.visibility.applyToMedia(e.repo.DB.WithContext(ctx).Model(&model.Media{}))
+	err := q.Select(`COUNT(*) AS item_count,
+		COUNT(*) FILTER (WHERE ?) AS movie_count,
+		COUNT(*) FILTER (WHERE ?) AS episode_count`,
+		embyMoviePredicate(ids), embyEpisodePredicate(ids)).Scan(&counts).Error
+	if err != nil || counts.ItemCount == 0 {
+		return counts, err
+	}
+	counts.SeriesCount, err = e.countVisibleSeries(ctx, scope.visibility)
+	return counts, err
+}
 
-	seen := map[string]struct{}{}
-	var rows []model.Media
-	err := q.Order("media.id asc").FindInBatches(&rows, 1000, func(tx *gorm.DB, batch int) error {
-		for i := range rows {
-			key := strings.TrimSpace(rows[i].SeriesID)
-			if key == "" {
-				key = stableEmbyID(embyVirtualSeriesPrefix, rows[i].LibraryID, e.seriesNameForMedia(ctx, &rows[i]))
-			}
-			seen[key] = struct{}{}
-		}
-		return nil
-	}).Error
+func (e *EmbyService) countVisibleSeries(ctx context.Context, visibility MediaVisibility) (int64, error) {
+	// Stream only the grouping fields. Mixed libraries may have series even
+	// when EpisodeCount is zero, so keep the existing season/episode filter.
+	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
+		Select("COALESCE(series_id, ''), COALESCE(library_id, ''), path, title, COALESCE(original_name, '')").
+		Where("season_num > 0 OR episode_num > 0")
+	rows, err := visibility.applyToMedia(q).Rows()
 	if err != nil {
 		return 0, err
 	}
-	return len(seen), nil
+	defer rows.Close()
+
+	seen := map[string]struct{}{}
+	type folder struct{ library, dir string }
+	grouped := map[folder]bool{}
+	var m model.Media
+	for rows.Next() {
+		if err := rows.Scan(&m.SeriesID, &m.LibraryID, &m.Path, &m.Title, &m.OriginalName); err != nil {
+			return 0, err
+		}
+		if id := strings.TrimSpace(m.SeriesID); id != "" {
+			seen[id] = struct{}{}
+			continue
+		}
+		// Only skip siblings when the directory determines the series.
+		// Generic folders like /tv can contain multiple unrelated titles.
+		dir, _ := filepath.Split(strings.TrimSpace(m.Path))
+		f := folder{m.LibraryID, dir}
+		if grouped[f] {
+			continue
+		}
+		if name := inferSeriesNameFromPath(m.Path); name != "" {
+			seen[stableEmbyID(embyVirtualSeriesPrefix, m.LibraryID, name)] = struct{}{}
+			grouped[f] = true
+		} else {
+			seen[e.seriesIDForMedia(ctx, &m)] = struct{}{}
+		}
+	}
+	return int64(len(seen)), rows.Err()
 }
