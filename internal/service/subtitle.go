@@ -43,8 +43,7 @@ type SubtitleService struct {
 	cfg         *config.Config
 	strmResolve func(ctx context.Context, raw string) (*StrmPlayResult, error)
 
-	// 目录发现是 Emby 条目列表的热路径（每个媒体源一次 DB 查询 + 最多 5 次
-	// os.ReadDir），而字幕文件极少变化：按 media_id 做短 TTL 缓存。
+	// 每个媒体源最多需要 5 次 os.ReadDir，按 media_id 短期缓存字幕发现结果。
 	cacheMu   sync.Mutex
 	discovery map[string]subtitleDiscoveryEntry
 }
@@ -94,14 +93,25 @@ func (s *SubtitleService) Discover(ctx context.Context, mediaID string) ([]Subti
 // DiscoverExternalOnly 只返回媒体旁边的外挂字幕文件，不含容器内嵌字幕轨。
 // Emby 字幕接口（/Videos/:id/Subtitles/...）用。
 func (s *SubtitleService) DiscoverExternalOnly(ctx context.Context, mediaID string) ([]SubtitleTrack, error) {
+	return s.discoverExternalOnly(ctx, mediaID, nil)
+}
+
+func (s *SubtitleService) discoverExternalOnly(ctx context.Context, mediaID string, m *model.Media) ([]SubtitleTrack, error) {
 	cacheKey := "external:" + mediaID
 	if tracks, ok := s.cachedDiscovery(cacheKey); ok {
 		return tracks, nil
 	}
-	tracks, err := s.discoverExternalUncached(ctx, mediaID)
-	if err != nil {
-		return nil, err
+	if m == nil {
+		var err error
+		m, err = s.repo.Media.FindByID(ctx, mediaID)
+		if err != nil {
+			return nil, err
+		}
+		if m == nil {
+			return nil, errors.New("media not found")
+		}
 	}
+	tracks := discoverExternalSubtitleTracks(m)
 	s.rememberDiscovery(cacheKey, tracks)
 	return tracks, nil
 }
@@ -169,17 +179,6 @@ func (s *SubtitleService) discoverUncached(ctx context.Context, mediaID string) 
 		tracks = append(tracks, embedded...)
 	}
 	return tracks, nil
-}
-
-func (s *SubtitleService) discoverExternalUncached(ctx context.Context, mediaID string) ([]SubtitleTrack, error) {
-	m, err := s.repo.Media.FindByID(ctx, mediaID)
-	if err != nil {
-		return nil, err
-	}
-	if m == nil {
-		return nil, errors.New("media not found")
-	}
-	return discoverExternalSubtitleTracks(m), nil
 }
 
 func discoverExternalSubtitleTracks(m *model.Media) []SubtitleTrack {

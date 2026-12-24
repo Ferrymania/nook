@@ -204,6 +204,7 @@ func (e *EmbyService) payloadsForDistinctMedia(ctx context.Context, rows []model
 	// 请求级缓存：库类型与 series 标题整页只查一次，消除逐条目 N+1。
 	ctx = e.withPayloadCache(ctx)
 	e.prefetchPayloadCache(ctx, rows)
+	ctx = e.withListSources(ctx, rows, userID)
 	userFavs := map[string]bool{}
 	if userID != "" && len(rows) > 0 {
 		mediaIDs := make([]string, 0, len(rows))

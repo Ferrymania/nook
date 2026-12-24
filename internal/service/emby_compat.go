@@ -232,7 +232,7 @@ func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any,
 }
 
 func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any, error) {
-	ctx = WithPlaybackPolicyCache(ctx)
+	ctx = e.withPayloadCache(ctx)
 	if IsEmbyMovieCollection(p.ParentID) {
 		return e.collectionMembers(ctx, p)
 	}

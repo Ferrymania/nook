@@ -12,8 +12,13 @@ import (
 
 // Read saved probe data only; serving an Emby response must not start a probe.
 func (e *EmbyService) cachedMediaProbe(ctx context.Context, m *model.Media) *mediaProbePayload {
-	if e == nil {
+	if e == nil || m == nil {
 		return nil
+	}
+	if page := listSourcesFromContext(ctx); page != nil {
+		if row, loaded := page.probes[m.ID]; loaded {
+			return decodeMediaProbe(m, row)
+		}
 	}
 	return cachedMediaProbe(ctx, e.repo, m)
 }
@@ -23,7 +28,14 @@ func cachedMediaProbe(ctx context.Context, repo *repository.Container, m *model.
 		return nil
 	}
 	row, err := repo.MediaProbe.Get(ctx, m.ID)
-	if err != nil || row == nil || row.Payload == "" {
+	if err != nil {
+		return nil
+	}
+	return decodeMediaProbe(m, row)
+}
+
+func decodeMediaProbe(m *model.Media, row *model.MediaProbe) *mediaProbePayload {
+	if row == nil || row.Payload == "" {
 		return nil
 	}
 	if row.Signature != "" && row.Signature != mediaProbeSignature(m) {

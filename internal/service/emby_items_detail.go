@@ -224,6 +224,7 @@ func (e *EmbyService) cachedLatestItemsWithStale(ctx context.Context, cacheKey s
 }
 
 func (e *EmbyService) loadLatestItems(ctx context.Context, userID, parentID string, limit int) (embyLatestCacheValue, error) {
+	ctx = e.withPayloadCache(ctx)
 	ctx = WithContentRatingPolicy(ctx, e.mediaVisibility(ctx, userID).ContentRatingPolicy)
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("deleted_at IS NULL")
 	q = e.applyUserMediaVisibility(ctx, q, userID)
