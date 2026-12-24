@@ -73,9 +73,10 @@ func (e *EmbyService) ListUsers(ctx context.Context) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	policy := PlaybackPolicyFor(ctx, e.cfg, e.repo)
 	out := make([]map[string]any, 0, len(users))
 	for _, u := range users {
-		out = append(out, e.userPayload(&u))
+		out = append(out, e.userPayload(&u, policy))
 	}
 	return out, nil
 }
@@ -86,10 +87,10 @@ func (e *EmbyService) FindUser(ctx context.Context, id string) (map[string]any, 
 	if err != nil || u == nil {
 		return nil, err
 	}
-	return e.userPayload(u), nil
+	return e.userPayload(u, PlaybackPolicyFor(ctx, e.cfg, e.repo)), nil
 }
 
-func (e *EmbyService) userPayload(u *model.User) map[string]any {
+func (e *EmbyService) userPayload(u *model.User, policy PlaybackPolicy) map[string]any {
 	canDownload := u.Role == "admin"
 	settings := u.DecodePlaybackSettings()
 	payload := map[string]any{
@@ -134,9 +135,9 @@ func (e *EmbyService) userPayload(u *model.User) map[string]any {
 			"EnableUserPreferenceAccess":       true,
 			"EnableRemoteAccess":               true,
 			"EnableMediaPlayback":              true,
-			"EnableAudioPlaybackTranscoding":   true,
-			"EnableVideoPlaybackTranscoding":   true,
-			"EnablePlaybackRemuxing":           true,
+			"EnableAudioPlaybackTranscoding":   !policy.DirectOnly,
+			"EnableVideoPlaybackTranscoding":   !policy.DirectOnly,
+			"EnablePlaybackRemuxing":           !policy.DirectOnly,
 			"EnableLiveTvAccess":               false,
 			"EnableLiveTvManagement":           false,
 			"EnableContentDeletion":            false,

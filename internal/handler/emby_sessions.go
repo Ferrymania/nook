@@ -18,7 +18,8 @@ func embySessionsHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		out := make([]gin.H, 0)
-		for _, sess := range svc.Sessions.List(c.Request.Context()) {
+		ctx := service.WithPlaybackPolicyCache(c.Request.Context())
+		for _, sess := range svc.Sessions.List(ctx) {
 			last := sess.LastActivityAt
 			itemID := sess.ItemID
 			playState := gin.H{
@@ -43,7 +44,7 @@ func embySessionsHandler(svc *service.Container) gin.HandlerFunc {
 			if itemID != "" && sess.IsPlaying {
 				nowPlaying := gin.H{"Id": itemID}
 				if svc.Emby != nil {
-					if item, _ := svc.Emby.Item(c.Request.Context(), itemID, sess.UserID); item != nil {
+					if item, _ := svc.Emby.Item(ctx, itemID, sess.UserID); item != nil {
 						for _, key := range []string{"Name", "Type", "RunTimeTicks", "PrimaryImageItemId", "ImageTags", "SeriesName", "SeasonName", "IndexNumber", "ParentIndexNumber"} {
 							if val, ok := item[key]; ok && val != nil {
 								nowPlaying[key] = val

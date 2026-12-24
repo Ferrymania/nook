@@ -23,6 +23,19 @@ func (r *SettingRepository) Get(ctx context.Context, key string) (string, error)
 	return value, err
 }
 
+// GetMany reads a related group of settings from the same database snapshot.
+func (r *SettingRepository) GetMany(ctx context.Context, keys ...string) (map[string]string, error) {
+	var rows []model.Setting
+	if err := r.db.WithContext(ctx).Select("key", "value").Where("key IN ?", keys).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(rows))
+	for _, row := range rows {
+		values[row.Key] = row.Value
+	}
+	return values, nil
+}
+
 // Set upserts a setting value.
 func (r *SettingRepository) Set(ctx context.Context, key, value string) error {
 	s := model.Setting{Key: key, Value: value, UpdatedAt: time.Now()}

@@ -780,7 +780,7 @@ func strmPlayHandler(svc *service.Container) gin.HandlerFunc {
 		case result.LocalPath != "":
 			c.Header("Accept-Ranges", "bytes")
 			c.File(result.LocalPath)
-		case result.Link != nil && (result.Proxy || service.RemotePlaybackProxyEnabled(c.Request.Context(), svc.Repo)):
+		case result.Link != nil && (result.Proxy || service.PlaybackPolicyFor(c.Request.Context(), svc.Cfg, svc.Repo).ProxyRemote):
 			if err := svc.Strm.ProxyDirect(c.Request.Context(), c.Writer, c.Request, result.Link); err != nil {
 				writeProxyError(c, err)
 			}

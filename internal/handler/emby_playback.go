@@ -316,6 +316,7 @@ func embyAppendAPIKey(raw, token string) string {
 // 与 /api/stream/{id} 共用文件播放逻辑。
 func embyVideoStreamHandler(svc *service.Container, cloudMode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Request = c.Request.WithContext(service.WithPlaybackPolicyCache(c.Request.Context()))
 		uid := embyUserID(c)
 		item, err := svc.Emby.Item(c.Request.Context(), c.Param("id"), uid)
 		if err != nil {
@@ -393,11 +394,8 @@ func embyShouldRedirectVideoStreamToSTRM(c *gin.Context, svc *service.Container,
 	if c == nil || svc == nil || svc.Repo == nil || svc.Repo.Media == nil || cloudMode != service.CloudPlaybackModeRedirectProxy {
 		return false
 	}
-	if service.RemotePlaybackProxyEnabled(c.Request.Context(), svc.Repo) {
-		return false
-	}
-	settings := service.CloudPlaybackSettings(c.Request.Context(), svc.Repo)
-	if settings.PreferredMode != service.CloudPlaybackModeSTRM || !settings.STRMEnabled {
+	policy := service.PlaybackPolicyFor(c.Request.Context(), svc.Cfg, svc.Repo)
+	if policy.ProxyRemote || policy.Cloud.PreferredMode != service.CloudPlaybackModeSTRM {
 		return false
 	}
 	m, err := svc.Repo.Media.FindByID(c.Request.Context(), mediaID)

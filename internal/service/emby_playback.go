@@ -28,7 +28,7 @@ func (e *EmbyService) PlaybackInfo(ctx context.Context, mediaID, userID string) 
 		}
 	}
 	return map[string]any{
-		"MediaSources":  e.mediaSourcesForItem(ctx, m, false, e.directPlayOnly(ctx)),
+		"MediaSources":  e.mediaSourcesForItem(ctx, m, false),
 		"PlaySessionId": fmt.Sprintf("%s-%d", m.ID, time.Now().UnixMilli()),
 	}, nil
 }
@@ -122,19 +122,6 @@ func parseCloudMediaPlaybackURL(raw string) (string, string, bool) {
 	return typ, ref, typ != "" && ref != ""
 }
 
-// directPlayOnly reports whether the admin enabled「客户端直连解码」mode.
-// In that mode the host never transcodes; clients must direct-play.
-func (e *EmbyService) directPlayOnly(ctx context.Context) bool {
-	if e.repo == nil || e.repo.Setting == nil {
-		return false
-	}
-	v, err := e.repo.Setting.Get(ctx, PlaybackDirectOnlySettingKey)
-	if err != nil {
-		return false
-	}
-	return parseBoolSetting(v, false)
-}
-
 func (e *EmbyService) playableMedia(ctx context.Context, id, userID string) (*model.Media, error) {
 	if season, ok, err := e.findSeasonGroup(ctx, id, userID); err != nil {
 		return nil, err
@@ -161,17 +148,12 @@ func (e *EmbyService) playableMedia(ctx context.Context, id, userID string) (*mo
 // asEmbedded=true：嵌在 /Items 列表里，不包含完整 stream URL（避免暴露
 // 直链给搜索接口）。/PlaybackInfo 走 false 路径，URL 指向 Emby 兼容
 // /Videos/{id}/stream（客户端会继续携带 X-Emby-Token 或 append api_key）。
-func (e *EmbyService) mediaSource(ctx context.Context, m *model.Media, asEmbedded, directOnly bool) map[string]any {
+func (e *EmbyService) mediaSource(ctx context.Context, m *model.Media, asEmbedded bool, policy PlaybackPolicy) map[string]any {
 	container := embyMediaContainer(m)
 	isCloud := strings.TrimSpace(m.STRMURL) != ""
-	playURL := e.embyMediaPlayURL(ctx, m, container, isCloud)
-	if isCloud {
-		// Cloud/WebDAV media is already a direct/proxy stream. Advertising HLS
-		// transcoding makes some Emby clients pick /master.m3u8, forcing this
-		// lightweight server to pull remote bytes through ffmpeg and often
-		// surfacing as "network/playback failed". Keep cloud media direct-only.
-		directOnly = true
-	}
+	playURL := embyMediaPlayURL(m, container, isCloud, policy)
+	// Emby clients always use the original stream for cloud media.
+	directOnly := policy.DirectOnly || isCloud
 	src := e.baseMediaSource(ctx, m, container, isCloud, playURL, directOnly)
 	if !asEmbedded && playURL != "" {
 		src["DirectStreamUrl"] = playURL
@@ -283,11 +265,11 @@ func embyMediaContainer(m *model.Media) string {
 	return container
 }
 
-func (e *EmbyService) embyMediaPlayURL(ctx context.Context, m *model.Media, container string, isCloud bool) string {
-	if !isCloud || RemotePlaybackProxyEnabled(ctx, e.repo) {
+func embyMediaPlayURL(m *model.Media, container string, isCloud bool, policy PlaybackPolicy) string {
+	if !isCloud || policy.ProxyRemote {
 		return embyDirectStreamURL(m.ID, container)
 	}
-	switch CloudPlaybackMode(ctx, e.repo) {
+	switch policy.Cloud.PreferredMode {
 	case CloudPlaybackModeSTRM:
 		return embySTRMStreamURL(m.ID)
 	case CloudPlaybackModeRedirectProxy:

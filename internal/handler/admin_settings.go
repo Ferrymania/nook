@@ -69,6 +69,10 @@ func updateSettingHandler(svc *service.Container) gin.HandlerFunc {
 			return
 		}
 		service.ApplyRuntimeSetting(svc.Cfg, req.Key, req.Value)
+		if svc.Cache != nil && service.IsPlaybackModeSetting(req.Key) {
+			// Cached Emby lists include MediaSources and their playback flags.
+			svc.Cache.DeletePrefix(c.Request.Context(), "media:emby:")
+		}
 		svc.Sessions.ApplyPlaybackLimit(req.Key, req.Value)
 		switch req.Key {
 		case service.SettingTelegramEnabled, service.SettingTelegramBotToken, service.SettingTelegramAdminChatID:
@@ -81,7 +85,7 @@ func updateSettingHandler(svc *service.Container) gin.HandlerFunc {
 		if svc.FFprobe != nil && (req.Key == "ffprobe.max_concurrent" || req.Key == "app.ffprobe_max_concurrent") {
 			svc.FFprobe.SetMaxConcurrent(svc.Cfg.App.FFprobeMaxConcurrent)
 		}
-		if req.Key == "transcode.enabled" && !svc.Cfg.Transcoder.Enabled {
+		if req.Key == "transcode.enabled" && !service.TranscoderEnabled(svc.Cfg) {
 			svc.Transcoder.StopAll()
 		}
 		if req.Key == "transcode.hw_enabled" || req.Key == "transcode.hw_accel" || req.Key == "transcoder.hardware_accel" || req.Key == "transcoder.encoder" {

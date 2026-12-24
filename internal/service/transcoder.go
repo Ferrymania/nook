@@ -117,10 +117,7 @@ const transcodeAvailabilityTTL = 20 * time.Second
 // be enabled by configuration and a usable ffmpeg must resolve. Callers use it to
 // stop advertising local HLS renditions that would only fail with a 500.
 func (t *TranscoderService) Available() bool {
-	if t == nil || t.cfg == nil {
-		return false
-	}
-	if !t.cfg.Transcoder.Enabled {
+	if t == nil || !TranscoderEnabled(t.cfg) {
 		return false
 	}
 	t.availMu.Lock()
@@ -151,7 +148,7 @@ func (t *TranscoderService) PlaylistPath(mediaID string) string {
 // EnsureJobFromSubtitleQuality is EnsureJobFromSubtitle with an explicit local
 // HLS quality profile. Empty qualityID keeps the global transcoder config.
 func (t *TranscoderService) EnsureJobFromSubtitleQuality(ctx context.Context, mediaID string, startSec float64, seekGen int64, subtitleStream int, qualityID string) (string, error) {
-	if !t.cfg.Transcoder.Enabled {
+	if !TranscoderEnabled(t.cfg) {
 		return "", ErrTranscodeDisabled
 	}
 	if startSec < 0 {

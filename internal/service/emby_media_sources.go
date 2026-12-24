@@ -11,10 +11,11 @@ import (
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
-func (e *EmbyService) mediaSourcesForItem(ctx context.Context, m *model.Media, asEmbedded, directOnly bool) []map[string]any {
+func (e *EmbyService) mediaSourcesForItem(ctx context.Context, m *model.Media, asEmbedded bool) []map[string]any {
+	policy := PlaybackPolicyFor(ctx, e.cfg, e.repo)
 	siblings := e.mediaVersionSiblings(ctx, m)
 	if len(siblings) == 0 {
-		return []map[string]any{e.mediaSource(ctx, m, asEmbedded, directOnly)}
+		return []map[string]any{e.mediaSource(ctx, m, asEmbedded, policy)}
 	}
 	sources := make([]map[string]any, 0, len(siblings))
 	for i := range siblings {
@@ -22,7 +23,7 @@ func (e *EmbyService) mediaSourcesForItem(ctx context.Context, m *model.Media, a
 		if media.ID == m.ID && media.DurationSec <= 0 {
 			media.DurationSec = m.DurationSec
 		}
-		sources = append(sources, e.mediaSource(ctx, &media, asEmbedded, directOnly))
+		sources = append(sources, e.mediaSource(ctx, &media, asEmbedded, policy))
 	}
 	return sources
 }
