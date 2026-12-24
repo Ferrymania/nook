@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Ferrymania/nook/internal/model"
-	"github.com/Ferrymania/nook/internal/repository"
 )
 
 // ServeFile streams the file backing the given media ID using
@@ -50,11 +49,15 @@ func (s *StreamService) ServeFileWithCloudMode(w http.ResponseWriter, r *http.Re
 		return ErrMediaNotFound
 	}
 	strmURL := MediaSTRMTarget(m)
-	if strmURL != "" && playableSTRMTarget(r.Context(), s.repo, strmURL, m) {
-		if !cloudPlaybackModeEnabled(r.Context(), s.repo, cloudMode) {
+	var policy PlaybackPolicy
+	if strmURL != "" {
+		policy = PlaybackPolicyFor(r.Context(), s.cfg, s.repo)
+	}
+	if strmURL != "" && playableSTRMTarget(strmURL, m, policy.Cloud.STRMEnabled) {
+		if !policy.Cloud.allows(cloudMode) {
 			return ErrCloudPlaybackDisabled
 		}
-		if RemotePlaybackProxyEnabled(r.Context(), s.repo) {
+		if policy.ProxyRemote {
 			if s.strmProxy == nil {
 				return errors.New("远程视频代理不可用，请检查 STRM 服务")
 			}
@@ -164,14 +167,14 @@ func isCloudPlaybackTarget(raw string) bool {
 	return ok
 }
 
-func playableSTRMTarget(ctx context.Context, repo *repository.Container, raw string, m *model.Media) bool {
+func playableSTRMTarget(raw string, m *model.Media, strmEnabled bool) bool {
 	if isCloudPlaybackTarget(raw) || isHTTPPlaybackTarget(raw) {
 		return true
 	}
 	if m != nil && strings.EqualFold(strings.TrimSpace(m.Container), "strm") {
 		return true
 	}
-	return STRMPlaybackEnabled(ctx, repo)
+	return strmEnabled
 }
 
 // IsStrmMediaRow 判断媒体行是否为 .strm（远程直链）媒体：STRMURL 非空、

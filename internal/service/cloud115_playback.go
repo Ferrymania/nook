@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,30 +122,33 @@ func (s *Cloud115PlaybackService) PlaybackInfo(ctx context.Context, mediaID stri
 	}
 
 	provider := MediaPlaybackProvider(m)
-	localQualities := LocalQualityOptions(m, s.localTranscodeAvailable())
+	// Only local HLS uses Nook's transcoder. Keep 115's own streams independent.
+	localHLS := !PlaybackPolicyFor(ctx, s.cfg, s.repo).DirectOnly && s.localTranscodeAvailable()
+	localQualities := LocalQualityOptions(m, localHLS)
 	localDefault := DefaultLocalHLSQualityID(m)
 	info := &PlaybackInfo{
 		MediaID:        m.ID,
 		Provider:       provider,
+		Fallback:       []string{"direct"},
 		DefaultQuality: localDefault,
 		LocalQualities: localQualities,
 		Transcode:      Cloud115TranscodeState{State: "idle"},
 	}
+	if localHLS {
+		info.Fallback = append(info.Fallback, "local_hls")
+	}
 	if provider != model.StrmProvider115 {
-		info.Fallback = []string{"direct", "local_hls"}
 		return info, nil
 	}
 
 	account, pickCode, client, err := s.resolve115Target(ctx, m)
 	if err != nil {
-		info.Fallback = []string{"direct", "local_hls"}
 		info.Transcode = Cloud115TranscodeState{State: "unavailable", Message: err.Error()}
 		return info, nil
 	}
 
 	resp, data, playErr := client.GetVideoPlayInfo(ctx, pickCode, cloud115.DefaultUA)
 	if cloud115PlayInfoFatal(resp, playErr) {
-		info.Fallback = []string{"direct", "local_hls"}
 		info.Transcode = Cloud115TranscodeState{
 			State:   "unavailable",
 			Message: cloud115PlayErrorMessage(playErr, resp),
@@ -154,7 +158,7 @@ func (s *Cloud115PlaybackService) PlaybackInfo(ctx context.Context, mediaID stri
 
 	cloudQualities := Cloud115QualityOptions(m, data)
 	info.CloudQualities = cloudQualities
-	info.Fallback = []string{"direct", "cloud_hls", "local_hls"}
+	info.Fallback = slices.Insert(info.Fallback, 1, "cloud_hls")
 	info.DefaultQuality = DefaultCloud115Quality(cloudQualities)
 
 	requested := strings.TrimSpace(strconv.Itoa(requestedDefinition))

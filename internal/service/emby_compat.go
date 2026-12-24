@@ -37,11 +37,6 @@ const (
 	embyLocalPasswordResetProviderID  = "Emby.Server.Implementations.LocalPasswordResetProvider"  // #nosec G101 -- Emby provider identifier, not a credential.
 )
 
-// PlaybackDirectOnlySettingKey 控制「客户端直连解码」模式：开启后宿主机
-// 不再提供转码，所有播放交给第三方客户端本地解码（direct play / 302 直链），
-// 以释放宿主机 CPU 资源。
-const PlaybackDirectOnlySettingKey = "playback.direct_only"
-
 // EmbyService produces Emby-shaped JSON.
 type EmbyService struct {
 	cfg      *config.Config
@@ -237,6 +232,7 @@ func (e *EmbyService) Items(ctx context.Context, p ItemsParams) (map[string]any,
 }
 
 func (e *EmbyService) items(ctx context.Context, p ItemsParams) (map[string]any, error) {
+	ctx = WithPlaybackPolicyCache(ctx)
 	if IsEmbyMovieCollection(p.ParentID) {
 		return e.collectionMembers(ctx, p)
 	}

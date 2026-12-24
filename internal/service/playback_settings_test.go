@@ -58,7 +58,7 @@ func TestEmbyUserConfigurationUsesAccountPlaybackSettings(t *testing.T) {
 	t.Parallel()
 
 	user := &model.User{PlaybackSettings: `{"preferred_audio_lang":"ja","preferred_subtitle_lang":"zh-CN","autoplay_next":false}`}
-	configuration := (&EmbyService{}).userPayload(user)["Configuration"].(map[string]any)
+	configuration := (&EmbyService{}).userPayload(user, PlaybackPolicy{})["Configuration"].(map[string]any)
 	if configuration["EnableNextEpisodeAutoPlay"] != false || configuration["AudioLanguagePreference"] != "ja" || configuration["SubtitleLanguagePreference"] != "zh-CN" {
 		t.Fatalf("preferences were not forwarded: %+v", configuration)
 	}

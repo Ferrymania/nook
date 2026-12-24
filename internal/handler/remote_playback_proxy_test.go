@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -20,6 +21,40 @@ import (
 	"github.com/Ferrymania/nook/internal/service"
 	"github.com/Ferrymania/nook/internal/testutil"
 )
+
+func TestPlaybackPolicyChangesApplyToNextRequest(t *testing.T) {
+	svc := newPlaybackSessionsTestService(t)
+	svc.Cfg = &config.Config{}
+	svc.Cache = service.NewRuntimeCacheService(svc.Cfg)
+	svc.Transcoder = service.NewTranscoderService(svc.Cfg, zap.NewNop(), svc.Repo, nil)
+	router := gin.New()
+	router.PUT("/settings", updateSettingHandler(svc))
+	router.GET("/info", systemInfoHandler(svc))
+	for _, tc := range []struct {
+		key, value string
+		directOnly bool
+	}{
+		{"transcode.enabled", "true", false},
+		{"playback.direct_only", "true", true},
+		{"playback.direct_only", "false", false},
+		{"transcode.enabled", "false", true},
+	} {
+		svc.Cache.SetJSON(t.Context(), "media:emby:items", "stale", time.Minute)
+		body := strings.NewReader(`{"key":"` + tc.key + `","value":"` + tc.value + `"}`)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/settings", body))
+		var cached string
+		if rec.Code != http.StatusNoContent || svc.Cache.GetJSON(t.Context(), "media:emby:items", &cached) {
+			t.Fatalf("%+v: save status %d, cache = %q", tc, rec.Code, cached)
+		}
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/info", nil))
+		var info map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil || info["direct_play_only"] != tc.directOnly {
+			t.Fatalf("%+v: system info = %s", tc, rec.Body)
+		}
+	}
+}
 
 func TestGlobalRemotePlaybackProxyAcrossEntrypoints(t *testing.T) {
 	t.Parallel()
@@ -92,6 +127,24 @@ func TestGlobalRemotePlaybackProxyAcrossEntrypoints(t *testing.T) {
 		router.Handle(method, "/api/strm/play/:provider/:file", strmPlayHandler(svc))
 	}
 	registerEmbyVideoStreamRoutes(router.Group(""), svc, "/Videos")
+	var policyReads atomic.Int32
+	countPolicyReads := func(tx *gorm.DB) {
+		if tx.Statement.Table != "settings" {
+			return
+		}
+		for _, v := range tx.Statement.Vars {
+			if key, ok := v.(string); ok && service.IsPlaybackModeSetting(key) {
+				policyReads.Add(1)
+				return
+			}
+		}
+	}
+	if err := db.Callback().Query().After("gorm:query").Register("test:policy", countPolicyReads); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Row().After("gorm:row").Register("test:policy", countPolicyReads); err != nil {
+		t.Fatal(err)
+	}
 	paths := []string{"/api/stream/proxy-media", "/Videos/proxy-media/stream", "/Videos/proxy-media/stream.mp4", playPath}
 	request := func(method, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
@@ -102,7 +155,11 @@ func TestGlobalRemotePlaybackProxyAcrossEntrypoints(t *testing.T) {
 		req.Header.Set("Cookie", "nook=session")
 		req.Header.Set("X-Emby-Token", "nook-token")
 		rec := httptest.NewRecorder()
+		policyReads.Store(0)
 		router.ServeHTTP(rec, req)
+		if n := policyReads.Load(); n != 1 {
+			t.Fatalf("%s %s: got %d playback settings queries, want 1", method, path, n)
+		}
 		return rec
 	}
 	// Unset defaults to 302; saving the setting affects every next request.

@@ -386,25 +386,25 @@ func TestCloudPlaybackModeUsesExplicitModeBeforeLegacySTRMFlag(t *testing.T) {
 	t.Parallel()
 
 	repos := newStreamTestRepo(t)
-	if got := CloudPlaybackMode(t.Context(), repos); got != CloudPlaybackModeRedirectProxy {
+	if got := PlaybackPolicyFor(t.Context(), nil, repos).Cloud.PreferredMode; got != CloudPlaybackModeRedirectProxy {
 		t.Fatalf("default mode = %q, want %q", got, CloudPlaybackModeRedirectProxy)
 	}
 	if err := repos.Setting.Set(t.Context(), STRMEnabledSettingKey, "true"); err != nil {
 		t.Fatal(err)
 	}
-	if got := CloudPlaybackMode(t.Context(), repos); got != CloudPlaybackModeSTRM {
+	if got := PlaybackPolicyFor(t.Context(), nil, repos).Cloud.PreferredMode; got != CloudPlaybackModeSTRM {
 		t.Fatalf("legacy strm.enabled=true mode = %q, want %q", got, CloudPlaybackModeSTRM)
 	}
 	if err := repos.Setting.Set(t.Context(), CloudPlaybackModeSettingKey, CloudPlaybackModeRedirectProxy); err != nil {
 		t.Fatal(err)
 	}
-	if got := CloudPlaybackMode(t.Context(), repos); got != CloudPlaybackModeRedirectProxy {
+	if got := PlaybackPolicyFor(t.Context(), nil, repos).Cloud.PreferredMode; got != CloudPlaybackModeRedirectProxy {
 		t.Fatalf("explicit mode should override legacy flag, got %q", got)
 	}
 	if err := repos.Setting.Set(t.Context(), CloudPlaybackModeSettingKey, CloudPlaybackModeSTRM); err != nil {
 		t.Fatal(err)
 	}
-	if got := CloudPlaybackMode(t.Context(), repos); got != CloudPlaybackModeSTRM {
+	if got := PlaybackPolicyFor(t.Context(), nil, repos).Cloud.PreferredMode; got != CloudPlaybackModeSTRM {
 		t.Fatalf("explicit strm mode = %q, want %q", got, CloudPlaybackModeSTRM)
 	}
 	if err := repos.Setting.Set(t.Context(), CloudPlaybackSTRMEnabledSettingKey, "false"); err != nil {
@@ -413,7 +413,7 @@ func TestCloudPlaybackModeUsesExplicitModeBeforeLegacySTRMFlag(t *testing.T) {
 	if err := repos.Setting.Set(t.Context(), CloudPlaybackRedirectEnabledSettingKey, "false"); err != nil {
 		t.Fatal(err)
 	}
-	if got := CloudPlaybackMode(t.Context(), repos); got != "" {
+	if got := PlaybackPolicyFor(t.Context(), nil, repos).Cloud.PreferredMode; got != "" {
 		t.Fatalf("both disabled mode = %q, want empty", got)
 	}
 }

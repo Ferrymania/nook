@@ -662,7 +662,8 @@ func searchMediaHandler(svc *service.Container) gin.HandlerFunc {
 
 func streamHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx := c.Request.Context()
+		ctx := service.WithPlaybackPolicyCache(c.Request.Context())
+		c.Request = c.Request.WithContext(ctx)
 		id := c.Param("id")
 		m, err := svc.Media.GetMedia(ctx, id)
 		if err != nil || m == nil || !mediaVisibleForRequest(c, svc, m) {
@@ -698,7 +699,7 @@ func streamHandler(svc *service.Container) gin.HandlerFunc {
 		}
 		if err != nil && !c.Writer.Written() {
 			status := http.StatusInternalServerError
-			if service.RemotePlaybackProxyEnabled(ctx, svc.Repo) {
+			if service.PlaybackPolicyFor(ctx, svc.Cfg, svc.Repo).ProxyRemote {
 				status = http.StatusBadGateway
 			}
 			c.JSON(status, gin.H{"error": err.Error()})

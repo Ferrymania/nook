@@ -80,7 +80,7 @@ func (e *EmbyService) withPayloadCache(ctx context.Context) context.Context {
 	if ctx.Value(embyPayloadCacheKey{}) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, embyPayloadCacheKey{}, &embyPayloadCache{
+	return context.WithValue(WithPlaybackPolicyCache(ctx), embyPayloadCacheKey{}, &embyPayloadCache{
 		libTypes: map[string]embyLibraryTypeEntry{},
 		series:   map[string]embyPayloadSeriesEntry{},
 	})
