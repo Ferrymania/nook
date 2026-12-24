@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -386,9 +387,48 @@ func TestAdminEffectivePermissionsAreAllGranted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !perms.CanEditMedia || !perms.CanRescrape || !perms.CanUseAI ||
-		!perms.CanCaptureFrames || !perms.CanManageUsers || !perms.CanAccessSettings {
-		t.Fatal("admin effective permissions must grant every advanced capability")
+	for key, granted := range perms.PermissionMap() {
+		if !granted {
+			t.Errorf("admin lacks %s", key)
+		}
+	}
+	if row, err := repos.Permission.FindByUserID(ctx, admin.ID); err != nil || row != nil {
+		t.Fatalf("admin lookup should skip permission storage, got %+v, %v", row, err)
+	}
+}
+
+func TestPermissionInitializationPreservesSavedGrants(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repos, _, _, svc := newAuthTestServices(t)
+	user := &model.User{Username: "viewer", PasswordHash: "hash", Role: "user", Tier: "plus"}
+	if err := repos.User.Create(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	defaults := DefaultPermissions(user.ID)
+	saved, err := svc.Effective(ctx, user.ID)
+	if err != nil || saved == nil || saved.ID == "" || !maps.Equal(saved.PermissionMap(), defaults.PermissionMap()) {
+		t.Fatalf("first lookup = %+v, %v", saved, err)
+	}
+	saved.CanFavorite, saved.CanRescrape = false, true
+	if err := svc.Save(ctx, user.ID, saved); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a second initializer that saw no row before the user saved changes.
+	existing, err := repos.Permission.CreateIfMissing(ctx, DefaultPermissions(user.ID))
+	if err != nil || existing == nil || existing.ID != saved.ID || !maps.Equal(existing.PermissionMap(), saved.PermissionMap()) {
+		t.Fatalf("conflicting initializer = %+v, %v", existing, err)
+	}
+	current, err := svc.Effective(ctx, user.ID)
+	if err != nil || current == nil || !maps.Equal(current.PermissionMap(), saved.PermissionMap()) {
+		t.Fatalf("saved grants = %+v, %v", current, err)
+	}
+	if _, err := svc.Reset(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := svc.EnsureForUser(ctx, user.ID)
+	if err != nil || reset == nil || reset.ID != saved.ID || !maps.Equal(reset.PermissionMap(), defaults.PermissionMap()) {
+		t.Fatalf("reset grants = %+v, %v", reset, err)
 	}
 }
 
