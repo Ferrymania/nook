@@ -34,12 +34,6 @@ export function GlobalEvents() {
         toast.loading(String(p.message ?? '媒体库扫描已加入后台队列，会自动入库'), { id })
         return
       }
-      if (p.cloud && p.stage) {
-        const stage = p.stage === 'importing' ? '正在入库' : '正在遍历目录'
-        const speed = Number(p.files_per_second ?? 0)
-        const speedText = speed > 0 ? ` · ${speed.toFixed(speed >= 10 ? 0 : 1)} 个/秒` : ''
-        toast.loading(`${stage}：目录 ${p.dirs ?? 0} · 已发现 ${p.discovered ?? 0} · 已入库 ${p.visited ?? 0}${speedText}`, { id })
-      }
     }
     if (topic === 'scrape' && p.finished) {
       if (role !== 'admin') return
@@ -55,11 +49,6 @@ export function GlobalEvents() {
       } else {
         toast.success(`刮削完成：没有待刮削媒体 · 成功匹配 ${matched} 项`)
       }
-    }
-    if (topic === 'subscription') {
-      if (role !== 'admin') return
-      const queued = (p.queued as number | undefined) ?? 0
-      if (queued > 0) toast.success(`订阅「${p.name}」已加入 ${queued} 项下载`)
     }
   }, [role])
 

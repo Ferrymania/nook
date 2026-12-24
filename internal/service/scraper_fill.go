@@ -104,7 +104,7 @@ func (s *ScraperService) fillMatchedMetadata(ctx context.Context, m *model.Media
 		}
 		options.recordProvider("tmdb")
 		var local *LocalMetadata
-		if preferLocalNFO(lib) && !isCloudMediaPath(m.Path) && (m.Overview != "" || m.Rating > 0) {
+		if preferLocalNFO(lib) && !isMediaURI(m.Path) && (m.Overview != "" || m.Rating > 0) {
 			local, _ = ReadLocalMetadata(m.Path, lib.Path, true)
 		}
 		for k, v := range missingEpisodeFields(m, episode, local, options) {

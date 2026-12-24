@@ -37,9 +37,7 @@ func (s *ScannerService) ScanLibraryRoot(ctx context.Context, libraryID, rootID 
 	return s.scanLocalLibraryRoot(ctx, lib, root, true)
 }
 
-// ScanLibraryWithoutAutoScrape walks a library without kicking off online
-// metadata enrichment. Cloud mounts can contain very large trees; keeping mount
-// scans import-only prevents scraper bursts from overwhelming small NAS boxes.
+// ScanLibraryWithoutAutoScrape imports local files without starting online scraping.
 func (s *ScannerService) ScanLibraryWithoutAutoScrape(ctx context.Context, libraryID string) (*ScanResult, error) {
 	return s.scanLibrary(ctx, libraryID, false)
 }
@@ -228,7 +226,7 @@ func (s *ScannerService) finishLocalLibraryScan(ctx context.Context, lib *model.
 	})
 	s.invalidateMediaCache(ctx)
 
-	if autoScrape && s.scraper != nil && s.autoScrapeEnabled(lib) && (scanHasImportChanges(res) || autoFillMissing(lib)) && s.scraper.AnyEnabled() {
+	if autoScrape && s.scraper != nil && s.autoScrapeEnabled(lib) && (res.Added > 0 || res.Updated > 0 || res.Removed > 0 || autoFillMissing(lib)) && s.scraper.AnyEnabled() {
 		s.startAutoScrape(ctx, lib.ID)
 	}
 }
@@ -282,35 +280,4 @@ func (s *ScannerService) IngestPath(ctx context.Context, libraryID, path string)
 		}
 	}
 	return res.Added+res.Updated > 0, nil
-}
-
-func (s *ScannerService) resolveLocalLibraryPath(ctx context.Context, lib *model.Library) error {
-	if lib == nil || strings.TrimSpace(lib.Path) == "" {
-		return nil
-	}
-	resolved, err := resolveAccessibleLibraryPath(lib.Path)
-	if err != nil {
-		return err
-	}
-	if sameLibraryPath(resolved, lib.Path) {
-		lib.Path = filepath.Clean(lib.Path)
-		return nil
-	}
-	if s.repo != nil && s.repo.DB != nil {
-		if updateErr := s.repo.DB.WithContext(ctx).Model(&model.Library{}).Where("id = ?", lib.ID).Update("path", resolved).Error; updateErr != nil && s.log != nil {
-			s.log.Warn("update mapped library path failed",
-				zap.String("library_id", lib.ID),
-				zap.String("from", lib.Path),
-				zap.String("to", resolved),
-				zap.Error(updateErr))
-		}
-	}
-	if s.log != nil {
-		s.log.Info("mapped library path for scan",
-			zap.String("library_id", lib.ID),
-			zap.String("from", lib.Path),
-			zap.String("to", resolved))
-	}
-	lib.Path = resolved
-	return nil
 }

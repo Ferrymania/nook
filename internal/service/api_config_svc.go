@@ -12,7 +12,7 @@ import (
 	"github.com/Ferrymania/nook/internal/repository"
 )
 
-// ApiConfigService 负责第三方 API 配置的 CRUD 和加密管理。
+// ApiConfigService 读取并解密第三方 API 配置，用于连接测试。
 type ApiConfigService struct {
 	cfg    *config.Config
 	log    *zap.Logger
@@ -25,12 +25,7 @@ func NewApiConfigService(cfg *config.Config, log *zap.Logger, repo *repository.C
 	return &ApiConfigService{cfg: cfg, log: log, repo: repo, crypto: crypto}
 }
 
-// ApiConfigService 错误定义。
-var (
-	ErrApiConfigNotFound = errors.New("API configuration not found")
-	ErrInvalidProvider   = errors.New("invalid provider")
-	ErrTestFailed        = errors.New("connection test failed")
-)
+var ErrApiConfigNotFound = errors.New("API configuration not found")
 
 // GetByProvider 获取指定提供者的 API 配置。
 func (s *ApiConfigService) GetByProvider(ctx context.Context, provider string) (*model.APIConfig, error) {
@@ -63,64 +58,4 @@ func (s *ApiConfigService) List(ctx context.Context) ([]model.APIConfig, error) 
 		}
 	}
 	return configs, nil
-}
-
-// GetProviders 返回预定义的提供者列表。
-func (s *ApiConfigService) GetProviders() []model.ApiProvider {
-	return model.PredefinedProviders()
-}
-
-// Upsert 创建或更新 API 配置，自动加密敏感字段。
-func (s *ApiConfigService) Upsert(ctx context.Context, provider string, apiKey, baseURL, extra string, enabled bool) (*model.APIConfig, error) {
-	// 验证提供者是否有效
-	if !s.isValidProvider(provider) {
-		return nil, ErrInvalidProvider
-	}
-
-	// 加密 API Key
-	encryptedKey := apiKey
-	if apiKey != "" && !s.crypto.IsEncrypted(apiKey) {
-		encryptedKey = s.crypto.Encrypt(apiKey)
-	}
-
-	cfg := &model.APIConfig{
-		Provider:    provider,
-		APIKey:      encryptedKey,
-		BaseURL:     baseURL,
-		Extra:       extra,
-		Enabled:     enabled,
-		Description: s.getProviderDescription(provider),
-	}
-
-	if err := s.repo.ApiConfig.Upsert(ctx, cfg); err != nil {
-		return nil, err
-	}
-
-	// 返回解密后的配置
-	cfg.APIKey = apiKey
-	return cfg, nil
-}
-
-// Delete 删除 API 配置。
-func (s *ApiConfigService) Delete(ctx context.Context, provider string) error {
-	return s.repo.ApiConfig.Delete(ctx, provider)
-}
-
-// Update 更新 API 配置。
-func (s *ApiConfigService) Update(ctx context.Context, provider string, apiKey, baseURL, extra string, enabled bool) error {
-	// 加密 API Key
-	encryptedKey := apiKey
-	if apiKey != "" && !s.crypto.IsEncrypted(apiKey) {
-		encryptedKey = s.crypto.Encrypt(apiKey)
-	}
-
-	cfg := &model.APIConfig{
-		Provider: provider,
-		APIKey:   encryptedKey,
-		BaseURL:  baseURL,
-		Extra:    extra,
-		Enabled:  enabled,
-	}
-
-	return s.repo.ApiConfig.Update(ctx, cfg)
 }

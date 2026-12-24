@@ -36,9 +36,9 @@ func (s *ScraperService) EnrichOneWithOptions(ctx context.Context, m *model.Medi
 	defer s.probeAfterScrape(ctx, m, lib)
 
 	seriesLike := mediaIsEpisodic(m, lib)
-	cloudMedia := isCloudMediaPath(m.Path) || (lib != nil && isCloudMediaPath(lib.Path))
+	remoteMedia := isMediaURI(m.Path) || (lib != nil && isMediaURI(lib.Path))
 	var local *LocalMetadata
-	if !cloudMedia && preferLocalNFO(lib) && options.Mode != ScrapeFull {
+	if !remoteMedia && preferLocalNFO(lib) && options.Mode != ScrapeFull {
 		if found, err := ReadLocalMetadata(m.Path, lib.Path, seriesLike); err == nil && found != nil {
 			local = found
 		} else if err != nil {

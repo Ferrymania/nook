@@ -73,16 +73,6 @@ func relativePathWithinRoot(pathValue, root string) (string, bool) {
 	if pathValue == "" || root == "" {
 		return "", false
 	}
-	if strings.HasPrefix(strings.ToLower(root), "cloud://") || strings.HasPrefix(strings.ToLower(pathValue), "cloud://") {
-		prefix := strings.TrimRight(root, "/") + "/"
-		if strings.EqualFold(pathValue, root) {
-			return "", true
-		}
-		if strings.HasPrefix(strings.ToLower(pathValue), strings.ToLower(prefix)) {
-			return strings.TrimPrefix(pathValue, prefix), true
-		}
-		return "", false
-	}
 	cleanPath := filepath.Clean(pathValue)
 	cleanRoot := filepath.Clean(root)
 	rel, err := filepath.Rel(cleanRoot, cleanPath)
@@ -96,12 +86,6 @@ func firstLibraryRootLabel(pathValue string) string {
 	pathValue = strings.TrimSpace(pathValue)
 	if pathValue == "" {
 		return ""
-	}
-	if strings.HasPrefix(strings.ToLower(pathValue), "cloud://") {
-		parts := strings.Split(strings.Trim(pathValue, "/"), "/")
-		if len(parts) > 0 {
-			return parts[len(parts)-1]
-		}
 	}
 	base := filepath.Base(filepath.Clean(pathValue))
 	if base == "." || base == string(filepath.Separator) {

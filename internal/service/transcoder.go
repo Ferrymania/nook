@@ -148,32 +148,6 @@ func (t *TranscoderService) PlaylistPath(mediaID string) string {
 	return filepath.Join(t.HLSDir(mediaID), "index.m3u8")
 }
 
-// EnsureJob makes sure a transcode is running for mediaID from the start of
-// the source. Prefer EnsureJobFrom when the player seeks into the middle.
-func (t *TranscoderService) EnsureJob(ctx context.Context, mediaID string) (string, error) {
-	return t.EnsureJobFrom(ctx, mediaID, 0, 0)
-}
-
-// EnsureJobFrom starts (or reuses) an HLS job that seeks the source to
-// startSec before encoding. Reusing only happens when an active job already
-// matches that offset; otherwise the previous job is cancelled and the HLS
-// cache dir is wiped so the player can jump without waiting for a full
-// head-to-tail transcode.
-//
-// seekGen is the client `_seek` query (unix ms). A newer gen replaces an older
-// job; an older or missing gen must not clobber a mid-file restart — hls.js
-// in-flight playlist refreshes from a destroyed player commonly arrive as
-// start=0 right after a scrub and would otherwise reset playback to the head.
-func (t *TranscoderService) EnsureJobFrom(ctx context.Context, mediaID string, startSec float64, seekGen int64) (string, error) {
-	return t.EnsureJobFromSubtitle(ctx, mediaID, startSec, seekGen, -1)
-}
-
-// EnsureJobFromSubtitle is EnsureJobFrom with an optional bitmap subtitle
-// stream. Selecting or closing a burned subtitle creates a new HLS generation.
-func (t *TranscoderService) EnsureJobFromSubtitle(ctx context.Context, mediaID string, startSec float64, seekGen int64, subtitleStream int) (string, error) {
-	return t.EnsureJobFromSubtitleQuality(ctx, mediaID, startSec, seekGen, subtitleStream, "")
-}
-
 // EnsureJobFromSubtitleQuality is EnsureJobFromSubtitle with an explicit local
 // HLS quality profile. Empty qualityID keeps the global transcoder config.
 func (t *TranscoderService) EnsureJobFromSubtitleQuality(ctx context.Context, mediaID string, startSec float64, seekGen int64, subtitleStream int, qualityID string) (string, error) {

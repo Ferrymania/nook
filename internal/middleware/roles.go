@@ -18,19 +18,6 @@ func AdminRequired() gin.HandlerFunc {
 	}
 }
 
-// PlusOrAdminRequired enforces role == "admin" or tier == "plus".
-func PlusOrAdminRequired() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		role, _ := c.Get(CtxUserRole)
-		tier, _ := c.Get(CtxUserTier)
-		if role != "admin" && tier != "plus" {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": 40301, "message": "plus or admin only"})
-			return
-		}
-		c.Next()
-	}
-}
-
 // GetUserID extracts the user ID from the Gin context.
 func GetUserID(c *gin.Context) string {
 	if uid, exists := c.Get(CtxUserID); exists {
@@ -58,14 +45,4 @@ func GetUserTier(c *gin.Context) string {
 // IsAdmin checks if the current user is an admin.
 func IsAdmin(c *gin.Context) bool {
 	return GetUserRole(c) == "admin"
-}
-
-// IsPlus checks if the current user is a plus subscriber.
-func IsPlus(c *gin.Context) bool {
-	return GetUserTier(c) == "plus" || GetUserRole(c) == "admin"
-}
-
-// IsSuperUser checks if the current user is a super user (admin or plus).
-func IsSuperUser(c *gin.Context) bool {
-	return IsAdmin(c) || IsPlus(c)
 }

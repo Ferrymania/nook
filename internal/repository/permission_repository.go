@@ -56,22 +56,20 @@ func (r *PermissionRepository) Upsert(ctx context.Context, p *model.UserPermissi
 		p.ID = existing.ID
 		p.CreatedAt = existing.CreatedAt
 		return tx.Model(&existing).Updates(map[string]any{
-			"can_view_dashboard":       p.CanViewDashboard,
-			"can_play_media":           p.CanPlayMedia,
-			"can_favorite":             p.CanFavorite,
-			"can_view_history":         p.CanViewHistory,
-			"can_edit_media":           p.CanEditMedia,
-			"can_rescrape":             p.CanRescrape,
-			"can_use_ai":               p.CanUseAI,
-			"can_capture_frames":       p.CanCaptureFrames,
-			"can_manage_downloads":     p.CanManageDownloads,
-			"can_manage_subscriptions": p.CanManageSubscriptions,
-			"can_manage_sites":         p.CanManageSites,
-			"can_use_ai_assistant":     p.CanUseAIAssistant,
-			"can_manage_users":         p.CanManageUsers,
-			"can_manage_strm":          p.CanManageStrm,
-			"can_access_settings":      p.CanAccessSettings,
-			"updated_at":               time.Now(),
+			"can_view_dashboard":   p.CanViewDashboard,
+			"can_play_media":       p.CanPlayMedia,
+			"can_favorite":         p.CanFavorite,
+			"can_view_history":     p.CanViewHistory,
+			"can_edit_media":       p.CanEditMedia,
+			"can_rescrape":         p.CanRescrape,
+			"can_use_ai":           p.CanUseAI,
+			"can_capture_frames":   p.CanCaptureFrames,
+			"can_manage_sites":     p.CanManageSites,
+			"can_use_ai_assistant": p.CanUseAIAssistant,
+			"can_manage_users":     p.CanManageUsers,
+			"can_manage_strm":      p.CanManageStrm,
+			"can_access_settings":  p.CanAccessSettings,
+			"updated_at":           time.Now(),
 		}).Error
 	})
 }

@@ -86,11 +86,6 @@ func countGenres(values []string) []GenreCount {
 	return out
 }
 
-// SplitGenreList 切分类型字段，保留原始名称，供元数据导入和导出使用。
-func SplitGenreList(value string) []string {
-	return genre.Split(value)
-}
-
 // genreSet 把类型字段转成小写集合，用于相似度计算。
 func genreSet(value string) map[string]struct{} {
 	names := genre.Names(value)

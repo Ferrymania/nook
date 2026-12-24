@@ -175,20 +175,6 @@ func scrapeLibraryHandler(svc *service.Container) gin.HandlerFunc {
 	}
 }
 
-func startScrapeHTTPTask(svc *service.Container, name, title, path string) *service.TaskHandle {
-	if svc == nil || svc.Tasks == nil {
-		return nil
-	}
-	if title != "" {
-		name += "：" + title
-	}
-	return svc.Tasks.Start(service.TaskKindScrape, name, service.TaskUpdate{
-		Stage:      "scrape",
-		SourcePath: path,
-		Message:    "正在刮削元数据",
-	})
-}
-
 // reprobeHandler re-runs ffprobe against a single media. Admin-only.
 func reprobeHandler(svc *service.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {

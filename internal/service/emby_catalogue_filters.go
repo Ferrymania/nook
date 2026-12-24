@@ -106,7 +106,7 @@ func (f EmbyCatalogueFilter) matchesPerson(person map[string]any) bool {
 func (e *EmbyService) catalogueMedia(ctx context.Context, p ItemsParams) *gorm.DB {
 	q := e.applyUserMediaVisibility(ctx, e.repo.DB.WithContext(ctx).Model(&model.Media{}), p.UserID)
 	if p.ParentID != "" {
-		q = q.Where("media.library_id IN ? OR media.series_id = ? OR media.id = ?", e.mergedLibraryIDs(ctx, p.ParentID), p.ParentID, p.ParentID)
+		q = q.Where("media.library_id = ? OR media.series_id = ? OR media.id = ?", p.ParentID, p.ParentID, p.ParentID)
 	}
 	movies := containsItemType(p.IncludeItemTypes, "Movie")
 	series := containsItemType(p.IncludeItemTypes, "Series") || containsItemType(p.IncludeItemTypes, "Episode")

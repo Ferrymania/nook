@@ -65,7 +65,6 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 	if len(libraries) == 0 {
 		return out, nil
 	}
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
 	filter := repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,

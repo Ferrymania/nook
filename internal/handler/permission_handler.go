@@ -8,7 +8,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/Ferrymania/nook/internal/middleware"
-	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/service"
 )
 
@@ -21,88 +20,6 @@ type PermissionHandler struct {
 // NewPermissionHandler 创建权限处理器。
 func NewPermissionHandler(svc *service.Container, log *zap.Logger) *PermissionHandler {
 	return &PermissionHandler{svc: svc, log: log}
-}
-
-// GetUserPermissions 获取指定用户的权限（管理员）。
-// GET /api/users/:id/permissions
-func (h *PermissionHandler) GetUserPermissions(c *gin.Context) {
-	userID := c.Param("id")
-	if userID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 40001, "message": "user id required", "data": nil})
-		return
-	}
-
-	// 权限检查：需要管理员权限
-	role := middleware.GetUserRole(c)
-	if role != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"code": 40301, "message": "admin only", "data": nil})
-		return
-	}
-
-	perms, err := h.svc.Permissions.Effective(c.Request.Context(), userID)
-	if err != nil {
-		h.log.Error("get user permissions failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 50001, "message": "internal error", "data": nil})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"code": 0, "data": perms, "message": "ok"})
-}
-
-// UpdateUserPermissions 更新指定用户的权限（管理员）。
-// PUT /api/users/:id/permissions
-func (h *PermissionHandler) UpdateUserPermissions(c *gin.Context) {
-	userID := c.Param("id")
-	if userID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 40001, "message": "user id required", "data": nil})
-		return
-	}
-
-	// 权限检查：需要管理员权限
-	role := middleware.GetUserRole(c)
-	if role != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"code": 40301, "message": "admin only", "data": nil})
-		return
-	}
-
-	var req model.UserPermission
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 40001, "message": "invalid request", "data": nil})
-		return
-	}
-
-	if err := h.svc.Permissions.Save(c.Request.Context(), userID, &req); err != nil {
-		h.log.Error("update user permissions failed", zap.Error(err), zap.String("user_id", userID))
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 50001, "message": "internal error", "data": nil})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "permissions updated", "data": nil})
-}
-
-// ResetUserPermissions 重置指定用户的权限为默认值（管理员）。
-// POST /api/users/:id/permissions/reset
-func (h *PermissionHandler) ResetUserPermissions(c *gin.Context) {
-	userID := c.Param("id")
-	if userID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 40001, "message": "user id required", "data": nil})
-		return
-	}
-
-	// 权限检查：需要管理员权限
-	role := middleware.GetUserRole(c)
-	if role != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"code": 40301, "message": "admin only", "data": nil})
-		return
-	}
-
-	if _, err := h.svc.Permissions.Reset(c.Request.Context(), userID); err != nil {
-		h.log.Error("reset user permissions failed", zap.Error(err), zap.String("user_id", userID))
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 50001, "message": "internal error", "data": nil})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "permissions reset to default", "data": nil})
 }
 
 // GetMyPermissions 获取当前用户的权限。

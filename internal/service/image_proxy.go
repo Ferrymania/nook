@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
-
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/Ferrymania/nook/internal/config"
+	"github.com/Ferrymania/nook/internal/helper"
 )
 
 // ImageProxy fetches and caches remote images on behalf of the browser.
@@ -123,7 +123,7 @@ func proxyConfiguredForImageFetch() bool {
 	if err != nil {
 		return false
 	}
-	proxy, err := ProxyFromEnvironmentOrSystem(req)
+	proxy, err := helper.ProxyFromEnvironmentOrSystem(req)
 	return err == nil && proxy != nil
 }
 
@@ -164,23 +164,4 @@ func imageResizeConcurrency() int {
 		n = imageMaxResizeConcurrency
 	}
 	return n
-}
-
-// Prune removes oldest cached images until disk usage is within the configured limit.
-// 原图池按独立配额与保留时长优先淘汰，客户端热路径读取的成品图最后淘汰。
-func (p *ImageProxy) Prune() (PruneImageCacheResult, error) {
-	if p.cfg == nil || p.cfg.Cache.ImagesMaxSizeMB <= 0 {
-		return PruneImageCacheResult{}, nil
-	}
-	var originalsMaxBytes int64
-	if p.cfg.Cache.ImagesOriginalsMaxSizeMB > 0 {
-		originalsMaxBytes = int64(p.cfg.Cache.ImagesOriginalsMaxSizeMB) * 1024 * 1024
-	}
-	var originalsMaxAge time.Duration
-	if p.cfg.Cache.ImagesOriginalsTTLHours > 0 {
-		originalsMaxAge = time.Duration(p.cfg.Cache.ImagesOriginalsTTLHours) * time.Hour
-	}
-	totalBytes := int64(p.cfg.Cache.ImagesMaxSizeMB) * 1024 * 1024
-	pools := ImageCachePools(p.cacheDir, originalsMaxBytes, originalsMaxAge)
-	return PruneImageCachePools(pools, totalBytes)
 }

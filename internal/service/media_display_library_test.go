@@ -24,7 +24,7 @@ func TestMediaDisplayLibraryResolverUsesMostSpecificPath(t *testing.T) {
 		Enabled: true,
 	}
 
-	resolver := newMediaDisplayLibraryResolver(t.Context(), nil, []model.Library{parent, nested})
+	resolver := newMediaDisplayLibraryResolver([]model.Library{parent, nested})
 	got, ok := resolver.DisplayLibraryForMedia(model.Media{
 		LibraryID: parent.ID,
 		Path:      filepath.Join(nestedPath, "Show", "S01E01.mkv"),
@@ -39,5 +39,12 @@ func TestMediaDisplayLibraryResolverUsesMostSpecificPath(t *testing.T) {
 	})
 	if !ok || got.ID != parent.ID {
 		t.Fatalf("display library = %q, %t; want parent library", got.ID, ok)
+	}
+
+	// The owning library remains the fallback for STRM files under another root.
+	item := model.Media{LibraryID: nested.ID, Path: filepath.Join(root, "other", "Show.strm")}
+	resolver.attachMetadata(&item)
+	if item.DisplayLibraryID != nested.ID || item.LibraryName != nested.Name || item.DisplayLibraryPath != nested.Path {
+		t.Fatalf("unexpected fallback library: %q %q %q", item.DisplayLibraryID, item.LibraryName, item.DisplayLibraryPath)
 	}
 }

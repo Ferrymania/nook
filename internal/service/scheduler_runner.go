@@ -70,10 +70,6 @@ func (s *SchedulerService) RunNowAsync(ctx context.Context, name string) error {
 	return nil
 }
 
-func (s *SchedulerService) loop(ctx context.Context, j *scheduledJob) {
-	s.loopWithInitialDelay(ctx, j, 15*time.Second)
-}
-
 func (s *SchedulerService) loopWithInitialDelay(ctx context.Context, j *scheduledJob, initialDelay time.Duration) {
 	delay := initialDelay
 	for {

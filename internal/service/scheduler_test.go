@@ -91,7 +91,7 @@ func TestSchedulerRunNowAsyncRejectsDuplicateRun(t *testing.T) {
 	close(release)
 }
 
-func TestSchedulerStartDoesNotRegisterSubscriptionPullJob(t *testing.T) {
+func TestSchedulerStartDoesNotRegisterRetiredJobs(t *testing.T) {
 	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -100,18 +100,9 @@ func TestSchedulerStartDoesNotRegisterSubscriptionPullJob(t *testing.T) {
 
 	for _, status := range scheduler.Status() {
 		if strings.Contains(status.Name, "subscription") {
-			t.Fatalf("scheduler registered subscription job %q; subscriptions must be owned by SubscriptionService only", status.Name)
+			t.Errorf("scheduler registered retired job %q", status.Name)
 		}
 	}
-}
-
-func TestSchedulerStartDoesNotRegisterRetiredJobs(t *testing.T) {
-	scheduler := NewSchedulerService(zap.NewNop(), nil, nil, nil, "")
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	scheduler.Start(ctx)
-	defer scheduler.Stop()
-
 	for _, name := range []string{"organize_source", "library_scan"} {
 		if err := scheduler.RunNow(ctx, name); !errors.Is(err, ErrSchedulerJobNotFound) {
 			t.Errorf("run retired job %q: got %v, want ErrSchedulerJobNotFound", name, err)

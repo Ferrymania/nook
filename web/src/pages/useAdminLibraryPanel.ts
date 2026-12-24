@@ -5,7 +5,7 @@ import { libraryAPI, type LibraryRootInput, type LibraryPathPreview, type Librar
 import type { Library, LibraryRoot } from '../types'
 import { invalidateLibraries } from '../utils/libraryCache'
 import { confirmAction } from '../components/confirmAction'
-import { apiErrorMessage, createRootPayload, duplicateLibrary, rootDraftError, scrapeSettingsError, displayLibraryRootName, displayLibraryRootPath, emptyRootDraft, rootDraftKey, type RootDraft } from './adminLibraryPanelModel'
+import { apiErrorMessage, createRootPayload, duplicateLibrary, rootDraftError, scrapeSettingsError, displayLibraryRootName, emptyRootDraft, rootDraftKey, type RootDraft } from './adminLibraryPanelModel'
 import { playbackSettingsError, type LibraryPlaybackSettings } from '../utils/libraryPlaybackSettings'
 
 export function useAdminLibraryPanel() {
@@ -145,8 +145,8 @@ function useEditableRootDrafts() {
   const editableRootDraft = (libraryID: string, root: LibraryRoot): RootDraft => {
     const key = rootDraftKey(libraryID, root.id)
     return rootDrafts[key] ?? {
-      name: displayLibraryRootName(root.name, root.path),
-      path: displayLibraryRootPath(root.path),
+      name: displayLibraryRootName(root.name),
+      path: root.path,
       enabled: root.enabled,
       sort_order: root.sort_order,
     }
@@ -228,7 +228,7 @@ function useEditableLibraryRootActions(refresh: () => Promise<void>, drafts: Edi
   }
 
   const removeLibraryRoot = async (library: Library, root: LibraryRoot) => {
-    if (!(await confirmAction({ title: '删除媒体库路径', message: `确定删除「${displayLibraryRootPath(root.path)}」?`, confirmText: '删除' }))) return
+    if (!(await confirmAction({ title: '删除媒体库路径', message: `确定删除「${root.path}」?`, confirmText: '删除' }))) return
     await libraryAPI.removeRoot(library.id, root.id)
     toast.success('路径已删除')
     await refresh()

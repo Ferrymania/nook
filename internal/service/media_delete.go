@@ -15,7 +15,7 @@ import (
 
 // DeleteMedia removes a media row from the library index.
 // When deleteFiles is true and the path is a local filesystem file, the media
-// file and its sidecar NFO are also removed. cloud:// paths are never touched on disk.
+// file and its sidecar NFO are also removed. Remote URIs are never touched on disk.
 func (s *MediaService) DeleteMedia(ctx context.Context, id string, deleteFiles bool) error {
 	return s.deleteMedia(ctx, id, deleteFiles, "")
 }
@@ -73,9 +73,9 @@ func deleteLocalMediaFiles(log *zap.Logger, path string) error {
 	if path == "" {
 		return nil
 	}
-	if strings.HasPrefix(strings.ToLower(path), "cloud://") {
+	if isMediaURI(path) {
 		if log != nil {
-			log.Info("skip local file delete for cloud media path", zap.String("path", path))
+			log.Info("skip local file delete for remote URI", zap.String("path", path))
 		}
 		return nil
 	}

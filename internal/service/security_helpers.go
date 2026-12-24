@@ -8,20 +8,6 @@ import (
 	"time"
 )
 
-func secureRandomBytes(buf []byte) {
-	if len(buf) == 0 {
-		return
-	}
-	if _, err := rand.Read(buf); err == nil {
-		return
-	}
-	seed := sha256.Sum256([]byte(time.Now().Format(time.RFC3339Nano)))
-	for offset := 0; offset < len(buf); {
-		offset += copy(buf[offset:], seed[:])
-		seed = sha256.Sum256(seed[:])
-	}
-}
-
 func secureRandomIntn(max int) int {
 	if max <= 0 {
 		return 0

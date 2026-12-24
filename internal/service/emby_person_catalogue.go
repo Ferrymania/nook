@@ -175,7 +175,7 @@ func (e *EmbyService) PersonCredits(ctx context.Context, id, userID string) ([]e
 			itemID = e.seriesIDForMedia(ctx, m)
 			key = itemID
 		} else if m.TMDbID <= 0 {
-			key = e.mediaVersionKey(ctx, m)
+			key = e.mediaVersionKey(m)
 		}
 		for _, credit := range byKey[rows[i].SourceKey] {
 			identity := creditID{credit.PersonType, key}

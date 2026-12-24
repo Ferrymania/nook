@@ -11,12 +11,6 @@ import (
 	"github.com/Ferrymania/nook/internal/config"
 )
 
-// newLogger 根据 cfg.Logging 构建 Zap。
-func newLogger(cfg *config.Config) (*zap.Logger, error) {
-	log, _, err := newLoggerWithCloser(cfg)
-	return log, err
-}
-
 func newLoggerWithCloser(cfg *config.Config) (*zap.Logger, func(), error) {
 	if cfg.App.Debug {
 		log, err := zap.NewDevelopment()

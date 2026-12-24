@@ -18,10 +18,7 @@ func (s *MediaService) listLibrarySeriesPreviewCards(ctx context.Context, librar
 			}
 		}
 	}
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
@@ -37,7 +34,7 @@ func (s *MediaService) listLibrarySeriesPreviewCards(ctx context.Context, librar
 	// Like attachLibraryMetadata, failure to load display libraries leaves the
 	// original library identity available for grouping and links.
 	libs, _ := s.displayLibraries(ctx)
-	resolver := newMediaDisplayLibraryResolver(ctx, s.repo, libs)
+	resolver := newMediaDisplayLibraryResolver(libs)
 	mediaAt := func(i int) model.Media {
 		m := seriesPreviewMedia(rows[i])
 		resolver.attachMetadata(&m)

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -61,19 +60,6 @@ func mergeManualRequestIntoMatch(match *Match, req ManualScrapeRequest) *Match {
 	}
 
 	return match
-}
-
-func isTVLikeTMDbMatch(match *Match, mediaType string) bool {
-	return mediaType == "tv" || mediaType == "anime" || mediaType == "variety"
-}
-
-func parsePositiveInt(value string) (int, bool) {
-	idString, ok := parsePositiveIDString(value)
-	if !ok {
-		return 0, false
-	}
-	id, err := strconv.Atoi(idString)
-	return id, err == nil && id > 0
 }
 
 func parsePositiveIDString(value string) (string, bool) {
@@ -149,11 +135,4 @@ func parseBarePositiveIDString(value string) (string, bool) {
 		return "", false
 	}
 	return strconv.Itoa(id), true
-}
-
-func manualScrapeBatchName(ids []string) string {
-	if len(ids) == 1 {
-		return ids[0]
-	}
-	return fmt.Sprintf("%d 个媒体", len(ids))
 }

@@ -289,7 +289,7 @@ func mediaVersionGroupKey(m model.Media) string {
 // （如 竞女01.mkv.strm 与 竞女01.mp4.strm）。
 func mediaVersionStemGroupKey(m model.Media, libKey string) string {
 	path := strings.ReplaceAll(strings.TrimSpace(m.Path), "\\", "/")
-	if path == "" || strings.HasPrefix(strings.ToLower(path), "cloud://") {
+	if path == "" || isMediaURI(path) {
 		return ""
 	}
 	dir := ""
@@ -527,6 +527,6 @@ func betterMediaVersion(candidate, current model.Media) bool {
 }
 
 func isCloudMediaVersion(media model.Media) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(media.Path)), "cloud://") ||
+	return isMediaURI(media.Path) ||
 		strings.Contains(strings.ToLower(strings.TrimSpace(media.STRMURL)), "/api/cloud/play/")
 }

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,27 +9,6 @@ import (
 
 	"github.com/Ferrymania/nook/internal/helper"
 )
-
-// encryptedTestAccountConfig creates stored account fixtures with real encrypted
-// credentials. Test clients keep receiving the same plaintext tokens/passwords.
-func encryptedTestAccountConfig(t *testing.T, raw string) string {
-	t.Helper()
-	var values map[string]string
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
-		t.Fatal("invalid account fixture JSON")
-	}
-	cipher := NewCryptoService("test-secret", zap.NewNop())
-	for _, key := range StrmAccountSecretKeys {
-		if value, ok := values[key]; ok {
-			values[key] = cipher.Encrypt(value)
-		}
-	}
-	encoded, err := json.Marshal(values)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(encoded)
-}
 
 func TestCryptoRoundtrip(t *testing.T) {
 	t.Parallel()

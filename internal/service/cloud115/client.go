@@ -87,13 +87,6 @@ func (c *OpenClient) currentAccessToken() string {
 	return c.AccessToken
 }
 
-// currentRefreshToken 返回当前 refresh_token（并发安全）。
-func (c *OpenClient) currentRefreshToken() string {
-	c.tokenMu.RLock()
-	defer c.tokenMu.RUnlock()
-	return c.RefreshTokenStr
-}
-
 // CurrentAccessToken 返回当前 access_token 快照（并发安全），
 // 供上层在无锁环境下安全读取（如 Ping 时探测令牌是否存在）。
 func (c *OpenClient) CurrentAccessToken() string {
@@ -265,10 +258,6 @@ func (c *OpenClient) doJSONWithEncoding(ctx context.Context, method, rawURL stri
 		return &base, lastErr
 	}
 	return nil, lastErr
-}
-
-func (c *OpenClient) buildRequest(ctx context.Context, method, rawURL string, form map[string]string, access bool) (*http.Request, error) {
-	return c.buildRequestWithOptions(ctx, method, rawURL, form, access, "", false)
 }
 
 func (c *OpenClient) buildRequestWithOptions(ctx context.Context, method, rawURL string, form map[string]string, access bool, ua string, multipartForm bool) (*http.Request, error) {

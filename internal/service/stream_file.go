@@ -84,7 +84,7 @@ func (s *StreamService) ServeFileWithCloudMode(w http.ResponseWriter, r *http.Re
 		return nil
 	}
 	pathLower := strings.ToLower(strings.TrimSpace(m.Path))
-	if strings.HasPrefix(pathLower, "cloud://") ||
+	if isMediaURI(pathLower) ||
 		strings.HasSuffix(pathLower, ".strm") ||
 		strings.EqualFold(strings.TrimSpace(m.Container), "strm") {
 		// 云盘/STRM 媒体没有本地视频文件可回退；走到这里说明 STRM 播放被关闭

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"fmt"
 	"strings"
 )
@@ -10,113 +9,23 @@ import (
 // intentionally separate from model.Media because the item may not exist in
 // the local library yet.
 type ExternalMediaResult struct {
-	Source             string   `json:"source"`
-	MediaType          string   `json:"media_type,omitempty"`
-	Title              string   `json:"title"`
-	OriginalName       string   `json:"original_name,omitempty"`
-	Overview           string   `json:"overview,omitempty"`
-	PosterURL          string   `json:"poster_url,omitempty"`
-	BackdropURL        string   `json:"backdrop_url,omitempty"`
-	Year               int      `json:"year,omitempty"`
-	ReleaseDate        string   `json:"release_date,omitempty"`
-	Rating             float32  `json:"rating,omitempty"`
-	TMDbID             int      `json:"tmdb_id,omitempty"`
-	BangumiID          int      `json:"bangumi_id,omitempty"`
-	DoubanID           string   `json:"douban_id,omitempty"`
-	TheTVDBID          string   `json:"thetvdb_id,omitempty"`
-	SubscribeKeyword   string   `json:"subscribe_keyword"`
-	SubscribeAliases   []string `json:"subscribe_aliases,omitempty"`
-	TotalEpisodes      int      `json:"total_episodes,omitempty"`
-	DownloadedEpisodes int      `json:"downloaded_episodes,omitempty"`
-	LocalMediaCount    int      `json:"local_media_count,omitempty"`
-	MissingEpisodes    []int    `json:"missing_episodes,omitempty"`
-	InLibrary          bool     `json:"in_library"`
-	Languages          []string `json:"languages,omitempty"`
-	Countries          []string `json:"countries,omitempty"`
-	Genres             []string `json:"genres,omitempty"`
-}
-
-// SearchExternalMedia fans out one normalized search intent to TMDb
-// and Bangumi. This keeps a clean separation of "metadata discovery"
-// from later tracker searching/downloading, but keeps our Go service small.
-func SearchExternalMedia(ctx context.Context, query string, year int, mediaType string, tmdb *TMDbProvider, bangumi *BangumiProvider) []ExternalMediaResult {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return []ExternalMediaResult{}
-	}
-
-	results := make([]ExternalMediaResult, 0, 6)
-	addMatch := func(source, typ string, m *Match) {
-		if m == nil || strings.TrimSpace(m.Title) == "" {
-			return
-		}
-		totalEpisodes := 0
-		if source == "tmdb" && typ == "tv" && m.TMDbID > 0 && tmdb != nil {
-			totalEpisodes, _ = tmdb.GetTVEpisodeCount(ctx, m.TMDbID)
-		}
-		results = append(results, ExternalMediaResult{
-			Source:           source,
-			MediaType:        typ,
-			Title:            m.Title,
-			OriginalName:     m.OriginalName,
-			Overview:         m.Overview,
-			PosterURL:        m.PosterURL,
-			BackdropURL:      m.BackdropURL,
-			Year:             m.Year,
-			ReleaseDate:      m.ReleaseDate,
-			Rating:           m.Rating,
-			TMDbID:           m.TMDbID,
-			BangumiID:        m.BangumiID,
-			SubscribeKeyword: buildSubscribeKeyword(m.Title, m.Year),
-			SubscribeAliases: buildSubscribeAliases(m.Title, m.OriginalName, m.Year),
-			TotalEpisodes:    totalEpisodes,
-			Languages:        m.Languages,
-			Countries:        m.Countries,
-			Genres:           m.Genres,
-		})
-	}
-
-	if tmdb != nil {
-		if mediaType == "" || mediaType == "movie" {
-			if m, err := tmdb.SearchMovie(ctx, query, year); err == nil {
-				addMatch("tmdb", "movie", m)
-			}
-		}
-		if mediaType == "" || mediaType == "tv" || mediaType == "anime" {
-			if m, err := tmdb.SearchTV(ctx, query, year); err == nil {
-				addMatch("tmdb", "tv", m)
-			}
-		}
-	}
-
-	if bangumi != nil && (mediaType == "" || mediaType == "anime") {
-		if m, err := bangumi.Search(ctx, query); err == nil {
-			addMatch("bangumi", "anime", m)
-		}
-	}
-
-	return dedupeExternalMedia(results)
-}
-
-func buildSubscribeKeyword(title string, year int) string {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return ""
-	}
-	if year > 0 {
-		return fmt.Sprintf("%s %d", title, year)
-	}
-	return title
-}
-
-func buildSubscribeAliases(title, originalName string, year int) []string {
-	values := []string{
-		title,
-		originalName,
-		buildSubscribeKeyword(title, year),
-		buildSubscribeKeyword(originalName, year),
-	}
-	return compactUniqueStrings(values...)
+	Source       string   `json:"source"`
+	MediaType    string   `json:"media_type,omitempty"`
+	Title        string   `json:"title"`
+	OriginalName string   `json:"original_name,omitempty"`
+	Overview     string   `json:"overview,omitempty"`
+	PosterURL    string   `json:"poster_url,omitempty"`
+	BackdropURL  string   `json:"backdrop_url,omitempty"`
+	Year         int      `json:"year,omitempty"`
+	ReleaseDate  string   `json:"release_date,omitempty"`
+	Rating       float32  `json:"rating,omitempty"`
+	TMDbID       int      `json:"tmdb_id,omitempty"`
+	BangumiID    int      `json:"bangumi_id,omitempty"`
+	DoubanID     string   `json:"douban_id,omitempty"`
+	TheTVDBID    string   `json:"thetvdb_id,omitempty"`
+	Languages    []string `json:"languages,omitempty"`
+	Countries    []string `json:"countries,omitempty"`
+	Genres       []string `json:"genres,omitempty"`
 }
 
 func dedupeExternalMedia(in []ExternalMediaResult) []ExternalMediaResult {

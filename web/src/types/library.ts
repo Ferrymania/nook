@@ -46,7 +46,6 @@ export interface ScanResult {
   task_id?: string
   already_running?: boolean
   queued?: boolean
-  cloud?: boolean
   message?: string
   estimate_message?: string
 }

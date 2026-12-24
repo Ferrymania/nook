@@ -150,56 +150,6 @@ func (t *TheTVDBProvider) SearchSeries(ctx context.Context, query string) (*Matc
 	return m, nil
 }
 
-func (t *TheTVDBProvider) GetSeriesEpisodeCount(ctx context.Context, seriesID string) (int, error) {
-	if !t.Enabled() || strings.TrimSpace(seriesID) == "" {
-		return 0, nil
-	}
-	tok, err := t.Login(ctx)
-	if err != nil {
-		return 0, err
-	}
-	id := normalizeTheTVDBSeriesID(seriesID)
-	u := fmt.Sprintf("%s/series/%s/extended?meta=episodes", t.runtimeConfig(ctx).BaseURL, urlEscape(id))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := t.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return 0, fmt.Errorf("thetvdb series detail: %d", resp.StatusCode)
-	}
-	var out struct {
-		Data struct {
-			Episodes []struct {
-				ID           int    `json:"id"`
-				Name         string `json:"name"`
-				Number       int    `json:"number"`
-				SeasonNumber int    `json:"seasonNumber"`
-				Type         string `json:"type"`
-			} `json:"episodes"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, episode := range out.Data.Episodes {
-		if episode.SeasonNumber == 0 || strings.EqualFold(episode.Type, "special") {
-			continue
-		}
-		count++
-	}
-	if count > 0 {
-		return count, nil
-	}
-	return len(out.Data.Episodes), nil
-}
-
 func (t *TheTVDBProvider) GetSeriesMatchByID(ctx context.Context, seriesID string) (*Match, error) {
 	if !t.Enabled() || strings.TrimSpace(seriesID) == "" {
 		return nil, nil

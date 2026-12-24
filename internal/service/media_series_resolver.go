@@ -36,18 +36,6 @@ func analyzeMediaSeriesKey(item model.Media) mediaSeriesKeyInputs {
 	}
 }
 
-func analyzeMediaSeriesKeys(items []model.Media) []mediaSeriesKeyInputs {
-	inputs := make([]mediaSeriesKeyInputs, len(items))
-	for i := range items {
-		inputs[i] = analyzeMediaSeriesKey(items[i])
-	}
-	return inputs
-}
-
-func newMediaSeriesKeyResolver(items []model.Media) mediaSeriesKeyResolver {
-	return newMediaSeriesKeyResolverFromInputs(analyzeMediaSeriesKeys(items))
-}
-
 func newMediaSeriesKeyResolverFromInputs(inputs []mediaSeriesKeyInputs) mediaSeriesKeyResolver {
 	resolver := mediaSeriesKeyResolver{
 		pathCounts:     make(map[string]int),

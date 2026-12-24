@@ -23,7 +23,7 @@ func (e *EmbyService) movieLibraryHasEpisodicContent(ctx context.Context, librar
 		return false, nil
 	}
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
-		Where("library_id IN ?", e.mergedLibraryIDs(ctx, libraryID)).
+		Where("library_id = ?", libraryID).
 		Where("(season_num > 0 OR episode_num > 0) AND ("+clause+")", args...)
 	var count int64
 	if err := q.Limit(1).Count(&count).Error; err != nil {
@@ -48,11 +48,10 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		}, nil
 	}
 
-	libIDs := e.mergedLibraryIDs(ctx, p.ParentID)
 	apply := func(q *gorm.DB) *gorm.DB {
 		q = e.applyUserMediaVisibility(ctx, q, p.UserID)
 		if p.ParentID != "" {
-			q = q.Where("library_id IN ?", libIDs)
+			q = q.Where("library_id = ?", p.ParentID)
 		}
 		if p.SearchTerm != "" {
 			// 方言相关的 ILIKE/LIKE：PostgreSQL 的 LIKE 区分大小写，
@@ -196,33 +195,6 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 	return out, nil
 }
 
-// embyPayloadCreatedAt 从 item payload 里取 DateCreated(time.Time),用于合并排序。
-func embyPayloadCreatedAt(item map[string]any) time.Time {
-	if item == nil {
-		return time.Time{}
-	}
-	if v, ok := item["DateCreated"].(time.Time); ok {
-		return v
-	}
-	return time.Time{}
-}
-
-func embyPayloadReleaseSortTime(item map[string]any) time.Time {
-	if item == nil {
-		return time.Time{}
-	}
-	if v, ok := item["PremiereDate"].(time.Time); ok {
-		return v
-	}
-	if v, ok := parseEmbyPayloadDate(anyString(item["PremiereDate"])); ok {
-		return v
-	}
-	if year, ok := item["ProductionYear"].(int); ok && year > 0 {
-		return time.Date(year, time.December, 31, 0, 0, 0, 0, time.UTC)
-	}
-	return embyPayloadCreatedAt(item)
-}
-
 func (e *EmbyService) libraryIsEpisodic(ctx context.Context, libraryID string) (bool, error) {
 	if strings.TrimSpace(libraryID) == "" {
 		return false, nil
@@ -235,7 +207,7 @@ func (e *EmbyService) libraryIsEpisodic(ctx context.Context, libraryID string) (
 	}
 	var count int64
 	err := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
-		Where("library_id IN ? AND (season_num > 0 OR episode_num > 0)", e.mergedLibraryIDs(ctx, libraryID)).
+		Where("library_id = ? AND (season_num > 0 OR episode_num > 0)", libraryID).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -347,24 +319,4 @@ func embyMediaPathLooksEpisodic(path string) bool {
 		}
 	}
 	return false
-}
-
-func parseEmbyPayloadDate(s string) (time.Time, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02T15:04:05.9999999Z",
-		"2006-01-02T15:04:05.9999999",
-		"2006-01-02T15:04:05",
-		"2006-01-02",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
 }

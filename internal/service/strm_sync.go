@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1887,6 +1888,17 @@ func (st *strmSyncState) cleanupBatchRedundantFiles(deletesByParent map[string][
 	}()
 }
 
+func normalizeRemotePath(p string) string {
+	p = strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	if p == "" || p == "." {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return path.Clean(p)
+}
+
 // remoteUploadPath 远端元数据目标路径 = 同步目录远端根 + 相对路径。
 func (st *strmSyncState) remoteUploadPath(rel string) string {
 	root := strings.TrimRight(normalizeRemotePath(st.p.RemotePath), "/")
@@ -1919,19 +1931,6 @@ func (st *strmSyncState) uploadRemoteTarget(rel string) string {
 		return ""
 	}
 	return st.remoteUploadPath(rel)
-}
-
-// taskExists 检查是否已有同目录、同目标的进行中/已完成任务（避免重复入队）。
-func (st *strmSyncState) taskExists(kind, syncPathID, localPath string) bool {
-	ctx := st.ctx
-	var count int64
-	switch kind {
-	case "download":
-		count = st.s.repo.StrmDownload.CountActive(ctx, syncPathID, localPath)
-	default:
-		count = st.s.repo.StrmUpload.CountActive(ctx, syncPathID, localPath)
-	}
-	return count > 0
 }
 
 // pruneLocal cleans up stale STRMs after a complete scan. A missing remote

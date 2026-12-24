@@ -27,8 +27,7 @@ func libraryFilterFrom(visibility MediaVisibility, filters MediaListFilters) rep
 // LibraryFacets 返回某个库的筛选项。类型统计复用 MediaDiscoveryService，
 // 避免在筛选面板与 Emby /Genres 之间出现两套口径。
 //
-// 作用范围必须与列表查询一致：列表用的是「合并网盘库」后的库 ID 集合，因此这
-// 里也把可见性收窄到同一集合，否则筛选项会漏掉列表里真实存在的条目。
+// 与列表查询使用同一媒体库和内容分级限制。
 func (s *MediaService) LibraryFacets(
 	ctx context.Context,
 	libraryID string,
@@ -39,17 +38,13 @@ func (s *MediaService) LibraryFacets(
 	if s == nil || s.repo == nil || s.repo.Media == nil {
 		return facets, nil
 	}
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	merged, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return facets, err
-	}
-	scoped, ok := scopeVisibilityToLibraries(visibility, merged)
-	if !ok {
+	if !LibraryIDAllowed(visibility, libraryID) {
 		facets.Genres = []GenreCount{}
 		return facets, nil
 	}
 
+	scoped := visibility
+	scoped.AllowedLibraryIDs = []string{libraryID}
 	yearMin, yearMax, err := s.repo.Media.YearRange(ctx, libraryFilterFrom(scoped, MediaListFilters{}))
 	if err != nil {
 		return facets, err
@@ -70,31 +65,6 @@ func (s *MediaService) LibraryFacets(
 	return facets, nil
 }
 
-// scopeVisibilityToLibraries 把可见性收窄到给定库集合。
-//
-// 返回 ok=false 表示「这些库与用户的可见性没有交集」——此时必须返回空结果，
-// 而不是退化成不过滤，否则受限用户会看到别人的库。
-func scopeVisibilityToLibraries(visibility MediaVisibility, libraryIDs []string) (MediaVisibility, bool) {
-	allowed := make(map[string]struct{}, len(visibility.AllowedLibraryIDs))
-	for _, id := range visibility.AllowedLibraryIDs {
-		allowed[id] = struct{}{}
-	}
-	out := make([]string, 0, len(libraryIDs))
-	for _, id := range libraryIDs {
-		if len(allowed) > 0 {
-			if _, ok := allowed[id]; !ok {
-				continue
-			}
-		}
-		out = append(out, id)
-	}
-	if len(out) == 0 {
-		return visibility, false
-	}
-	visibility.AllowedLibraryIDs = out
-	return visibility, true
-}
-
 // RandomMedia selects one visible item using count and a random offset, avoiding a full random sort.
 func (s *MediaService) RandomMedia(
 	ctx context.Context,
@@ -105,11 +75,7 @@ func (s *MediaService) RandomMedia(
 	if s == nil || s.repo == nil || s.repo.Media == nil {
 		return nil, nil
 	}
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := libraryFilterFrom(visibility, filters)
 
 	_, total, err := s.repo.Media.ListByLibrariesFiltered(ctx, libraryIDs, 0, 1, filter)

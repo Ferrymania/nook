@@ -79,7 +79,6 @@ type seriesCardGroup struct {
 
 // libraryRowsWithIndex 返回整库行与预计算剧集索引（带对象缓存）。
 func (s *MediaService) libraryRowsWithIndex(ctx context.Context, libraryID string, visibility MediaVisibility) (*libraryRowsCacheValue, error) {
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
 	cacheKey := s.libraryRowsCacheKey(libraryID, visibility)
 	value, err, _ := s.libraryRowsFlight.Do(cacheKey, func() (any, error) {
 		if s.cache != nil {
@@ -362,18 +361,15 @@ func (s *MediaService) ListMediaEpisodes(ctx context.Context, mediaID string, vi
 		return []model.Media{*target}, nil
 	}
 	if seriesID := strings.TrimSpace(target.SeriesID); seriesID != "" {
-		libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, target.LibraryID)
-		if err == nil && len(libraryIDs) > 0 {
-			rows, queryErr := s.repo.Media.ListByLibrariesFilteredNoCount(ctx, libraryIDs, 0, maxMediaSearchLimit, repository.MediaQueryFilter{
-				AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
-				ContentRatingPolicy: visibility.ContentRatingPolicy,
-				SeriesID:            seriesID,
-			})
-			if queryErr == nil && len(rows) > 1 {
-				s.attachLibraryMetadata(ctx, rows)
-				sortEpisodesForDisplay(rows)
-				return rows, nil
-			}
+		rows, queryErr := s.repo.Media.ListByLibrariesFilteredNoCount(ctx, []string{target.LibraryID}, 0, maxMediaSearchLimit, repository.MediaQueryFilter{
+			AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
+			ContentRatingPolicy: visibility.ContentRatingPolicy,
+			SeriesID:            seriesID,
+		})
+		if queryErr == nil && len(rows) > 1 {
+			s.attachLibraryMetadata(ctx, rows)
+			sortEpisodesForDisplay(rows)
+			return rows, nil
 		}
 	}
 	cache, err := s.libraryRowsWithIndex(ctx, target.LibraryID, visibility)
@@ -463,11 +459,7 @@ func libraryUsesSingleMediaRows(libraryType string) bool {
 }
 
 func (s *MediaService) listAllMediaVisible(ctx context.Context, libraryID string, visibility MediaVisibility) ([]model.Media, int64, error) {
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, 0, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
@@ -629,16 +621,7 @@ func librarySpecificityScore(media model.Media) int {
 		return 0
 	}
 	normalized := strings.TrimRight(strings.ReplaceAll(rawPath, "\\", "/"), "/")
-	lower := strings.ToLower(normalized)
-	if strings.HasPrefix(lower, "cloud://") {
-		rest := normalized[len("cloud://"):]
-		slash := strings.Index(rest, "/")
-		if slash < 0 || slash == len(rest)-1 {
-			return 0
-		}
-		return 100 + len(nonEmptySlashParts(rest[slash+1:]))
-	}
-	return 200 + len(nonEmptySlashParts(normalized))
+	return 1 + len(nonEmptySlashParts(normalized))
 }
 
 func nonEmptySlashParts(value string) []string {
@@ -676,14 +659,4 @@ func seriesArtworkScore(media model.Media) int {
 		return 20
 	}
 	return 30
-}
-
-func minInt64(a int64, b int) int {
-	if a <= 0 {
-		return 0
-	}
-	if a > int64(b) {
-		return b
-	}
-	return int(a)
 }

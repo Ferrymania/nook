@@ -161,9 +161,3 @@ func hasFFmpegListEntry(output, name string) bool {
 	}
 	return false
 }
-
-// HumanFFmpegProfile is exposed for the admin UI / settings view.
-func (t *TranscoderService) HumanFFmpegProfile() string {
-	return fmt.Sprintf("ffmpeg=%s, encoder=%s, output=%s",
-		t.cfg.App.FFmpegPath, t.cfg.Transcoder.Encoder, filepath.Join(t.cfg.Cache.CacheDir, "hls"))
-}
