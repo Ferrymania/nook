@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,17 +20,15 @@ func TestAPIConfigRejectsPlaintextStoredKey(t *testing.T) {
 	repos := repository.New(newServiceTestDB(t))
 	cipher := NewCryptoService("test-secret", zap.NewNop())
 	svc := NewAPIConfigService(zap.NewNop(), repos, cipher)
-	connection := NewApiConfigService(nil, zap.NewNop(), repos, cipher)
 	const plaintext = "plaintext-api-key-fixture"
 	if err := repos.DB.Create(&model.APIConfig{Provider: "tmdb", APIKey: plaintext}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for name, read := range map[string]func() error{
-		"resolve":         func() error { _, err := svc.Resolve(t.Context(), "tmdb"); return err },
-		"get":             func() error { _, err := svc.Get(t.Context(), "tmdb"); return err },
-		"list":            func() error { _, err := svc.List(t.Context()); return err },
-		"connection get":  func() error { _, err := connection.GetByProvider(t.Context(), "tmdb"); return err },
-		"connection list": func() error { _, err := connection.List(t.Context()); return err },
+		"resolve":    func() error { _, err := svc.Resolve(t.Context(), "tmdb"); return err },
+		"get":        func() error { _, err := svc.Get(t.Context(), "tmdb"); return err },
+		"list":       func() error { _, err := svc.List(t.Context()); return err },
+		"connection": func() error { _, err := svc.TestConnection(t.Context(), "tmdb"); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := read()
@@ -47,6 +47,59 @@ func TestAPIConfigRejectsPlaintextStoredKey(t *testing.T) {
 	resolved, err := svc.Resolve(t.Context(), "tmdb")
 	if err != nil || resolved.APIKey != replacement {
 		t.Fatalf("replacement key must be encrypted and readable: %v", err)
+	}
+}
+
+func TestAPIConfigConnectionUsesSavedCredentials(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	log := zap.NewNop()
+	svc := NewAPIConfigService(log, repository.New(newServiceTestDB(t)), NewCryptoService("test-secret", log))
+	key := "fixture+key&value"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/proxy/configuration":
+			if r.URL.Query().Get("api_key") != key || r.Header.Get("Authorization") != "" {
+				t.Error("expected TMDb query authentication")
+			}
+		case "/v1/models":
+			if r.Header.Get("Authorization") != "Bearer "+key || r.URL.RawQuery != "" {
+				t.Error("expected bearer authentication")
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			t.Errorf("unexpected connection test path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	svc.tmdbProxy = server.URL + "/proxy/"
+
+	if got, err := svc.TestConnection(ctx, "tmdb"); got != "error" || err == nil {
+		t.Fatalf("missing configuration = %q, %v", got, err)
+	}
+	for _, provider := range []string{"tmdb", "openai", "deepseek", "siliconflow", "bangumi"} {
+		base, want := server.URL+"/v1", "invalid"
+		switch provider {
+		case "tmdb":
+			base, want = "", "success"
+		case "bangumi":
+			want = "unknown"
+		}
+		view, err := svc.Update(ctx, provider, APIConfigPatch{APIKey: &key, BaseURL: &base})
+		if err != nil || view.Enabled || !view.HasKey || view.MaskedKey == key {
+			t.Fatalf("%s: expected disabled provider with a masked key, err = %v", provider, err)
+		}
+		got, err := svc.TestConnection(ctx, provider)
+		if got != want || (err == nil) != (want == "success") {
+			t.Fatalf("%s: got %q, %v, want %q", provider, got, err, want)
+		}
+	}
+	if err := svc.Delete(ctx, "tmdb"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.TestConnection(ctx, "tmdb"); got != "error" || err == nil || err.Error() != "API key is required" {
+		t.Fatalf("cleared key = %q, %v", got, err)
 	}
 }
 

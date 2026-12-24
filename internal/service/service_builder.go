@@ -88,6 +88,7 @@ func (b *serviceContainerBuilder) initProviderServices() {
 
 	b.c.Crypto = NewCryptoService(b.cfg.Secrets.JWTSecret, b.log)
 	b.c.APIConfig = NewAPIConfigService(b.log, b.repos, b.c.Crypto)
+	b.c.APIConfig.tmdbProxy = b.cfg.Secrets.TMDbAPIProxy
 	b.c.APIConfig.deploymentKeys = map[string]bool{
 		"tmdb":    strings.TrimSpace(b.cfg.Secrets.TMDbAPIKey) != "",
 		"thetvdb": strings.TrimSpace(b.cfg.Secrets.TheTVDBAPIKey) != "",
@@ -210,7 +211,6 @@ func (b *serviceContainerBuilder) initIdentityServices() {
 	b.c.Telegram.SetStrmService(b.c.Strm)
 	b.c.Telegram.SetSessionTracker(b.c.Sessions)
 	b.c.Device.SetAdminNotifier(b.c.Telegram.SendToAdmin)
-	b.c.ApiConfig = NewApiConfigService(b.cfg, b.log, b.repos, b.c.Crypto)
 }
 
 func (b *serviceContainerBuilder) initImageProxy() {

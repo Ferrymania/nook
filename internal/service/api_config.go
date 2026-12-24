@@ -4,7 +4,7 @@
 // transparently encrypts the api_key column on write and decrypts it on
 // read so values stored on disk are useless without the JWT secret.
 //
-// On first read it seeds the table with the providers supported by
+// On startup it seeds the table with the providers supported by
 // Nook today (TMDb / Bangumi / TheTVDB / Fanart / OpenAI).
 package service
 
@@ -31,6 +31,7 @@ type APIConfigService struct {
 	crypto         *CryptoService
 	onChange       func()
 	deploymentKeys map[string]bool
+	tmdbProxy      string
 }
 
 // NewAPIConfigService is the constructor.
@@ -38,27 +39,28 @@ func NewAPIConfigService(log *zap.Logger, repo *repository.Container, crypto *Cr
 	return &APIConfigService{log: log, repo: repo, crypto: crypto}
 }
 
-// SeedDefaults adds disabled providers without changing existing configurations.
-func (s *APIConfigService) SeedDefaults(ctx context.Context) error {
-	defaults := []model.APIConfig{
-		{Provider: "tmdb", BaseURL: "https://api.themoviedb.org/3", Description: "TMDb (movies + tv)"},
+// These providers are both seeded at startup and visible in settings.
+func defaultAPIConfigs() []model.APIConfig {
+	return []model.APIConfig{
+		{Provider: "tmdb", BaseURL: tmdbDefaultBaseURL, Description: "TMDb (movies + tv)"},
 		{Provider: "bangumi", BaseURL: "https://api.bgm.tv", Description: "Bangumi (anime)"},
 		{Provider: "thetvdb", BaseURL: "https://api4.thetvdb.com/v4", Description: "TheTVDB (tv)"},
 		{Provider: "fanart", BaseURL: "https://webservice.fanart.tv/v3", Description: "Fanart.tv (artwork)"},
-		{Provider: "openai", BaseURL: "https://api.openai.com/v1", Description: "OpenAI-compatible (smart search)"},
+		{Provider: "openai", BaseURL: openAIDefaultBaseURL, Description: "OpenAI-compatible (smart search)"},
 	}
-	for i := range defaults {
-		var existing model.APIConfig
-		err := s.repo.DB.WithContext(ctx).
-			Where("provider = ?", defaults[i].Provider).
-			First(&existing).Error
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+}
+
+// SeedDefaults adds disabled providers without changing existing configurations.
+func (s *APIConfigService) SeedDefaults(ctx context.Context) error {
+	for _, cfg := range defaultAPIConfigs() {
+		existing, err := s.findByProvider(ctx, cfg.Provider)
+		if err != nil {
 			return err
 		}
-		if err := s.repo.DB.WithContext(ctx).Create(&defaults[i]).Error; err != nil {
+		if existing != nil {
+			continue
+		}
+		if err := s.repo.DB.WithContext(ctx).Create(&cfg).Error; err != nil {
 			return err
 		}
 	}
@@ -83,9 +85,13 @@ type PublicView struct {
 
 // List returns visible API configurations, with configured keys first.
 func (s *APIConfigService) List(ctx context.Context) ([]PublicView, error) {
+	var providers []string
+	for _, cfg := range defaultAPIConfigs() {
+		providers = append(providers, cfg.Provider)
+	}
 	var rows []model.APIConfig
 	if err := s.repo.DB.WithContext(ctx).
-		Where("provider IN ?", []string{"tmdb", "bangumi", "thetvdb", "fanart", "openai"}).
+		Where("provider IN ?", providers).
 		Order("provider asc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -112,9 +118,7 @@ func (s *APIConfigService) Get(ctx context.Context, provider string) (*PublicVie
 	return s.toPublic(row)
 }
 
-// Resolve returns the decrypted key + base url ready for use by an HTTP
-// client. Empty struct (with no error) when the provider is unknown or
-// the API key is empty.
+// Resolved holds the credentials for internal clients only.
 type Resolved struct {
 	Found   bool
 	APIKey  string
@@ -135,16 +139,9 @@ func (s *APIConfigService) Resolve(ctx context.Context, provider string) (Resolv
 		s.log.Warn("api_config.resolve: provider not found", zap.String("provider", provider))
 		return Resolved{}, nil
 	}
-	key, err := s.crypto.Decrypt(row.APIKey)
+	resolved, err := s.resolveRow(row)
 	if err != nil {
-		return Resolved{}, fmt.Errorf("读取 %s API 密钥失败: %w", provider, err)
-	}
-	resolved := Resolved{
-		Found:   true,
-		APIKey:  key,
-		BaseURL: row.BaseURL,
-		Extra:   row.Extra,
-		Enabled: row.Enabled && s.canEnable(provider, key),
+		return Resolved{}, err
 	}
 	s.log.Debug("api_config.resolve: success",
 		zap.String("provider", provider),
@@ -269,25 +266,39 @@ func (s *APIConfigService) findByProvider(ctx context.Context, provider string) 
 	return &row, nil
 }
 
-func (s *APIConfigService) toPublic(r *model.APIConfig) (*PublicView, error) {
-	plain, err := s.crypto.Decrypt(r.APIKey)
+func (s *APIConfigService) resolveRow(row *model.APIConfig) (Resolved, error) {
+	key, err := s.crypto.Decrypt(row.APIKey)
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s API 密钥失败: %w", r.Provider, err)
+		return Resolved{}, fmt.Errorf("读取 %s API 密钥失败: %w", row.Provider, err)
+	}
+	return Resolved{
+		Found:   true,
+		APIKey:  key,
+		BaseURL: row.BaseURL,
+		Extra:   row.Extra,
+		Enabled: row.Enabled && s.canEnable(row.Provider, key),
+	}, nil
+}
+
+func (s *APIConfigService) toPublic(r *model.APIConfig) (*PublicView, error) {
+	cfg, err := s.resolveRow(r)
+	if err != nil {
+		return nil, err
 	}
 	pv := PublicView{
 		ID:            r.ID,
 		Provider:      r.Provider,
-		BaseURL:       r.BaseURL,
-		Extra:         r.Extra,
-		Enabled:       r.Enabled && s.canEnable(r.Provider, plain),
+		BaseURL:       cfg.BaseURL,
+		Extra:         cfg.Extra,
+		Enabled:       cfg.Enabled,
 		KeyFromConfig: s.deploymentKeys[r.Provider],
 		Description:   r.Description,
-		HasKey:        plain != "",
+		HasKey:        cfg.APIKey != "",
 		CreatedAt:     r.CreatedAt,
 		UpdatedAt:     r.UpdatedAt,
 	}
 	if pv.HasKey {
-		pv.MaskedKey = MaskAPIKey(plain)
+		pv.MaskedKey = MaskAPIKey(cfg.APIKey)
 	}
 	return &pv, nil
 }

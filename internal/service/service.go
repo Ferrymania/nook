@@ -51,7 +51,6 @@ type Container struct {
 	Permissions  *PermissionService
 	ReleaseCheck *ReleaseCheckService
 	Token        *TokenService
-	ApiConfig    *ApiConfigService
 	Device       *DeviceService
 	Telegram     *TelegramService
 	Discovery    *MediaDiscoveryService

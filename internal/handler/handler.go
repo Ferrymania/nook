@@ -46,10 +46,3 @@ func healthCheck(c *gin.Context) {
 func versionInfo(c *gin.Context) {
 	c.JSON(200, gin.H{"name": "Nook", "version": "0.1.0"})
 }
-
-// ─── 权限 Handler 包装 ────────────────────────────────────────────────────────
-
-func getMyPermissionsHandler(svc *service.Container) gin.HandlerFunc {
-	h := NewPermissionHandler(svc, svc.Log)
-	return h.GetMyPermissions
-}

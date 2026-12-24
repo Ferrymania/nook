@@ -26,80 +26,43 @@ func NewPermissionService(log *zap.Logger, repo *repository.Container) *Permissi
 	return &PermissionService{log: log, repo: repo}
 }
 
-// Defaults returns a non-admin's default permission set.
+// DefaultPermissions returns the permissions stored for a new user.
 func DefaultPermissions(userID string) *model.UserPermission {
+	return PermissionsForRole(userID, "user")
+}
+
+// PermissionsForRole returns the grants implied by the role alone.
+func PermissionsForRole(userID, role string) *model.UserPermission {
+	admin := role == "admin"
 	return &model.UserPermission{
 		UserID:            userID,
 		CanViewDashboard:  true,
 		CanPlayMedia:      true,
 		CanFavorite:       true,
 		CanViewHistory:    true,
-		CanEditMedia:      false,
-		CanRescrape:       false,
-		CanUseAI:          false,
-		CanCaptureFrames:  false,
-		CanManageSites:    false,
-		CanUseAIAssistant: false,
-		CanManageUsers:    false,
-		CanManageStrm:     false,
-		CanAccessSettings: false,
+		CanEditMedia:      admin,
+		CanRescrape:       admin,
+		CanUseAI:          admin,
+		CanCaptureFrames:  admin,
+		CanManageSites:    admin,
+		CanUseAIAssistant: admin,
+		CanManageUsers:    admin,
+		CanManageStrm:     admin,
+		CanAccessSettings: admin,
 	}
-}
-
-// adminGrant returns the all-true permission set for admin users.
-func adminGrant(userID string) *model.UserPermission {
-	return &model.UserPermission{
-		UserID:            userID,
-		CanViewDashboard:  true,
-		CanPlayMedia:      true,
-		CanFavorite:       true,
-		CanViewHistory:    true,
-		CanEditMedia:      true,
-		CanRescrape:       true,
-		CanUseAI:          true,
-		CanCaptureFrames:  true,
-		CanManageSites:    true,
-		CanUseAIAssistant: true,
-		CanManageUsers:    true,
-		CanManageStrm:     true,
-		CanAccessSettings: true,
-	}
-}
-
-func FallbackPermissions(userID, role string) *model.UserPermission {
-	if role == "admin" {
-		return adminGrant(userID)
-	}
-	return DefaultPermissions(userID)
 }
 
 // Effective returns the permission set the React UI should consume.
 // Admins skip the table entirely and get a synthetic all-grant row.
 func (s *PermissionService) Effective(ctx context.Context, userID string) (*model.UserPermission, error) {
 	u, err := s.repo.User.FindByID(ctx, userID)
-	if err != nil {
+	if err != nil || u == nil {
 		return nil, err
-	}
-	if u == nil {
-		return nil, nil
 	}
 	if u.Role == "admin" {
-		return adminGrant(userID), nil
+		return PermissionsForRole(userID, u.Role), nil
 	}
-	row, err := s.repo.Permission.FindByUserID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if row != nil {
-		return row, nil
-	}
-	// Seed defaults on first read so subsequent updates have a row to
-	// patch.
-	def := DefaultPermissions(userID)
-	if err := s.repo.Permission.Upsert(ctx, def); err != nil {
-		return nil, err
-	}
-	return def, nil
+	return s.EnsureForUser(ctx, userID)
 }
 
 // Save persists the user permission patch (admin only — caller checks).
@@ -112,17 +75,10 @@ func (s *PermissionService) Save(ctx context.Context, userID string, in *model.U
 // If one already exists it is a no-op; otherwise a default row is created.
 func (s *PermissionService) EnsureForUser(ctx context.Context, userID string) (*model.UserPermission, error) {
 	row, err := s.repo.Permission.FindByUserID(ctx, userID)
-	if err != nil {
-		return nil, err
+	if err != nil || row != nil {
+		return row, err
 	}
-	if row != nil {
-		return row, nil
-	}
-	def := DefaultPermissions(userID)
-	if err := s.repo.Permission.Upsert(ctx, def); err != nil {
-		return nil, err
-	}
-	return def, nil
+	return s.repo.Permission.CreateIfMissing(ctx, DefaultPermissions(userID))
 }
 
 // Reset reverts to the non-admin defaults.

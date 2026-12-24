@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
@@ -13,18 +14,25 @@ import (
 // PermissionRepository persists model.UserPermission records.
 type PermissionRepository struct{ db *gorm.DB }
 
-// Create inserts a new permission record.
-func (r *PermissionRepository) Create(ctx context.Context, p *model.UserPermission) error {
-	return r.db.WithContext(ctx).Create(p).Error
+// CreateIfMissing keeps any grants written between the initial lookup and insert.
+func (r *PermissionRepository) CreateIfMissing(ctx context.Context, p *model.UserPermission) (*model.UserPermission, error) {
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}},
+		DoNothing: true,
+	}).Create(p)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return r.FindByUserID(ctx, p.UserID)
+	}
+	return p, nil
 }
 
 // FindByUserID returns the permission record for a user, or (nil, nil) when absent.
 func (r *PermissionRepository) FindByUserID(ctx context.Context, userID string) (*model.UserPermission, error) {
 	var p model.UserPermission
-	err := func() error {
-		p = model.UserPermission{}
-		return r.db.WithContext(ctx).Where("user_id = ?", userID).First(&p).Error
-	}()
+	err := r.db.WithContext(ctx).Where("user_id = ?", userID).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -55,22 +63,11 @@ func (r *PermissionRepository) Upsert(ctx context.Context, p *model.UserPermissi
 		}
 		p.ID = existing.ID
 		p.CreatedAt = existing.CreatedAt
-		return tx.Model(&existing).Updates(map[string]any{
-			"can_view_dashboard":   p.CanViewDashboard,
-			"can_play_media":       p.CanPlayMedia,
-			"can_favorite":         p.CanFavorite,
-			"can_view_history":     p.CanViewHistory,
-			"can_edit_media":       p.CanEditMedia,
-			"can_rescrape":         p.CanRescrape,
-			"can_use_ai":           p.CanUseAI,
-			"can_capture_frames":   p.CanCaptureFrames,
-			"can_manage_sites":     p.CanManageSites,
-			"can_use_ai_assistant": p.CanUseAIAssistant,
-			"can_manage_users":     p.CanManageUsers,
-			"can_manage_strm":      p.CanManageStrm,
-			"can_access_settings":  p.CanAccessSettings,
-			"updated_at":           time.Now(),
-		}).Error
+		updates := map[string]any{"updated_at": time.Now()}
+		for key, granted := range p.PermissionMap() {
+			updates[key] = granted
+		}
+		return tx.Model(&existing).Updates(updates).Error
 	})
 }
 
