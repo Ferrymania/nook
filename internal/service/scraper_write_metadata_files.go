@@ -14,16 +14,11 @@ import (
 
 // Movies retain base-scoped sidecars. Episodes share content-addressed show
 // artwork; only their individual stills are written beside each episode.
-//
-// Cloud media (cloud:// paths) are skipped entirely — the media folder is not
-// writable for cloud mounts, and sidecars would be meaningless. Mirrors the
-// local/cloud gating used by writeMediaNFOAfterScrape.
 func (s *ScraperService) writeMediaArtworkFilesAfterScrape(ctx context.Context, m *model.Media, lib *model.Library, options ScrapeOptions) {
 	if s == nil || s.images == nil || m == nil {
 		return
 	}
-	cloudMedia := isCloudMediaPath(m.Path) || (lib != nil && isCloudMediaPath(lib.Path))
-	if cloudMedia {
+	if isMediaURI(m.Path) || (lib != nil && isMediaURI(lib.Path)) {
 		return
 	}
 	// Reload the media from the DB so we use the freshly-saved poster/backdrop

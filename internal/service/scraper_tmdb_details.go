@@ -187,8 +187,7 @@ func (s *ScraperService) writeMediaNFOAfterScrape(ctx context.Context, m *model.
 	if s == nil || m == nil {
 		return
 	}
-	cloudMedia := isCloudMediaPath(m.Path) || (lib != nil && isCloudMediaPath(lib.Path))
-	if cloudMedia {
+	if isMediaURI(m.Path) || (lib != nil && isMediaURI(lib.Path)) {
 		return
 	}
 	refreshed, err := s.repo.Media.FindByID(ctx, m.ID)

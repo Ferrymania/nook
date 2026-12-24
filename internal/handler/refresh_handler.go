@@ -73,20 +73,3 @@ func (h *RefreshHandler) RefreshToken(c *gin.Context) {
 		},
 	})
 }
-
-// Logout 登出当前用户。
-// POST /api/auth/logout
-func (h *RefreshHandler) Logout(c *gin.Context) {
-	clearAccessTokenCookie(c)
-	userID := c.GetString("ctx_user_id")
-	if userID == "" {
-		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "ok", "data": nil})
-		return
-	}
-
-	if err := h.svc.Auth.Logout(c.Request.Context(), userID); err != nil {
-		h.log.Warn("logout failed", zap.Error(err), zap.String("user_id", userID))
-	}
-
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "ok", "data": nil})
-}

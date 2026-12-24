@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -82,21 +81,6 @@ func ProtectedUserIDSet(ctx context.Context, repo *repository.Container) map[str
 		}
 	}
 	return out
-}
-
-// SaveProtectedUserIDSet persists the explicit protected user list.
-func SaveProtectedUserIDSet(ctx context.Context, repo *repository.Container, ids map[string]struct{}) error {
-	if repo == nil || repo.Setting == nil {
-		return nil
-	}
-	values := make([]string, 0, len(ids))
-	for id := range ids {
-		if strings.TrimSpace(id) != "" {
-			values = append(values, id)
-		}
-	}
-	sort.Strings(values)
-	return repo.Setting.Set(ctx, SettingProtectedUserIDs, strings.Join(values, ","))
 }
 
 // UserIsProtectedAccount reports whether a user is protected from destructive

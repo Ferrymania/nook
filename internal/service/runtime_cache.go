@@ -245,10 +245,6 @@ func (c *RuntimeCacheService) getMemoryWithStale(key string) ([]byte, bool, bool
 	return item.raw, true, !now.Before(item.expiresAt)
 }
 
-func (c *RuntimeCacheService) setMemory(key string, raw []byte, ttl time.Duration) {
-	c.setMemoryBytes(key, raw, ttl, false)
-}
-
 func (c *RuntimeCacheService) setMemoryOwned(key string, raw []byte, ttl time.Duration) {
 	c.setMemoryBytes(key, raw, ttl, true)
 }

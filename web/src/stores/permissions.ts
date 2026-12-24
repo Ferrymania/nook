@@ -82,8 +82,6 @@ export const defaultPermissions: Record<string, boolean> = {
   can_rescrape: false,
   can_use_ai: false,
   can_capture_frames: false,
-  can_manage_downloads: false,
-  can_manage_subscriptions: false,
   can_manage_sites: false,
   can_use_ai_assistant: false,
   can_manage_users: false,
@@ -101,8 +99,6 @@ export const permissionDisplayNames: Record<string, string> = {
   can_rescrape: '重新刮削',
   can_use_ai: '使用 AI 搜索',
   can_capture_frames: '截图',
-  can_manage_downloads: '管理下载',
-  can_manage_subscriptions: '管理订阅',
   can_manage_sites: '管理站点',
   can_use_ai_assistant: 'AI 助手',
   can_manage_users: '管理用户',
@@ -127,8 +123,6 @@ export const permissionCategories = {
   advanced: [
     'can_use_ai',
     'can_use_ai_assistant',
-    'can_manage_downloads',
-    'can_manage_subscriptions',
     'can_manage_sites',
   ],
   admin: [

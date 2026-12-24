@@ -45,8 +45,6 @@ export interface UserPermission {
   can_rescrape: boolean
   can_use_ai: boolean
   can_capture_frames: boolean
-  can_manage_downloads: boolean
-  can_manage_subscriptions: boolean
   can_manage_sites: boolean
   can_use_ai_assistant: boolean
   can_manage_users: boolean

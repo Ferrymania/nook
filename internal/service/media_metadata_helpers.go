@@ -2,6 +2,15 @@ package service
 
 import "strings"
 
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
 func normalizeMetadataMediaType(mediaType string) string {
 	switch strings.ToLower(strings.TrimSpace(mediaType)) {
 	case "movie", "film":
@@ -80,13 +89,4 @@ func metadataMatchTrusted(query string, sourceYear int, match *Match) bool {
 		}
 	}
 	return automaticMetadataTitleTrusted(query, match)
-}
-
-func contains(slice []string, s string) bool {
-	for _, v := range slice {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

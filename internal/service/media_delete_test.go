@@ -109,6 +109,21 @@ func TestDeleteMediaKeepsLocalFilesByDefault(t *testing.T) {
 	}
 }
 
+func TestMediaURIExcludesLocalFiles(t *testing.T) {
+	for path, want := range map[string]bool{
+		"cloud://openlist/Movie.mkv": true,
+		"https://server/video":       true,
+		"/media/Movies/Movie.strm":   false,
+		"C://Movies/Movie.strm":      false,
+		"C:\\Movies\\Movie.strm":     false,
+		"/media/title://Movie.mkv":   false,
+	} {
+		if got := isMediaURI(path); got != want {
+			t.Errorf("isMediaURI(%q) = %t, want %t", path, got, want)
+		}
+	}
+}
+
 func TestDeleteMediaSkipsCloudPaths(t *testing.T) {
 	db := newServiceTestDB(t, &model.Media{})
 	repos := repository.New(db)

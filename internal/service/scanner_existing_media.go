@@ -27,7 +27,7 @@ func (s *ScannerService) existingLocalMediaSnapshotForRoot(ctx context.Context, 
 	rootPath = strings.TrimSpace(rootPath)
 	query := s.repo.DB.WithContext(ctx).
 		Model(&model.Media{}).
-		Where("library_id = ? AND path NOT LIKE ?", libraryID, "cloud://%")
+		Where("library_id = ?", libraryID)
 	if rootID != "" {
 		// 兼容尚未回填 library_root_id 的旧数据；没有 root id 的行再由路径归属过滤。
 		query = query.Where("(library_root_id = ? OR library_root_id = '' OR library_root_id IS NULL)", rootID)
@@ -83,7 +83,7 @@ func (s *ScannerService) existingLocalMediaSnapshotForRoot(ctx context.Context, 
 			return nil, err
 		}
 		path = strings.TrimSpace(path)
-		if path == "" {
+		if path == "" || isMediaURI(path) {
 			continue
 		}
 		if rootPath != "" {

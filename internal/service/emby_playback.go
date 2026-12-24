@@ -102,21 +102,6 @@ var (
 	ErrSubtitleNotFound = fmt.Errorf("subtitle not found")
 )
 
-// ensureCloudTrackMetadata 在后台补齐云盘媒体的轨道元数据。
-//
-// 注意必须是异步的：此前这里在 PlaybackInfo 请求路径上同步执行
-// CloudResolve + ffprobe(HTTP)（最长 8 秒），既把第三方播放器的起播时间
-// 拖长到秒级，又让每一次点开详情/起播都可能触发一次云盘数据下载，是
-// Docker 部署下 CPU/带宽长期居高的来源之一。探测结果落库后，下一次
-// 请求自然能读到完整元数据。
-func mediaTrackMetadataMissing(m *model.Media) bool {
-	return m.DurationSec <= 0 ||
-		m.Width <= 0 ||
-		m.Height <= 0 ||
-		strings.TrimSpace(m.VideoCodec) == "" ||
-		strings.TrimSpace(m.AudioCodec) == ""
-}
-
 func parseCloudMediaPlaybackURL(raw string) (string, string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -135,30 +120,6 @@ func parseCloudMediaPlaybackURL(raw string) (string, string, bool) {
 	typ := strings.TrimSpace(path[idx+len(prefix):])
 	ref := strings.TrimSpace(u.Query().Get("ref"))
 	return typ, ref, typ != "" && ref != ""
-}
-
-func applyProbeResultToMediaValue(m *model.Media, probe *ProbeResult) {
-	if m == nil || probe == nil {
-		return
-	}
-	if probe.DurationSec > 0 {
-		m.DurationSec = probe.DurationSec
-	}
-	if probe.Width > 0 {
-		m.Width = probe.Width
-	}
-	if probe.Height > 0 {
-		m.Height = probe.Height
-	}
-	if strings.TrimSpace(probe.VideoCodec) != "" {
-		m.VideoCodec = probe.VideoCodec
-	}
-	if strings.TrimSpace(probe.AudioCodec) != "" {
-		m.AudioCodec = probe.AudioCodec
-	}
-	if strings.TrimSpace(probe.Container) != "" {
-		m.Container = probe.Container
-	}
 }
 
 // directPlayOnly reports whether the admin enabled「客户端直连解码」mode.
@@ -221,7 +182,7 @@ func (e *EmbyService) mediaSource(ctx context.Context, m *model.Media, asEmbedde
 		}
 	}
 	if strings.TrimSpace(m.STRMURL) != "" && playURL != "" {
-		// STRM / cloud:// media must stay behind a token-aware endpoint. When
+		// STRM media must stay behind a token-aware endpoint. When
 		// STRM playback is enabled we expose /api/stream so third-party clients
 		// follow the same STRM entry as generated .strm files; when disabled we
 		// expose /Videos/{id}/stream so playback uses the Emby 302/proxy path.
@@ -277,7 +238,7 @@ func (e *EmbyService) baseMediaSource(ctx context.Context, m *model.Media, conta
 // embyMediaSourcePath keeps Emby's Path field as a source identity rather
 // than a playback endpoint. OpenList and other path-based cloud providers
 // carry the real provider path in the internal cloud-play ref query. For
-// opaque provider refs, fall back to the display path stored in cloud://.
+// opaque provider refs, fall back to the stored media path.
 func embyMediaSourcePath(m *model.Media) string {
 	if m == nil {
 		return ""

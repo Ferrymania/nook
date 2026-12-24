@@ -466,33 +466,6 @@ func normalizeDanmakuSource(raw string) (string, error) {
 	return source, nil
 }
 
-// Fetch retrieves danmaku for the given media. keyword overrides the
-// media-derived search term (empty = use the video's own name); pass it from
-// the player when the user searches for a custom title. episodeID forces a
-// specific danmaku library chosen by the user (from a previous disambiguation
-// response); empty means auto-resolution through the dandanplay protocol:
-//
-//  1. match: MD5 of the first 16MB of the video (local file read directly,
-//     .strm resolved to a direct link and range-fetched) → /api/v2/match
-//     against the official endpoint, which yields the episode library id.
-//  2. scraped metadata: title + episode number + episode title, filtered by
-//     release year and subtitle to disambiguate same-name seasons.
-//  3. search by the playing file's name + episode number.
-//  4. current auto-identification (original name → title → file name + episode,
-//     single hit used, several hits returned as candidates for the player).
-//  5. manual: the player picks from the returned candidates (episodeID /
-//     keyword override).
-//
-// Comments are always fetched from the configured source first (when set)
-// and fall back to the official endpoint on failure. Only hash identification
-// always goes to the official endpoint.
-//
-// When danmaku is disabled the result carries Enabled=false so the player can
-// silently skip rendering.
-func (s *DanmakuService) Fetch(ctx context.Context, mediaID, keyword, episodeID string) (*DanmakuFetchResult, error) {
-	return s.FetchWithOptions(ctx, mediaID, keyword, episodeID, DanmakuFetchOptions{})
-}
-
 // FetchWithOptions 是 Fetch 的带偏好版本。结果按「配置源 + 媒体 + 关键词 +
 // 指定集 + 合并开关」缓存，并用 singleflight 合并并发请求，避免同一集被重复抓取。
 func (s *DanmakuService) FetchWithOptions(ctx context.Context, mediaID, keyword, episodeID string, opts DanmakuFetchOptions) (*DanmakuFetchResult, error) {

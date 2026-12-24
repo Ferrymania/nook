@@ -82,7 +82,7 @@ func NewWithVersion(cfg *config.Config, log *zap.Logger, repos *repository.Conta
 	return newServiceContainer(cfg, log, repos, version)
 }
 
-// Boot 启动后台工作进程（watcher, downloads poller, subscription scheduler）。
+// Boot 启动媒体库监听、STRM 同步及刮削等后台任务。
 // 在 AutoMigrate 后调用一次。
 func (c *Container) Boot() {
 	// Establish the notification baseline before watchers or sync can import.

@@ -22,7 +22,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	q = p.applyMedia(providerIDs.applyToMedia(q))
 	if p.ParentID != "" {
-		q = q.Where("library_id IN ? OR series_id = ?", e.mergedLibraryIDs(ctx, p.ParentID), p.ParentID)
+		q = q.Where("library_id = ? OR series_id = ?", p.ParentID, p.ParentID)
 	}
 	if p.SearchTerm != "" {
 		// Match search terms without case sensitivity.
@@ -109,7 +109,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 		// combined search uses the number of actual media cards.
 		fetchOffset, fetchLimit = 0, -1
 	} else if fetchLimit > 0 && collapseVersions {
-		// Duplicates across merged local/cloud libraries collapse into one Emby
+		// Multiple versions of a work collapse into one Emby
 		// item with multiple MediaSources. Fetch a wider window so duplicates do
 		// not consume the whole requested page.
 		fetchOffset = 0
@@ -251,7 +251,7 @@ func (e *EmbyService) collapseMediaVersionRows(ctx context.Context, rows []model
 	out := make([]model.Media, 0, len(rows))
 	indexByKey := make(map[string]int, len(rows))
 	for _, row := range rows {
-		key := e.mediaVersionKey(ctx, &row)
+		key := e.mediaVersionKey(&row)
 		if key == "" {
 			out = append(out, row)
 			continue
@@ -283,7 +283,7 @@ func (e *EmbyService) seriesItemsForLibrary(ctx context.Context, libraryID strin
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("season_num > 0 OR episode_num > 0")
 	q = e.applyUserMediaVisibility(ctx, q, p.UserID)
 	if libraryID != "" {
-		q = q.Where("library_id IN ?", e.mergedLibraryIDs(ctx, libraryID))
+		q = q.Where("library_id = ?", libraryID)
 	}
 	if p.SearchTerm != "" {
 		// Match search terms without case sensitivity.

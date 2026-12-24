@@ -88,7 +88,7 @@ func (e *EmbyService) loadUserVisibility(ctx context.Context, key string, revisi
 		}
 	}
 	cached = embyVisibilityCacheEntry{
-		visibility: ExpandMediaVisibilityForMergedCloudLibraries(loadCtx, e.repo, defaultMediaVisibility(user)),
+		visibility: defaultMediaVisibility(user),
 		admin:      user != nil && user.Role == "admin",
 		expiresAt:  time.Now().Add(embyVisibilityCacheTTL),
 	}
@@ -101,14 +101,6 @@ func (e *EmbyService) loadUserVisibility(ctx context.Context, key string, revisi
 		e.visibilityCache[key] = cached
 	}
 	return cached, nil
-}
-
-func (e *EmbyService) mergedLibraryIDs(ctx context.Context, libraryID string) []string {
-	ids, err := MergedLibraryIDsForLibrary(ctx, e.repo, libraryID)
-	if err != nil || len(ids) == 0 {
-		return []string{libraryID}
-	}
-	return ids
 }
 
 func cloneMediaVisibility(visibility MediaVisibility) MediaVisibility {

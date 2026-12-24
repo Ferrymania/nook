@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"context"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ func registerPublicAuthRoutes(api *gin.RouterGroup, svc *service.Container, log 
 	// protection. 30/min per IP tolerates many users behind a single NAT
 	// or reverse-proxy IP while still throttling password guessing.
 	authLimiter := middleware.NewRateLimiter(30, 1*time.Minute)
+	context.AfterFunc(svc.Context(), authLimiter.Close)
 
 	// Public auth.
 	auth := api.Group("/auth")

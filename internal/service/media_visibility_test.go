@@ -36,7 +36,7 @@ func TestMediaVisibilityUsesLibraryPermissionsRegardlessOfAdultMetadata(t *testi
 	rows := []model.Media{
 		{LibraryID: "allowed", Title: "普通电影", Path: "/media/adult/a.mkv"},
 		{LibraryID: "allowed", Title: "成人电影", Path: "/media/adult/b.mkv"},
-		{LibraryID: "denied", Title: "未授权电影", Path: "/media/movies/c.mkv"},
+		{LibraryID: "denied", Title: "未授权电影", Year: 1989, Genres: "Action", Path: "/media/movies/c.mkv"},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -66,6 +66,10 @@ func TestMediaVisibilityUsesLibraryPermissionsRegardlessOfAdultMetadata(t *testi
 	listed, total, err := svc.ListMediaVisible(t.Context(), "allowed", 1, 20, visibility)
 	if err != nil || total != 2 || len(listed) != 2 {
 		t.Fatalf("allowed list total=%d len=%d err=%v", total, len(listed), err)
+	}
+	facets, err := svc.LibraryFacets(t.Context(), "denied", visibility, NewMediaDiscoveryService(zap.NewNop(), repos))
+	if err != nil || facets.YearMin != 0 || facets.YearMax != 0 || len(facets.Genres) != 0 {
+		t.Fatalf("denied library facets=%+v err=%v", facets, err)
 	}
 	listed, total, err = svc.ListMediaVisible(t.Context(), "denied", 1, 20, visibility)
 	if err != nil || total != 0 || len(listed) != 0 {

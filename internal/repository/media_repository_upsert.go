@@ -90,7 +90,7 @@ func (r *MediaRepository) upsertWithDB(ctx context.Context, db *gorm.DB, m *mode
 	// 把行写回已删库），这条行会钉死在不存在的 library_id 上。media.path 是全局唯一
 	// 索引，重扫既插不进同路径新行，又因 LibraryID 非空而拒绝迁移归属，于是新库/重建库
 	// 永远查不到这些条目（表现为"扫描明明有文件，库却是空的"）。这里显式识别并允许迁移。
-	reclaimLibrary := r.mediaRowLibraryIsOrphaned(ctx, db, existing.LibraryID, m.LibraryID, m.Path)
+	reclaimLibrary := r.mediaRowLibraryIsOrphaned(ctx, db, existing.LibraryID, m.LibraryID)
 	updates := mediaUpsertUpdates(existing, *m, reclaimLibrary)
 	if adopted {
 		updates["path"] = m.Path
@@ -126,15 +126,11 @@ func (r *MediaRepository) upsertWithDB(ctx context.Context, db *gorm.DB, m *mode
 //
 // 结果就是新库 / 重建的同名库永远查不到这些条目，扫描报告有文件而库显示为空。
 // 这里把"原库已不存在"这种情况单独判定出来，交给扫描把归属迁移到当前库。
-func (r *MediaRepository) mediaRowLibraryIsOrphaned(ctx context.Context, db *gorm.DB, existingLibraryID, incomingLibraryID, incomingPath string) bool {
+func (r *MediaRepository) mediaRowLibraryIsOrphaned(ctx context.Context, db *gorm.DB, existingLibraryID, incomingLibraryID string) bool {
 	existingLibraryID = strings.TrimSpace(existingLibraryID)
 	incomingLibraryID = strings.TrimSpace(incomingLibraryID)
 	// 归属未变或原行为空（后者走既有的回填分支）时无需查库。
 	if existingLibraryID == "" || existingLibraryID == incomingLibraryID {
-		return false
-	}
-	// 云盘媒体的归属迁移由 addMediaPlacementUpdates 无条件处理，无需再查库。
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(incomingPath)), "cloud://") {
 		return false
 	}
 	if db == nil || !db.Migrator().HasTable(&model.Library{}) {
@@ -296,7 +292,7 @@ func addMediaExternalIDUpdates(updates map[string]any, existing, incoming model.
 
 func mediaCanRefreshExternalIDs(existingStatus string, incoming model.Media) bool {
 	return existingStatus == "pending" || existingStatus == "" || existingStatus == "no_match" ||
-		incoming.ScrapeStatus == "matched" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(incoming.Path)), "cloud://")
+		incoming.ScrapeStatus == "matched"
 }
 
 func addMatchedMediaMetadataUpdates(updates map[string]any, existing, incoming model.Media) {
@@ -339,16 +335,9 @@ func addMediaArtworkUpdates(updates map[string]any, existing, incoming model.Med
 }
 
 func addMediaPlacementUpdates(updates map[string]any, existing, incoming model.Media, reclaimLibrary bool) {
-	// 云盘媒体：同一 cloud:// 文件可能先被父目录库扫描入库，之后用户按二级
-	// 分类重新挂载/扫描到更精确的分类库。此时让 library_id 迁移到当前扫描库，
-	// 否则媒体被钉死在旧库、新分类库里看不到(表现为"媒体部分消失")。
-	// 本地媒体物理位置固定：仅在原 library_id 为空、或原库已不存在（孤儿行，
-	// reclaimLibrary）时才回填/迁移，既避免把仍属于其他库的本地媒体抢走，
-	// 又能让扫描回收被删除库遗留的行。
-	if isCloudMediaPath := strings.HasPrefix(strings.ToLower(strings.TrimSpace(incoming.Path)), "cloud://"); incoming.LibraryID != "" && incoming.LibraryID != existing.LibraryID {
-		if isCloudMediaPath || existing.LibraryID == "" || reclaimLibrary {
-			updates["library_id"] = incoming.LibraryID
-		}
+	// Only reclaim unassigned media or rows whose original library no longer exists.
+	if incoming.LibraryID != "" && incoming.LibraryID != existing.LibraryID && (existing.LibraryID == "" || reclaimLibrary) {
+		updates["library_id"] = incoming.LibraryID
 	}
 	if incoming.LibraryRootID != "" && incoming.LibraryRootID != existing.LibraryRootID {
 		updates["library_root_id"] = incoming.LibraryRootID

@@ -96,11 +96,6 @@ func (s *TokenService) IssuePair(ctx context.Context, user *model.User) (*TokenP
 	return s.issuePair(ctx, user, false, "")
 }
 
-// IssuePairBestEffort issues login tokens and persists the refresh token in the background if the database is temporarily unavailable.
-func (s *TokenService) IssuePairBestEffort(ctx context.Context, user *model.User) (*TokenPair, error) {
-	return s.issuePair(ctx, user, true, "")
-}
-
 func (s *TokenService) issuePair(ctx context.Context, user *model.User, bestEffort bool, deviceSessionID string) (*TokenPair, error) {
 	// 生成 Access Token
 	accessToken, err := s.issueAccessToken(user, deviceSessionID)

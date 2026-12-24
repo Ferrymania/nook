@@ -15,7 +15,6 @@ import {
 import { adminAPI } from '../api/admin'
 import { libraryAPI } from '../api/library'
 import type { Library, User } from '../types'
-import { libraryDisplayPath } from '../pages/libraryDisplayModel'
 import { SettingsSwitch } from './SettingsSection'
 
 type AdminUserLibrariesDialogProps = {
@@ -299,7 +298,7 @@ export function AdminUserLibrariesDialog({
                               className="truncate text-[10px] text-sand-500"
                               title={lib.path}
                             >
-                              {`${lib.type} · ${libraryDisplayPath(lib.path)}`}
+                              {`${lib.type} · ${lib.path}`}
                             </p>
                           </div>
                         </div>

@@ -230,10 +230,7 @@ func (p *PlaybackService) mutatePlaylist(ctx context.Context, id, uid string, ad
 		return tx.Model(&pl).Update("updated_at", gorm.Expr("CURRENT_TIMESTAMP")).Error
 	})
 }
-func (p *PlaybackService) AddToPlaylist(ctx context.Context, id, uid, mediaID string, admin bool) error {
-	_, err := p.AddPlaylistItems(ctx, id, uid, []string{mediaID}, admin)
-	return err
-}
+
 func (p *PlaybackService) AddPlaylistItems(ctx context.Context, id, uid string, ids []string, admin bool) (int, error) {
 	if err := p.EnsurePlaylistOwner(ctx, id, uid, admin); err != nil {
 		return 0, err

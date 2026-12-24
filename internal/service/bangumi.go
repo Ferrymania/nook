@@ -155,24 +155,6 @@ func (b *BangumiProvider) GetSubject(ctx context.Context, bangumiID int) (*Match
 	return m, nil
 }
 
-func (b *BangumiProvider) GetEpisodeCount(ctx context.Context, bangumiID int) (int, error) {
-	if bangumiID <= 0 {
-		return 0, nil
-	}
-	u := fmt.Sprintf("%s/v0/subjects/%d", b.runtimeConfig(ctx).BaseURL, bangumiID)
-	var subject struct {
-		Eps           int `json:"eps"`
-		TotalEpisodes int `json:"total_episodes"`
-	}
-	if err := b.getJSON(ctx, u, &subject); err != nil {
-		return 0, err
-	}
-	if subject.Eps > 0 {
-		return subject.Eps, nil
-	}
-	return subject.TotalEpisodes, nil
-}
-
 func (b *BangumiProvider) getJSON(ctx context.Context, u string, out any) error {
 	cfg := b.runtimeConfig(ctx)
 	if !cfg.Enabled {

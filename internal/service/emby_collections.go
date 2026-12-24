@@ -51,7 +51,7 @@ func (e *EmbyService) collectionSummaries(ctx context.Context, p ItemsParams) ([
 	movies := e.collectionMovieQuery(ctx, p.UserID)
 	scoped := p.ParentID != "" && p.ParentID != EmbyCollectionsFolderID
 	if scoped {
-		movies = movies.Where("media.library_id IN ?", e.mergedLibraryIDs(ctx, p.ParentID))
+		movies = movies.Where("media.library_id = ?", p.ParentID)
 	}
 	db := e.repo.DB.WithContext(ctx)
 	query := movieCollectionSummaryQuery(db, movies, nil, !scoped && e.playlistAdmin(ctx, p.UserID))

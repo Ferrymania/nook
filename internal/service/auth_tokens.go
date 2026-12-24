@@ -95,8 +95,3 @@ func (s *AuthService) RefreshTokens(ctx context.Context, refreshToken string) (*
 func (s *AuthService) RefreshBrowserTokens(ctx context.Context, token, browserID string) (*TokenPair, error) {
 	return s.tokenSvc.refresh(ctx, token, browserID)
 }
-
-// Logout 撤销用户的所有刷新令牌。
-func (s *AuthService) Logout(ctx context.Context, userID string) error {
-	return s.tokenSvc.RevokeAll(ctx, userID)
-}

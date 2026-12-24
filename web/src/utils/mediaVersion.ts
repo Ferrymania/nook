@@ -8,7 +8,7 @@ export function isStrmMedia(media?: Media | null): boolean {
   if (!media) return false
   const path = (media.path || '').toLowerCase()
   const strmUrl = (media.strm_url || '').toLowerCase()
-  return path.endsWith('.strm') || path.startsWith('cloud://') || Boolean(strmUrl.trim())
+  return path.endsWith('.strm') || Boolean(strmUrl.trim())
 }
 
 /** 从路径 / strm URL 推断真实视频容器扩展名（mkv/mp4…）。 */

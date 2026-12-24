@@ -6,7 +6,7 @@ import toast from 'react-hot-toast'
 import { LocalDirBrowserDialog } from '../components/LocalDirBrowserDialog'
 import type { Library, LibraryRoot } from '../types'
 import type { RootDraft } from './adminLibraryPanelModel'
-import { apiErrorMessage, displayLibraryRootName, displayLibraryRootPath, fallbackLibraryRoot, libraryTypeLabels, rootDraftKey } from './adminLibraryPanelModel'
+import { apiErrorMessage, displayLibraryRootName, fallbackLibraryRoot, libraryTypeLabels, rootDraftKey } from './adminLibraryPanelModel'
 
 type LibraryTableProps = {
   libs: Library[]
@@ -93,8 +93,8 @@ export function AdminLibraryTable({ libs, disabled = false, ...actions }: Librar
             <div className="nook-library-manager-path-fields"><label>目录名称<input className="input-base" value={draft.name ?? ''} disabled={blocked} onChange={event => actions.onEditableRootChange(library.id, root, { name: event.target.value })} /></label><label>目录路径<div className="nook-library-manager-path-input"><input className="input-base" value={draft.path} disabled={blocked} onChange={event => actions.onEditableRootChange(library.id, root, { path: event.target.value })} /><button type="button" className="nook-library-manager-button" disabled={blocked} onClick={() => setBrowsing({ library, root })}><Folder size={15} />浏览</button></div></label></div>
             <div className="nook-library-manager-form-footer"><button type="button" className="nook-library-manager-button" disabled={blocked} onClick={() => cancelEdit(library, root)}>取消</button><button type="button" className="nook-library-manager-button nook-library-manager-primary" disabled={blocked} onClick={() => void run(async () => { if (await actions.onSaveRoot(library.id, root)) setEditing(null) })}>保存目录</button></div>
           </div> : <>
-            <div className="nook-library-manager-root-heading"><strong>{displayLibraryRootName(root.name, root.path)}</strong><label className="nook-library-manager-checkbox"><input type="checkbox" disabled={blocked || !root.id} checked={enabled} aria-label={`${library.name} ${displayLibraryRootName(root.name, root.path)}启用`} onChange={() => void run(() => actions.onToggleRoot(library.id, root))} />{enabled ? '已启用' : '已停用'}</label></div>
-            <p className="nook-library-manager-root-path">{displayLibraryRootPath(root.path)}</p>
+            <div className="nook-library-manager-root-heading"><strong>{displayLibraryRootName(root.name)}</strong><label className="nook-library-manager-checkbox"><input type="checkbox" disabled={blocked || !root.id} checked={enabled} aria-label={`${library.name} ${displayLibraryRootName(root.name)}启用`} onChange={() => void run(() => actions.onToggleRoot(library.id, root))} />{enabled ? '已启用' : '已停用'}</label></div>
+            <p className="nook-library-manager-root-path">{root.path}</p>
             <div className="nook-library-manager-root-footer"><span className="nook-library-manager-muted">{enabled ? '参与媒体库扫描' : '暂停扫描此目录'}</span><div className="nook-library-manager-root-actions">
               {root.id && <button type="button" className="nook-library-manager-text-button" disabled={blocked} onClick={() => { if (editing) { const [oldLibrary, oldRoot] = editing.split(':'); actions.onCancelRootEdit(oldLibrary, oldRoot) } setEditing(key) }}><Pencil size={14} />编辑</button>}
               <button type="button" className="nook-library-manager-text-button" disabled={blocked} onClick={() => void run(() => root.id ? actions.onScanRoot(library.id, root) : actions.onScanLibrary(library))}><RefreshCw size={14} />扫描</button>

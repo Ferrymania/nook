@@ -240,8 +240,3 @@ func isHTTPURL(raw string) bool {
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
-
-func isLocalPath(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	return raw != "" && !isHTTPURL(raw)
-}

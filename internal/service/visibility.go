@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/repository"
@@ -66,24 +64,6 @@ func IntersectStrings(a, b []string) []string {
 	}
 	if len(out) == 0 {
 		return []string{"__no_access__"}
-	}
-	return out
-}
-
-// DecodeAllowedLibraryIDs normalises an allowed-library JSON string.
-func DecodeAllowedLibraryIDs(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var ids []string
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return nil
-	}
-	out := ids[:0]
-	for _, id := range ids {
-		if strings.TrimSpace(id) != "" {
-			out = append(out, strings.TrimSpace(id))
-		}
 	}
 	return out
 }

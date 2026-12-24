@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { Loader2, ScanLine, Settings2, Sparkles } from 'lucide-react'
 import { LibraryScrapeSettingsDialog } from './LibraryScrapeSettingsDialog'
 import type { SortField, SortOrder } from '../utils/mediaSort'
-import { libraryDisplayPath } from './libraryDisplayModel'
 
 type LibraryPageHeaderProps = {
   library: Library | null
@@ -42,7 +41,7 @@ export function LibraryPageHeader({
   onScrape,
 }: LibraryPageHeaderProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const displayPath = library ? libraryDisplayPath(library.path) : ''
+  const displayPath = library?.path ?? ''
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

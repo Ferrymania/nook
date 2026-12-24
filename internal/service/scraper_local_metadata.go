@@ -161,7 +161,8 @@ func mergeScrapePathHintMetadata(dst, src *LocalMetadata) *LocalMetadata {
 		return dst
 	}
 	if dst == nil {
-		return cloneLocalMetadata(src)
+		cp := *src
+		return &cp
 	}
 	hasLocalMetadata := localMetadataMarksMatched(dst)
 	if dst.Title == "" && src.Title != "" {
@@ -189,10 +190,6 @@ func mergeScrapePathHintMetadata(dst, src *LocalMetadata) *LocalMetadata {
 		dst.PathHint = dst.PathHint || src.PathHint
 	}
 	return dst
-}
-
-func isCloudMediaPath(value string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "cloud://")
 }
 
 func (s *ScraperService) applyLocalMetadataMatch(ctx context.Context, m *model.Media, local *LocalMetadata, options ScrapeOptions) error {

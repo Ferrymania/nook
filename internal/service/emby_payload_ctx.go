@@ -72,15 +72,6 @@ func (c *embyPayloadCache) setSeriesEntry(id string, entry embyPayloadSeriesEntr
 	c.series[id] = entry
 }
 
-func (c *embyPayloadCache) setSeriesTitle(id, title string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry := c.series[id]
-	entry.title = title
-	entry.found = true
-	c.series[id] = entry
-}
-
 // withPayloadCache attaches a fresh request-scoped cache if none exists yet.
 func (e *EmbyService) withPayloadCache(ctx context.Context) context.Context {
 	if e == nil || e.repo == nil {

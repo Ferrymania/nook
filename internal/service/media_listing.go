@@ -79,11 +79,7 @@ func (s *MediaService) ListMediaVisibleFiltered(
 	if page < 1 {
 		page = 1
 	}
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, 0, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := filters.apply(repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
@@ -129,11 +125,7 @@ func (s *MediaService) GroupedMediaVisibleFiltered(
 	visibility MediaVisibility,
 	filters MediaListFilters,
 ) ([]MediaItem, error) {
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := filters.apply(repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
@@ -169,11 +161,7 @@ func (s *MediaService) GroupedMediaVisibleFiltered(
 }
 
 func (s *MediaService) listMediaVisibleForGrouping(ctx context.Context, libraryID string, visibility MediaVisibility, filters MediaListFilters) ([]model.Media, error) {
-	visibility = ExpandMediaVisibilityForMergedCloudLibraries(ctx, s.repo, visibility)
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-	if err != nil {
-		return nil, err
-	}
+	libraryIDs := []string{libraryID}
 	filter := filters.apply(repository.MediaQueryFilter{
 		AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
@@ -233,13 +221,7 @@ func (s *MediaService) listVersionSiblings(ctx context.Context, media *model.Med
 	if key == "" {
 		return []model.Media{*media}, nil
 	}
-	libraryIDs, err := MergedLibraryIDsForLibrary(ctx, s.repo, media.LibraryID)
-	if err != nil {
-		return nil, err
-	}
-	if len(libraryIDs) == 0 {
-		libraryIDs = []string{media.LibraryID}
-	}
+	libraryIDs := []string{media.LibraryID}
 	filter := repository.MediaQueryFilter{}
 	candidates, narrowed, err := s.repo.Media.ListVersionCandidates(ctx, libraryIDs, *media, 5000)
 	if err != nil {

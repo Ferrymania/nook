@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+// Never treat a remote URI as a local path when scanning or writing sidecars.
+// A single-letter prefix can be a Windows drive.
+func isMediaURI(value string) bool {
+	scheme, _, ok := strings.Cut(strings.TrimSpace(value), "://")
+	return ok && len(scheme) > 1 && !strings.ContainsAny(scheme, "/\\")
+}
+
 // strmPathAliases returns sibling STRM names that can represent the same media
 // item when keep_ext is toggled on or off.
 //

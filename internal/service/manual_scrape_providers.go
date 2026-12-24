@@ -49,15 +49,6 @@ func (s *ScraperService) manualTMDbCandidates(ctx context.Context, query string,
 	return out
 }
 
-func (s *ScraperService) manualTMDbMatches(ctx context.Context, query string, year int, mediaType string) []*Match {
-	candidates := s.manualTMDbCandidates(ctx, query, year, mediaType)
-	out := make([]*Match, 0, len(candidates))
-	for _, candidate := range candidates {
-		out = append(out, candidate.Match)
-	}
-	return out
-}
-
 func manualTMDbIDSearchTypes(mediaType string) []string {
 	switch normalizeMediaType(mediaType, "", "") {
 	case "tv", "anime", "variety":

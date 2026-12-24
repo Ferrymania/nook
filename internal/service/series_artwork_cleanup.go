@@ -91,7 +91,7 @@ func (s *ScraperService) ConsolidateSeriesArtwork(ctx context.Context) (SeriesAr
 	seen := map[string]bool{}
 	for i := range media {
 		m := &media[i]
-		if !usesSharedSeriesArtwork(m, byID[m.LibraryID]) || isCloudMediaPath(m.Path) {
+		if !usesSharedSeriesArtwork(m, byID[m.LibraryID]) || isMediaURI(m.Path) {
 			continue
 		}
 		physicalMedia := resolveMappedDestinationPath(m.Path)
@@ -250,7 +250,7 @@ func (s *ScraperService) seriesArtworkReferences(ctx context.Context, media []mo
 			roots = append(roots, root.Path)
 		}
 		for _, root := range roots {
-			if root == "" || isCloudMediaPath(root) {
+			if root == "" || isMediaURI(root) {
 				continue
 			}
 			root = resolveMappedDestinationPath(root)

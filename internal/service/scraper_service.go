@@ -110,12 +110,6 @@ func (s *ScraperService) AnyEnabled() bool {
 	return false
 }
 
-// determineMediaType returns "tv" for TV shows and "movie" for movies.
-// It uses the library type as the primary signal.
-func (s *ScraperService) determineMediaType(lib *model.Library, match *Match) string {
-	return s.determineMediaTypeForMedia(lib, nil, match)
-}
-
 func (s *ScraperService) determineMediaTypeForMedia(lib *model.Library, media *model.Media, match *Match) string {
 	if match != nil {
 		switch normalizeMetadataMediaType(match.MediaType) {

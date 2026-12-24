@@ -1,17 +1,4 @@
-// Package cloud implements pluggable cloud-disk (网盘) providers used by the
-// external-storage subsystem to expose remote files as playable media via
-// HTTP 302 redirects.
-//
-// The design offloads playback to the cloud provider: instead of the
-// host downloading and re-streaming bytes, a provider resolves a file to a
-// short-lived direct download URL and the player is 302-redirected straight to
-// the cloud CDN. The host only performs a tiny redirect, freeing its CPU and
-// bandwidth.
-//
-// Each provider authenticates with a cookie (obtained via the web UI, an API
-// cookie, or a QR-code login flow). Providers are intentionally side-effect
-// free and take an *http.Client so they can be exercised against httptest
-// mock servers in unit tests.
+// Package cloud provides the remote file and playback interfaces used by STRM.
 package cloud
 
 import (
@@ -19,11 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 )
-
-// timeNow is a seam so tests can pin timestamps.
-var timeNow = time.Now
 
 // Provider types recognised by the registry.
 const (
@@ -133,19 +116,6 @@ func str(v any) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
-}
-
-// boolish coerces a config value to bool ("true"/"1"/true → true).
-func boolish(v any) bool {
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		s := strings.ToLower(strings.TrimSpace(t))
-		return s == "1" || s == "true" || s == "yes" || s == "on"
-	default:
-		return false
-	}
 }
 
 // defaultUA is a desktop browser UA accepted by upstream cloud providers.

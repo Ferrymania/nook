@@ -125,16 +125,6 @@ func (t *TMDbProvider) movieSearchResultToMatch(r tmdbMovieSearchResult) *Match 
 	return m
 }
 
-// SearchTV issues `/search/tv` and returns the best match. Used by anime /
-// tv libraries before falling back to SearchMovie.
-func (t *TMDbProvider) SearchTV(ctx context.Context, query string, year int) (*Match, error) {
-	matches, err := t.SearchTVCandidates(ctx, query, year)
-	if err != nil || len(matches) == 0 {
-		return nil, err
-	}
-	return matches[0], nil
-}
-
 // SearchTVCandidates returns the first TMDb TV result page for manual scrape.
 func (t *TMDbProvider) SearchTVCandidates(ctx context.Context, query string, year int) ([]*Match, error) {
 	return t.searchTVCandidates(ctx, query, year, tmdbMetadataLanguage(ctx))

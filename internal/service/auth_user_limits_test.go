@@ -366,10 +366,9 @@ func TestDefaultPermissionsAreViewerOnly(t *testing.T) {
 	if !perms.CanViewDashboard || !perms.CanPlayMedia {
 		t.Fatal("viewer defaults must allow library viewing and playback")
 	}
-	if perms.CanManageDownloads || perms.CanManageSubscriptions ||
-		perms.CanEditMedia || perms.CanRescrape || perms.CanCaptureFrames ||
+	if perms.CanEditMedia || perms.CanRescrape || perms.CanCaptureFrames ||
 		perms.CanManageSites || perms.CanManageUsers || perms.CanManageStrm {
-		t.Fatal("viewer defaults must not allow downloads, scraping, media edits, or file management")
+		t.Fatal("viewer defaults must not allow scraping, media edits, or file management")
 	}
 }
 

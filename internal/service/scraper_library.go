@@ -208,14 +208,6 @@ func (s *ScraperService) EnrichLibraryDetailedWithOptions(ctx context.Context, l
 
 func (s *ScraperService) scrapeCandidateRows(ctx context.Context, libraryID string, options ScrapeOptions) ([]model.Media, error) {
 	var rows []model.Media
-	libraryIDs := []string{}
-	if strings.TrimSpace(libraryID) != "" {
-		var err error
-		libraryIDs, err = MergedLibraryIDsForLibrary(ctx, s.repo, libraryID)
-		if err != nil {
-			return nil, err
-		}
-	}
 	statusFilter := "scrape_status IS NULL OR scrape_status = '' OR scrape_status = ?"
 	statusArgs := []any{"pending"}
 	if options.RetryNoMatch {
@@ -230,8 +222,8 @@ func (s *ScraperService) scrapeCandidateRows(ctx context.Context, libraryID stri
 	if options.automatic && options.Mode == ScrapeMissing {
 		q = q.Where("scrape_status IS DISTINCT FROM 'matched' OR id NOT IN (?)", s.recentFills(ctx, options).Select("media_id").Where("media_id IS NOT NULL"))
 	}
-	if len(libraryIDs) > 0 {
-		q = q.Where("library_id IN ?", libraryIDs)
+	if strings.TrimSpace(libraryID) != "" {
+		q = q.Where("library_id = ?", libraryID)
 	}
 	if options.Mode == ScrapeMissing {
 		// Keep complete rows (especially video metadata and STRM URLs) out of
