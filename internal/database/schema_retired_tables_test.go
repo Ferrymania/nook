@@ -3,6 +3,8 @@ package database
 import (
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Ferrymania/nook/internal/config"
 	"github.com/Ferrymania/nook/internal/model"
 	"github.com/Ferrymania/nook/internal/testutil"
@@ -27,10 +29,11 @@ func TestMigrationLeavesRetiredReadingTablesUntouched(t *testing.T) {
 			if existing {
 				// Opaque legacy data: startup must neither migrate nor delete it.
 				for _, table := range tables {
-					if err := db.Exec("CREATE TABLE " + quoteIdent(table) + " (id text PRIMARY KEY, payload text NOT NULL)").Error; err != nil {
+					name := pgx.Identifier{table}.Sanitize()
+					if err := db.Exec("CREATE TABLE " + name + " (id text PRIMARY KEY, payload text NOT NULL)").Error; err != nil {
 						t.Fatal(err)
 					}
-					if err := db.Exec("INSERT INTO "+quoteIdent(table)+" (id, payload) VALUES (?, ?)", "legacy", "preserve "+table).Error; err != nil {
+					if err := db.Exec("INSERT INTO "+name+" (id, payload) VALUES (?, ?)", "legacy", "preserve "+table).Error; err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -67,21 +70,21 @@ func TestMigrationLeavesRetiredReadingTablesUntouched(t *testing.T) {
 	}
 }
 
-func TestMigrationRemovesExternalPlayerPermission(t *testing.T) {
+func TestMigrationLeavesRetiredExternalPlayerPermissionUntouched(t *testing.T) {
 	db, err := testutil.Open(t, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrate := func() {
+	migrate := func(existing bool) {
 		t.Helper()
 		if err := AutoMigrate(db); err != nil {
 			t.Fatal(err)
 		}
-		if db.Migrator().HasColumn("user_permissions", "can_external_player") {
-			t.Fatal("retired external player permission still exists")
+		if got := db.Migrator().HasColumn("user_permissions", "can_external_player"); got != existing {
+			t.Fatalf("can_external_player exists = %v, want %v", got, existing)
 		}
 	}
-	migrate() // Fresh install.
+	migrate(false) // Fresh install.
 
 	// Recreate the previous schema with non-default permissions.
 	if err := db.Exec("ALTER TABLE user_permissions ADD COLUMN can_external_player boolean DEFAULT true").Error; err != nil {
@@ -92,8 +95,7 @@ func TestMigrationRemovesExternalPlayerPermission(t *testing.T) {
 		VALUES ('permission', 'viewer', false, false, true)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	migrate() // Upgrade.
-	migrate() // Subsequent restart.
+	migrate(true) // Restart with an existing column.
 	var permission model.UserPermission
 	if err := db.First(&permission, "user_id = ?", "viewer").Error; err != nil {
 		t.Fatal(err)
