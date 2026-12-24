@@ -2,6 +2,7 @@ package database
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,13 +31,14 @@ func TestEnsurePerformanceIndexesCreatesHotPathIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Media{}, &model.Favorite{}, &model.PlaybackHistory{}); err != nil {
+	if err := db.AutoMigrate(&model.Media{}, &model.Favorite{}, &model.PlaybackHistory{}, &model.MediaSegmentTask{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ensurePerformanceIndexes(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
+		"idx_segment_tasks_active_time",
 		"idx_media_library_created_active",
 		"idx_media_library_episode_active",
 		"idx_favorites_user_media_active",
@@ -93,12 +95,12 @@ func TestOpenPostgresConfiguresPool(t *testing.T) {
 	}
 }
 
-func TestUpgradeRemovesPeriodicLibraryScanSettings(t *testing.T) {
+func TestAutoMigrateLeavesExistingDataUntouched(t *testing.T) {
 	db, err := testutil.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Setting{}); err != nil {
+	if err := db.AutoMigrate(model.AllModels()...); err != nil {
 		t.Fatal(err)
 	}
 	settings := []model.Setting{
@@ -109,48 +111,65 @@ func TestUpgradeRemovesPeriodicLibraryScanSettings(t *testing.T) {
 	if err := db.Create(&settings).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := AutoMigrate(db); err != nil {
+	lib := model.Library{Name: "Shows", Path: "/tv"}
+	if err := db.Create(&lib).Error; err != nil {
 		t.Fatal(err)
 	}
-	var kept []model.Setting
-	if err := db.Where("key IN ?", []string{settings[0].Key, settings[1].Key, settings[2].Key}).Find(&kept).Error; err != nil {
+	episode := model.Media{
+		LibraryID: lib.ID, Title: "Show", Path: "/tv/Show/S01E01.strm",
+		TMDbID: 7, SeasonNum: 1, EpisodeNum: 1,
+		BackdropURL:   "https://image.tmdb.org/t/p/w500/backdrop.jpg",
+		ContentRating: model.ContentRating{OfficialRating: "18", RatingCountry: "IE"},
+	}
+	if err := db.Create(&episode).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(kept) != 1 || kept[0].Key != "playback.direct_only" || kept[0].Value != "false" {
-		t.Fatalf("settings after upgrade = %+v", kept)
+	credits := model.EmbyWorkPeople{SourceKey: "tmdb:7:tv", People: []map[string]any{{"Name": "Actor"}}}
+	if err := db.Create(&credits).Error; err != nil {
+		t.Fatal(err)
 	}
-}
+	fetch := model.MediaSegmentFetch{MediaID: episode.ID, Source: "theintrodb", FetchedAt: time.Now(), Found: true}
+	if err := db.Create(&fetch).Error; err != nil {
+		t.Fatal(err)
+	}
 
-func TestRegionalContentRatingMigration(t *testing.T) {
-	db, err := testutil.Open(t)
-	if err != nil {
+	if err := AutoMigrateWithConfig(db, &config.Config{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Media{}, &model.Series{}, &model.Setting{}); err != nil {
+
+	var kept []model.Setting
+	if err := db.Find(&kept).Error; err != nil {
 		t.Fatal(err)
 	}
-	rating := model.NewContentRating("18", "IE", "manual")
-	rating.ContentRatingLevel = 0
-	media := model.Media{ContentRating: rating, Path: "/movie", Title: "Movie"}
-	show := model.Series{ContentRating: rating, Title: "Show"}
-	if err := db.Create(&media).Error; err != nil {
-		t.Fatal(err)
+	if len(kept) != len(settings) {
+		t.Fatalf("settings changed on startup: %+v", kept)
 	}
-	if err := db.Create(&show).Error; err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := backfillRegionalRatingLevels(db); err != nil {
-			t.Fatal(err)
+	for _, want := range settings {
+		if !slices.ContainsFunc(kept, func(s model.Setting) bool { return s.Key == want.Key && s.Value == want.Value }) {
+			t.Errorf("setting %q changed on startup", want.Key)
 		}
 	}
-	for _, table := range []any{&model.Media{}, &model.Series{}} {
-		var got model.ContentRating
-		if err := db.Model(table).Select("rating_country, official_rating, content_rating_level, content_rating_source, content_rating_checked_at").Scan(&got).Error; err != nil {
+	var got model.Media
+	if err := db.First(&got, "id = ?", episode.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.EpisodeStillURL != "" || got.ContentRatingLevel != 0 || got.LibraryRootID != "" || got.RelativePath != "" {
+		t.Error("startup backfilled episode artwork, rating or library paths")
+	}
+	var people model.EmbyWorkPeople
+	if err := db.First(&people).Error; err != nil {
+		t.Fatal(err)
+	}
+	if people.IndexedSeasons != nil {
+		t.Errorf("startup populated indexed seasons: %v", people.IndexedSeasons)
+	}
+	for _, table := range []any{&model.LibraryRoot{}, &model.MediaSegmentTask{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil {
 			t.Fatal(err)
 		}
-		if got.ContentRatingLevel != 50 || got.OfficialRating != "18" || got.ContentRatingSource != "manual" || got.ContentRatingCheckedAt == nil || got.ContentRatingCheckedAt.Sub(*rating.ContentRatingCheckedAt).Abs() >= time.Microsecond {
-			t.Fatalf("migration changed certificate or check time: %+v", got)
+		if count != 0 {
+			t.Errorf("startup added %d rows to %T", count, table)
 		}
 	}
 }

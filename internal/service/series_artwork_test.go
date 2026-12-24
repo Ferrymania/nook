@@ -2,14 +2,11 @@ package service
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -222,148 +219,5 @@ func TestSharedSeriesArtworkRemoteSourceIsFetchedAndStoredOnce(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(shared))
 	if len(entries) != 1 {
 		t.Fatalf("identical poster/backdrop bytes generated %d copies", len(entries))
-	}
-}
-
-func TestConsolidateSeriesArtworkPreservesReferencesUniqueStillsAndMovies(t *testing.T) {
-	s, lib := newSeriesArtworkTestEnv(t, "tv")
-	var legacy []string
-	for i := 1; i <= 3; i++ {
-		m := createArtworkTestEpisode(t, s, lib, "Show", 1, i)
-		path := filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-poster.jpg")
-		writeArtworkTestFile(t, path, testJPEG)
-		legacy = append(legacy, path)
-		nfo := `<episodedetails><thumb>https://example.test/poster.jpg</thumb></episodedetails>`
-		if i == 1 {
-			if err := s.repo.DB.Model(&m).Update("poster_url", path).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		if i == 2 {
-			nfo = `<episodedetails><thumb>` + filepath.Base(path) + `</thumb></episodedetails>`
-		}
-		writeArtworkTestFile(t, nfoPath(m.Path), []byte(nfo))
-		writeArtworkTestFile(t, filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-thumb.jpg"), testJPEG)
-		if i == 3 {
-			writeArtworkTestFile(t, filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-backdrop.jpg"), append(append([]byte{}, testJPEG...), 'u'))
-		}
-	}
-	// A malformed NFO makes reference discovery uncertain: keep that directory.
-	for i := 1; i <= 2; i++ {
-		m := createArtworkTestEpisode(t, s, lib, "Broken", 1, i)
-		writeArtworkTestFile(t, nfoPath(m.Path), []byte(`<episodedetails><thumb>`))
-		writeArtworkTestFile(t, filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-poster.jpg"), testJPEG)
-	}
-	movieLib := model.Library{Name: "Movies", Type: "movie", Path: t.TempDir()}
-	if err := s.repo.DB.Create(&movieLib).Error; err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i <= 2; i++ {
-		m := createArtworkTestEpisode(t, s, movieLib, "Movie", 1, i)
-		writeArtworkTestFile(t, nfoPath(m.Path), []byte(`<movie/>`))
-		writeArtworkTestFile(t, filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-poster.jpg"), testJPEG)
-	}
-	result, err := s.ConsolidateSeriesArtwork(t.Context())
-	if err != nil || result.Removed != 1 || result.FreedBytes != int64(len(testJPEG)) {
-		t.Fatalf("unsafe/incomplete cleanup: %+v %v", result, err)
-	}
-	if !fileExists(legacy[0]) || !fileExists(legacy[1]) || fileExists(legacy[2]) {
-		t.Fatal("reference preservation/removal is incorrect")
-	}
-	ledger, err := os.ReadFile(filepath.Join(sharedSeriesArtworkDir(legacy[0]), "cleanup.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entry struct{ Original, Retained string }
-	if err := json.Unmarshal(bytes.TrimSpace(ledger), &entry); err != nil || entry.Original != legacy[2] || !artworkFileUnchanged(entry.Retained, testJPEG) {
-		t.Fatalf("removed file cannot be restored from ledger: %+v %v", entry, err)
-	}
-	var posters, thumbs, backdrops int
-	_ = filepath.WalkDir(lib.Path, func(path string, entry os.DirEntry, err error) error {
-		if strings.HasSuffix(path, "-poster.jpg") {
-			posters++
-		}
-		if strings.HasSuffix(path, "-thumb.jpg") {
-			thumbs++
-		}
-		if strings.HasSuffix(path, "-backdrop.jpg") {
-			backdrops++
-		}
-		return nil
-	})
-	if posters != 4 || thumbs != 3 || backdrops != 1 {
-		t.Fatalf("unique/referenced/broken-NFO images changed: posters=%d thumbs=%d backdrops=%d", posters, thumbs, backdrops)
-	}
-	second, err := s.ConsolidateSeriesArtwork(t.Context())
-	if err != nil || second.Removed != 0 {
-		t.Fatalf("cleanup is not idempotent: %+v %v", second, err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := s.ConsolidateSeriesArtwork(ctx); err == nil {
-		t.Fatal("canceled cleanup continued")
-	}
-}
-
-func TestConsolidateSeriesArtworkOfflineOnceKeepsRestorableSharedOriginal(t *testing.T) {
-	s, lib := newSeriesArtworkTestEnv(t, "anime")
-	var old []string
-	for i := 1; i <= 4; i++ {
-		m := createArtworkTestEpisode(t, s, lib, "Show", (i+1)/2, (i+1)%2+1)
-		writeArtworkTestFile(t, nfoPath(m.Path), []byte(`<episodedetails><thumb>https://offline.invalid/poster.jpg</thumb></episodedetails>`))
-		path := filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-poster.jpg")
-		writeArtworkTestFile(t, path, testJPEG)
-		old = append(old, path)
-	}
-	result, err := s.consolidateSeriesArtworkOnce(t.Context())
-	if err != nil || result.Removed != 4 || result.FreedBytes != int64(3*len(testJPEG)) {
-		t.Fatalf("offline consolidation failed: %+v %v", result, err)
-	}
-	for _, path := range old {
-		if fileExists(path) {
-			t.Fatalf("redundant copy still exists: %s", path)
-		}
-	}
-	ledger, err := os.ReadFile(filepath.Join(sharedSeriesArtworkDir(old[0]), "cleanup.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range bytes.Split(bytes.TrimSpace(ledger), []byte{'\n'}) {
-		var record struct{ Original, Retained string }
-		if err := json.Unmarshal(line, &record); err != nil || !artworkFileUnchanged(record.Retained, testJPEG) {
-			t.Fatalf("missing restoration data: %+v %v", record, err)
-		}
-	}
-	done, _ := s.repo.Setting.Get(t.Context(), sharedSeriesArtworkCleanupKey)
-	if done != "true" {
-		t.Fatal("successful startup migration was not recorded")
-	}
-	// Later boots must not repeat a whole-library filesystem scan.
-	second, err := s.consolidateSeriesArtworkOnce(t.Context())
-	if err != nil || second.Removed != 0 {
-		t.Fatalf("one-time cleanup ran again: %+v %v", second, err)
-	}
-}
-
-func TestConsolidateSeriesArtworkSkipsLinkedDirectories(t *testing.T) {
-	s, lib := newSeriesArtworkTestEnv(t, "tv")
-	outside := t.TempDir()
-	linkedShow := filepath.Join(lib.Path, "Linked")
-	if err := os.Symlink(outside, linkedShow); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	for i := 1; i <= 2; i++ {
-		m := createArtworkTestEpisode(t, s, lib, "Linked", 1, i)
-		// Rows can use the real path while a library root uses a symlink.
-		m.Path = filepath.Join(outside, "Season 1", filepath.Base(m.Path))
-		if err := s.repo.DB.Model(&m).Update("path", m.Path).Error; err != nil {
-			t.Fatal(err)
-		}
-		writeArtworkTestFile(t, nfoPath(m.Path), []byte(`<episodedetails><thumb>https://example.test/poster.jpg</thumb></episodedetails>`))
-		writeArtworkTestFile(t, filepath.Join(filepath.Dir(m.Path), mediaSidecarBase(m.Path)+"-poster.jpg"), testJPEG)
-	}
-	result, err := s.ConsolidateSeriesArtwork(t.Context())
-	if err != nil || result.Removed != 0 {
-		t.Fatalf("cleaned images without traversing their linked NFO directory: %+v %v", result, err)
 	}
 }
