@@ -149,26 +149,21 @@ func (e *EmbyService) prefetchPayloadCache(ctx context.Context, rows []model.Med
 // falling back to a direct lookup when no cache is attached. found=false
 // means the library row does not exist (soft-deleted or orphaned id).
 func (e *EmbyService) payloadLibraryType(ctx context.Context, libraryID string) (typ string, found bool, err error) {
-	if cache, ok := ctx.Value(embyPayloadCacheKey{}).(*embyPayloadCache); ok {
+	cache, _ := ctx.Value(embyPayloadCacheKey{}).(*embyPayloadCache)
+	if cache != nil {
 		if entry, hit := cache.libraryType(libraryID); hit {
 			return entry.typ, entry.found, nil
 		}
-		var lib model.Library
-		if dbErr := e.repo.DB.WithContext(ctx).Select("id, type").Where("id = ?", libraryID).First(&lib).Error; dbErr != nil {
-			cache.setLibraryType(libraryID, embyLibraryTypeEntry{})
-			return "", false, nil
-		}
-		cache.setLibraryType(lib.ID, embyLibraryTypeEntry{typ: lib.Type, found: true})
-		return lib.Type, true, nil
 	}
 	var lib model.Library
-	if err = e.repo.DB.WithContext(ctx).Select("id, type").Where("id = ?", libraryID).First(&lib).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", false, nil
-		}
+	err = e.repo.DB.WithContext(ctx).Select("id, type").Where("id = ?", libraryID).First(&lib).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", false, err
 	}
-	return lib.Type, true, nil
+	if cache != nil {
+		cache.setLibraryType(libraryID, embyLibraryTypeEntry{typ: lib.Type, found: err == nil})
+	}
+	return lib.Type, err == nil, nil
 }
 
 // payloadSeriesTitle resolves a series title through the request cache,

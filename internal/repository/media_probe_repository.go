@@ -29,6 +29,17 @@ func (r *MediaProbeRepository) Get(ctx context.Context, mediaID string) (*model.
 	return &row, nil
 }
 
+// FindByMediaIDs reads only the fields needed to validate and decode saved probes.
+func (r *MediaProbeRepository) FindByMediaIDs(ctx context.Context, ids []string) ([]model.MediaProbe, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []model.MediaProbe
+	err := r.db.WithContext(ctx).Select("media_id, signature, payload").
+		Where("media_id IN ?", ids).Find(&rows).Error
+	return rows, err
+}
+
 // Upsert 写入一次成功的探测结果（含裁剪后的媒体信息）。
 func (r *MediaProbeRepository) Upsert(ctx context.Context, row *model.MediaProbe) error {
 	onConflict := clause.OnConflict{

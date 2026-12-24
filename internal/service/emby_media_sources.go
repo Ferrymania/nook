@@ -32,6 +32,11 @@ func (e *EmbyService) mediaVersionSiblings(ctx context.Context, m *model.Media) 
 	if e == nil || e.repo == nil || e.repo.DB == nil || m == nil || strings.TrimSpace(m.ID) == "" {
 		return nil
 	}
+	if page := listSourcesFromContext(ctx); page != nil {
+		if versions, ok := page.versions[m.ID]; ok {
+			return versions
+		}
+	}
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
 		Where("library_id = ?", m.LibraryID).
 		Where("season_num = ? AND episode_num = ? AND episode_fraction = ?", m.SeasonNum, m.EpisodeNum, m.EpisodeFraction)
@@ -41,14 +46,11 @@ func (e *EmbyService) mediaVersionSiblings(ctx context.Context, m *model.Media) 
 	} else if m.BangumiID > 0 {
 		q = q.Where("bangumi_id = ?", m.BangumiID)
 	} else {
-		title := strings.TrimSpace(m.Title)
-		if title == "" {
-			title = strings.TrimSpace(m.OriginalName)
-		}
+		title := mediaVersionTitle(m)
 		if title == "" {
 			return []model.Media{*m}
 		}
-		q = q.Where("LOWER(title) = ?", strings.ToLower(title))
+		q = q.Where("LOWER(title) = ?", title)
 		if m.Year > 0 {
 			q = q.Where("year = ?", m.Year)
 		}
@@ -57,6 +59,18 @@ func (e *EmbyService) mediaVersionSiblings(ctx context.Context, m *model.Media) 
 	if err := q.Find(&rows).Error; err != nil || len(rows) == 0 {
 		return []model.Media{*m}
 	}
+	return e.orderMediaVersions(m, rows)
+}
+
+func mediaVersionTitle(m *model.Media) string {
+	title := strings.TrimSpace(m.Title)
+	if title == "" {
+		title = strings.TrimSpace(m.OriginalName)
+	}
+	return strings.ToLower(title)
+}
+
+func (e *EmbyService) orderMediaVersions(m *model.Media, rows []model.Media) []model.Media {
 	targetKey := e.mediaVersionKey(m)
 	filtered := rows[:0]
 	for i := range rows {
@@ -132,10 +146,7 @@ func (e *EmbyService) mediaVersionKey(m *model.Media) string {
 	if m.BangumiID > 0 {
 		return fmt.Sprintf("%s|bangumi:%d|s:%d|e:%d%s%s", libraryGroup, m.BangumiID, season, episode, fractionSuffix, kindKey)
 	}
-	title := strings.ToLower(strings.TrimSpace(m.Title))
-	if title == "" {
-		title = strings.ToLower(strings.TrimSpace(m.OriginalName))
-	}
+	title := mediaVersionTitle(m)
 	if title == "" {
 		return ""
 	}
@@ -238,7 +249,11 @@ func (e *EmbyService) appendSubtitleStreams(ctx context.Context, streams []map[s
 	}
 	// Emby 字幕只列表外挂字幕文件：云盘/strm 媒体的容器内嵌字幕不做服务端
 	// 提取，客户端直连播放直链时自行解析。
-	tracks, err := e.subtitle.DiscoverExternalOnly(ctx, m.ID)
+	var loaded *model.Media
+	if listSourcesFromContext(ctx) != nil && m.Path != "" {
+		loaded = m
+	}
+	tracks, err := e.subtitle.discoverExternalOnly(ctx, m.ID, loaded)
 	if err != nil || len(tracks) == 0 {
 		return streams
 	}
