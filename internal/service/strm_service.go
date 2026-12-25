@@ -11,12 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -711,12 +713,13 @@ func (s *StrmService) isCurrent115Client(accountID string, client *cloud115.Open
 
 // GetStrmSettings 返回全局 strm 设置（含默认值）。
 func (s *StrmService) GetStrmSettings(ctx context.Context) (map[string]string, error) {
-	out := map[string]string{}
+	keys := slices.Collect(maps.Keys(StrmSettingDefs))
+	out, err := s.repo.Setting.GetMany(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
 	for key, def := range StrmSettingDefs {
-		value, err := s.repo.Setting.Get(ctx, key)
-		if err != nil {
-			return nil, err
-		}
+		value := out[key]
 		if strings.TrimSpace(value) == "" {
 			value = def.Default
 		}
@@ -1063,8 +1066,12 @@ func strmDefaultBaseURL(cfg *config.Config) string {
 
 // strmEffectiveConfig 合并全局设置与同步目录覆盖，得出生效配置。
 func (s *StrmService) strmEffectiveConfig(ctx context.Context, p *model.StrmSyncPath) (*strmPathConfig, error) {
+	baseURL := strings.TrimSpace(p.StrmBaseURL)
+	if baseURL == "" {
+		baseURL = PublicServerURL(ctx, s.repo, s.cfg)
+	}
 	cfg := &strmPathConfig{
-		BaseURL:     firstNonEmpty(p.StrmBaseURL, s.strmSetting(ctx, StrmSettingBaseURL), PublicServerURL(ctx, s.repo, s.cfg), strmDefaultBaseURL(s.cfg)),
+		BaseURL:     firstNonEmpty(baseURL, strmDefaultBaseURL(s.cfg)),
 		VideoExt:    csvSplit(firstNonEmpty(p.VideoExt, s.strmSetting(ctx, StrmSettingVideoExt), StrmDefaultVideoExt)),
 		MetaExt:     csvSplit(firstNonEmpty(p.MetaExt, s.strmSetting(ctx, StrmSettingMetaExt), StrmDefaultMetaExt)),
 		ExcludeName: csvSplit(firstNonEmpty(p.ExcludeName, s.strmSetting(ctx, StrmSettingExcludeName), StrmDefaultExclude)),
