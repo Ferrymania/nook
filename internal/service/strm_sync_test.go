@@ -63,6 +63,80 @@ func TestRemovedStrmProviderIsRejected(t *testing.T) {
 	}
 }
 
+func TestGetStrmSettingsSingleQuery(t *testing.T) {
+	svc := testStrmService(t)
+	ctx := t.Context()
+	if err := svc.repo.Setting.Set(ctx, StrmSettingDownloadThreads, "  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.Setting.Set(ctx, "strm.unrelated", "ignored"); err != nil {
+		t.Fatal(err)
+	}
+	queries := 0
+	count := func(tx *gorm.DB) {
+		if tx.Statement.Table == "settings" && !tx.DryRun {
+			queries++
+		}
+	}
+	callbacks := svc.repo.DB.Callback()
+	if err := callbacks.Query().After("gorm:query").Register("test:strm_settings", count); err != nil {
+		t.Fatal(err)
+	}
+	if err := callbacks.Row().After("gorm:row").Register("test:strm_settings", count); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := svc.GetStrmSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queries != 1 || len(settings) != len(StrmSettingDefs) {
+		t.Fatalf("got %d queries and %d settings, want 1 query and %d settings", queries, len(settings), len(StrmSettingDefs))
+	}
+	for key, def := range StrmSettingDefs {
+		want := def.Default
+		if key == StrmSettingBaseURL {
+			want = "http://test.local:8096"
+		}
+		if got, ok := settings[key]; !ok || got != want {
+			t.Errorf("%s = %q (present=%t), want %q", key, got, ok, want)
+		}
+	}
+}
+
+func TestPublicServerURLIgnoresLegacySettings(t *testing.T) {
+	t.Setenv("NOOK_APP_DATA_DIR", t.TempDir())
+	t.Setenv("NOOK_APP_SERVER_URL", "https://env.example/")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := testStrmService(t)
+	svc.cfg = cfg
+	ctx := t.Context()
+	for _, key := range []string{"app.server_url", "server.url", "public.server_url"} {
+		if err := svc.repo.Setting.Set(ctx, key, "https://legacy.example"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ApplyRuntimeSettings(ctx, cfg, svc.repo, nil)
+	if got := PublicServerURL(ctx, svc.repo, cfg); got != "http://test.local:8096" {
+		t.Errorf("STRM address = %q", got)
+	}
+	if err := svc.UpdateStrmSettings(ctx, map[string]string{StrmSettingBaseURL: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got := PublicServerURL(ctx, svc.repo, cfg); got != "https://env.example" {
+		t.Errorf("address after clearing STRM setting = %q", got)
+	}
+	path, err := svc.strmEffectiveConfig(ctx, &model.StrmSyncPath{StrmBaseURL: "https://path.example/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path.BaseURL != "https://path.example" {
+		t.Errorf("directory override = %q", path.BaseURL)
+	}
+}
+
 func TestStrm115APIRateSetting(t *testing.T) {
 	svc := testStrmService(t)
 	ctx := t.Context()
