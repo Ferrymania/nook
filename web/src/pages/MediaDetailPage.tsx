@@ -1,9 +1,9 @@
 import { useNavigate, useParams } from 'react-router-dom'
 
 import { useAuthStore } from '../stores/auth'
+import { isEpisodeLike } from '../utils/groupSeries'
 import { MediaDetailBackdrop } from './MediaDetailArtwork'
 import {
-  MediaDetailBackButton,
   MediaDetailDialogs,
   MediaDetailLoading,
   MediaDetailMainContent,
@@ -21,14 +21,17 @@ export function MediaDetailPage() {
   if (detail.loading) return <MediaDetailLoading />
   if (!detail.media) return <MediaDetailMissing />
   const media = detail.media
+  const movie = !isEpisodeLike(media) && !media.series_id && !detail.hasEpisodes
 
   return (
-    <div className="relative overflow-hidden rounded-3xl bg-white border border-gray-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.01),0_1px_2px_rgba(0,0,0,0.015)]">
-      <MediaDetailBackdrop media={media} />
-
-      <MediaDetailBackButton onBack={detail.goBack} />
+    <div className={movie
+      ? 'mx-auto max-w-5xl'
+      : 'relative overflow-hidden rounded-3xl bg-white border border-gray-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.01),0_1px_2px_rgba(0,0,0,0.015)]'}>
+      {!movie && <MediaDetailBackdrop media={media} />}
 
       <MediaDetailMainContent
+        movie={movie}
+        onBack={detail.goBack}
         media={media}
         isAdmin={role === 'admin'}
         favourite={detail.favourite}

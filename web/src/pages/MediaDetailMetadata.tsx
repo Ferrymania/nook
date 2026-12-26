@@ -69,7 +69,6 @@ export function MediaDetailTaxonomy({ media, genreNames }: MediaDetailMetadataPr
 function MediaCast({ actors }: { actors: NonNullable<Media['cast']> }) {
   const [expanded, setExpanded] = useState(false)
   const listID = useId()
-  const { pathname, search } = useLocation()
   return (
     <section className="nook-cast grid items-start gap-2" aria-label="演员表">
       <div className="nook-cast-heading flex flex-wrap items-center gap-x-1.5 text-xs">
@@ -80,20 +79,31 @@ function MediaCast({ actors }: { actors: NonNullable<Media['cast']> }) {
           {expanded ? '收起' : '查看全部'}<ChevronDown size={14} className={expanded ? 'rotate-180' : ''} aria-hidden="true" />
         </button>
       </div>
-      <ul id={listID} className={`nook-cast-list grid min-w-0 gap-x-2 gap-y-4${expanded ? '' : ' is-collapsed'}`}>
-        {actors.map(actor => (
-          <li key={actor.id} className="min-w-0">
-            <Link to={`/people/${encodeURIComponent(actor.id)}`} state={{ from: pathname + search }}
-              title={actor.role ? `${actor.name} 饰 ${actor.role}` : actor.name}
-              className="block rounded-xl py-1 text-center text-[13px] text-(--app-text) hover:bg-(--app-hover)">
-              <PersonAvatar compact name={actor.name} src={actor.image_url} className="mx-auto mb-1.5 size-14 rounded-full sm:size-15" />
-              <span className="block truncate font-medium">{actor.name}</span>
-              {actor.role && <span className="block truncate text-xs text-(--app-muted)">饰 {actor.role}</span>}
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <CastList actors={actors} listID={listID} expanded={expanded} />
     </section>
+  )
+}
+
+export function CastList({ actors, listID, expanded }: {
+  actors: NonNullable<Media['cast']>
+  listID: string
+  expanded: boolean
+}) {
+  const { pathname, search } = useLocation()
+  return (
+    <ul id={listID} className={`nook-cast-list grid min-w-0 gap-x-2 gap-y-4${expanded ? '' : ' is-collapsed'}`}>
+      {actors.map(actor => (
+        <li key={actor.id} className="min-w-0">
+          <Link to={`/people/${encodeURIComponent(actor.id)}`} state={{ from: pathname + search }}
+            title={actor.role ? `${actor.name} 饰 ${actor.role}` : actor.name}
+            className="block rounded-xl py-1 text-center text-[13px] text-(--app-text) hover:bg-(--app-hover)">
+            <PersonAvatar compact name={actor.name} src={actor.image_url} className="mx-auto mb-1.5 size-14 rounded-full sm:size-15" />
+            <span className="block truncate font-medium">{actor.name}</span>
+            {actor.role && <span className="block truncate text-xs text-(--app-muted)">饰 {actor.role}</span>}
+          </Link>
+        </li>
+      ))}
+    </ul>
   )
 }
 

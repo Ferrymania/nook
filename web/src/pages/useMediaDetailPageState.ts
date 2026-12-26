@@ -10,7 +10,7 @@ import { useEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreferenc
 import type { Media } from '../types'
 import { seasonSortOrder } from '../utils/groupSeries'
 import { episodeNumberValue } from '../utils/episodeNumber'
-import { mediaLibraryBackTarget } from './MediaDetailPageModel'
+import { hasDetailEpisodes, mediaLibraryBackTarget } from './MediaDetailPageModel'
 
 type MediaDetailLocationState = { from?: string } | null
 
@@ -93,14 +93,7 @@ export function useMediaDetailPageState({ id, navigate }: MediaDetailPageStatePa
     return seasonGroups.find((s) => s.season === selectedSeason)?.episodes ?? []
   }, [seasonGroups, selectedSeason])
 
-  const hasEpisodes = useMemo(() => {
-    if (episodes.length > 1) return true
-    if (episodes.length === 1 && media) {
-      // 只有单条时，如果明确是集（有 episode_num > 0）或 ID 与自身不同，则按剧集渲染
-      return episodes[0].episode_num > 0 || episodes[0].id !== media.id
-    }
-    return false
-  }, [episodes, media])
+  const hasEpisodes = useMemo(() => hasDetailEpisodes(media, episodes), [episodes, media])
 
   const firstPlayableEpisode = useMemo(() => {
     if (episodes.length === 0) return null

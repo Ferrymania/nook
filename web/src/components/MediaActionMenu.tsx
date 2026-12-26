@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Loader2, MoreHorizontal } from 'lucide-react'
+import { ChevronDown, Loader2, MoreHorizontal, SlidersHorizontal } from 'lucide-react'
 
 import { MEDIA_MANAGEMENT_ACTIONS, type MediaManagementActionKey } from './mediaManagementActions'
 import type { Media } from '../types'
@@ -14,6 +14,7 @@ type MediaActionMenuProps = {
   detail?: {
     target: '影片' | '单集' | '整剧'
     scope: string
+    compact?: boolean
     manualMatchLabel?: string
     segmentsDisabled?: boolean
     pending?: string
@@ -46,7 +47,8 @@ export function MediaActionMenu({
   const initialFocus = useRef<'first' | 'last'>('first')
   const menuID = useId()
   const isOpen = position !== null
-  const actions = detail ? moreActions : MEDIA_MANAGEMENT_ACTIONS
+  const showPinned = detail && !detail.compact
+  const actions = showPinned ? moreActions : MEDIA_MANAGEMENT_ACTIONS
   const pendingMore = moreActions.find(action => action.key === detail?.pending)
 
   useEffect(() => {
@@ -121,7 +123,7 @@ export function MediaActionMenu({
   }
 
   return <>
-    {detail && pinnedActions.map(action => {
+    {showPinned && pinnedActions.map(action => {
       const label = action.key === 'match' && detail.manualMatchLabel ? detail.manualMatchLabel : action.label
       const pending = detail.pending === action.key
       return (
@@ -134,13 +136,13 @@ export function MediaActionMenu({
     <button
       ref={triggerRef}
       type="button"
-      title={detail ? '更多操作' : '媒体管理'}
-      aria-label={detail ? '更多操作' : `媒体管理：${media.title}`}
+      title={showPinned ? '更多操作' : '媒体管理'}
+      aria-label={showPinned ? '更多操作' : `媒体管理：${media.title}`}
       aria-haspopup="menu"
       aria-expanded={isOpen}
       aria-controls={isOpen ? menuID : undefined}
       disabled={busy}
-      className={detail ? 'ml-auto' : 'nook-poster-action'}
+      className={detail?.compact ? 'btn-outline min-h-11 rounded-xl px-3 text-sm' : detail ? 'ml-auto' : 'nook-poster-action'}
       onClick={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -154,8 +156,12 @@ export function MediaActionMenu({
         }
       }}
     >
-      {pendingMore ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <MoreHorizontal size={16} aria-hidden="true" />}
-      {detail && <span>{pendingMore && 'pending' in pendingMore ? pendingMore.pending : '更多'}</span>}
+      {detail?.compact ? <>
+        <SlidersHorizontal size={16} aria-hidden="true" />媒体管理<ChevronDown size={14} aria-hidden="true" />
+      </> : <>
+        {pendingMore ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <MoreHorizontal size={16} aria-hidden="true" />}
+        {detail && <span>{pendingMore && 'pending' in pendingMore ? pendingMore.pending : '更多'}</span>}
+      </>}
     </button>
     {position && createPortal(
       <div

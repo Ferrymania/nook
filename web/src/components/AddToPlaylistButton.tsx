@@ -11,8 +11,8 @@ type Props = { media: Media; episodes?: Media[]; disabled?: boolean }
 export function AddToPlaylistButton({ media, episodes, disabled = false }: Props) {
   const [open, setOpen] = useState(false)
   return <>
-    <button type="button" className="btn-outline min-h-11 gap-2" disabled={disabled} onClick={() => setOpen(true)} aria-haspopup="dialog">
-      <ListPlus size={16} aria-hidden="true" />加入播放列表
+    <button type="button" className="btn-outline min-h-11 gap-2" disabled={disabled} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label="加入播放列表" title="加入播放列表">
+      <ListPlus size={16} aria-hidden="true" /><span>加入播放列表</span>
     </button>
     {open && <AddToPlaylistDialog media={media} episodes={episodes} onClose={() => setOpen(false)} />}
   </>

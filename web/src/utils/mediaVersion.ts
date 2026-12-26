@@ -52,7 +52,7 @@ export function mediaVersionContainer(media: Media): string {
   }
 
   const cleanExt = ext.replace(/^\./, '')
-  return VIDEO_EXTENSIONS.has(cleanExt) ? cleanExt : cleanExt
+  return VIDEO_EXTENSIONS.has(cleanExt) ? cleanExt : ''
 }
 
 function formatSize(bytes: number): string {
@@ -68,7 +68,7 @@ function formatSize(bytes: number): string {
 }
 
 /** 从文件名/路径中提取质量或规格标签（如 4K, 2160p, REMUX, HDR, 1080p, 60fps 等） */
-function extractQualityKeywords(text: string): string[] {
+export function extractQualityKeywords(text: string): string[] {
   const result: string[] = []
   const upper = text.toUpperCase()
 
@@ -80,11 +80,13 @@ function extractQualityKeywords(text: string): string[] {
   // 格式/版本规格
   if (/\bREMUX\b/i.test(upper)) result.push('REMUX')
   else if (/\b(BLURAY|BLU-RAY|BD)\b/i.test(upper)) result.push('BluRay')
-  else if (/\b(WEB-?DL|WEBRIP)\b/i.test(upper)) result.push('WEB-DL')
+  else if (/\bWEB-?DL\b/i.test(upper)) result.push('WEB-DL')
+  else if (/\bWEBRIP\b/i.test(upper)) result.push('WEBRip')
 
   // 动态范围/画质技术
   if (/\b(DV|DOVI|DOLBY[\s._-]?VISION)\b/i.test(upper)) result.push('DV')
-  if (/\b(HDR10\+|HDR10PLUS)\b/i.test(upper)) result.push('HDR10+')
+  if (/\bHDR10(?:\+|PLUS\b)/i.test(upper)) result.push('HDR10+')
+  else if (/\bHDR10\b/i.test(upper)) result.push('HDR10')
   else if (/\bHDR\b/i.test(upper) && !result.includes('DV')) result.push('HDR')
 
   // 帧率
