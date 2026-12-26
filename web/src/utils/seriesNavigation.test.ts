@@ -1,5 +1,6 @@
 import { groupLibraryEpisodes, seriesCardLink, type SeriesCard } from './groupSeries'
 import { continueWatchingLink, favouriteMediaLink } from './mediaNavigation'
+import { hasDetailEpisodes } from '../pages/MediaDetailPageModel'
 import type { Media } from '../types'
 
 function check(name: string, condition: boolean) {
@@ -21,6 +22,14 @@ check('favourites carry stable media ID too', favourite.searchParams.get('media_
 
 const movie = { id: 'movie', library_id: 'movies', title: '电影', path: '/media/movies/movie.mkv' } as Media
 check('movie links remain media detail links', seriesCardLink({ key: 'movie', rep: movie, count: 1 }) === '/media/movie')
+
+const alternate = { ...movie, id: 'alternate' }
+const grouped = { ...movie, versions: [movie, alternate] }
+check('raw movie versions are not episodes', !hasDetailEpisodes(grouped, [movie, alternate]))
+check('a representative version is not an episode', !hasDetailEpisodes(alternate, [grouped]))
+check('separate episodes still appear', hasDetailEpisodes(movie, [episode]))
+check('unnumbered series entries remain playable together', hasDetailEpisodes({ ...grouped, series_id: 'show' }, [movie, alternate]))
+check('unnumbered episodes in a TV directory are retained', hasDetailEpisodes({ ...grouped, path: '/series/show/a.mkv' }, [movie, alternate]))
 
 const resume = continueWatchingLink(episode.id)
 check('resume plays the exact episode', resume.to === '/play/episode%20%26%2024')

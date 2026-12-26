@@ -8,6 +8,7 @@ import { MediaSegmentQueryDialog } from './MediaSegmentQueryDialog'
 
 type MediaManagementPanelProps = {
   media: Media
+  compact?: boolean
   series?: { mediaCount: number; queryEpisodes: Media[]; hasTheatrical: boolean }
   episodeArtwork?: { checked: boolean; onChange: (checked: boolean) => void }
   busy?: string
@@ -20,14 +21,14 @@ type MediaManagementPanelProps = {
 }
 
 export function MediaManagementPanel({
-  media, series, episodeArtwork, busy, onExportNFO, ...actions
+  media, series, episodeArtwork, busy, onExportNFO, compact, ...actions
 }: MediaManagementPanelProps) {
   const [segmentsOpen, setSegmentsOpen] = useState(false)
   const target = series ? '整剧' : isEpisodeLike(media) ? '单集' : '影片'
   const scope = series ? `整剧 · ${series.mediaCount} 个媒体` : `当前${target}`
 
   return (
-    <section aria-label={`媒体管理 · ${scope}`} className="space-y-2 border-t border-(--app-border) pt-2.5">
+    <section aria-label={`媒体管理 · ${scope}`} className={compact ? 'shrink-0' : 'space-y-2 border-t border-(--app-border) pt-2.5'}>
       {target !== '影片' && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--app-muted)">
           <span>{scope}</span>
@@ -40,13 +41,13 @@ export function MediaManagementPanel({
           )}
         </div>
       )}
-      <div className="nook-media-tools">
+      <div className={compact ? undefined : 'nook-media-tools'}>
         <MediaActionMenu
           {...actions}
           media={media}
           busy={!!busy}
           detail={{
-            target, scope, pending: busy,
+            target, scope, compact, pending: busy,
             manualMatchLabel: series?.hasTheatrical ? '手动匹配 TV 版' : undefined,
             segmentsDisabled: series?.queryEpisodes.length === 0,
           }}

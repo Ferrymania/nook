@@ -42,9 +42,10 @@ export function MediaDetailPoster({ media }: MediaDetailArtworkProps) {
         />
 
         <Link
-          to={`/play/${media.id}`}
+          to={`/play/${encodeURIComponent(media.id)}`}
+          aria-label={`播放${media.title}`}
           state={{ from: `/media/${media.id}` }}
-          className="absolute inset-0 bg-[#111827]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+          className="absolute inset-0 bg-[#111827]/40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity flex items-center justify-center"
         >
           <div className="flex h-14 w-14 items-center justify-center rounded-full bg-(--app-command-bg) text-(--app-command-text) transform scale-90 group-hover:scale-100 transition-transform">
             <Play size={24} fill="currentColor" />

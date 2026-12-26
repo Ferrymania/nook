@@ -4,23 +4,7 @@ type TechnicalMedia = Pick<Media, 'duration_sec' | 'width' | 'height' | 'size_by
 
 export function mediaTechnicalSummary(media: TechnicalMedia): string[] {
   const { duration_sec: seconds, width, height, size_bytes: bytes, video_metadata: video } = media
-  const values: string[] = []
-  if (positive(seconds)) {
-    const hours = Math.floor(seconds / 3600)
-    const minutes = Math.floor(seconds % 3600 / 60)
-    values.push(hours > 0 ? `${hours}h${minutes > 0 ? `${minutes}m` : ''}` : minutes > 0 ? `${minutes}m` : `${Math.floor(seconds)}s`)
-  }
-  if (positive(width) && positive(height)) {
-    const long = Math.max(width, height)
-    const short = Math.min(width, height)
-    values.push(long >= 7680 || short >= 4320 ? '8K'
-      : long >= 3840 || short >= 2160 ? '4K'
-      : long >= 2560 || short >= 1440 ? '1440p'
-      : long >= 1920 || short >= 1080 ? '1080p'
-      : long >= 1280 || short >= 720 ? '720p' : 'SD')
-  }
-  const range = videoRangeLabel(video)
-  if (range) values.push(range)
+  const values = [mediaDurationLabel(seconds), resolutionLabel(width, height), videoRangeLabel(video)].filter(Boolean)
   if (positive(video?.frame_rate)) values.push(`${Number(video.frame_rate.toFixed(3))}FPS`)
   if (positive(bytes)) {
     const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
@@ -30,7 +14,25 @@ export function mediaTechnicalSummary(media: TechnicalMedia): string[] {
   return values
 }
 
-function videoRangeLabel(video: Media['video_metadata']): string {
+export function mediaDurationLabel(seconds: number): string {
+  if (!positive(seconds)) return ''
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds % 3600 / 60)
+  return hours > 0 ? `${hours}h${minutes > 0 ? `${minutes}m` : ''}` : minutes > 0 ? `${minutes}m` : `${Math.floor(seconds)}s`
+}
+
+export function resolutionLabel(width: number, height: number): string {
+  if (!positive(width) || !positive(height)) return ''
+  const long = Math.max(width, height)
+  const short = Math.min(width, height)
+  return long >= 7680 || short >= 4320 ? '8K'
+    : long >= 3840 || short >= 2160 ? '4K'
+    : long >= 2560 || short >= 1440 ? '1440p'
+    : long >= 1920 || short >= 1080 ? '1080p'
+    : long >= 1280 || short >= 720 ? '720p' : 'SD'
+}
+
+export function videoRangeLabel(video: Media['video_metadata']): string {
   switch (video?.extended_video_type) {
     case 'DolbyVision': {
       const profile = /^DoviProfile(\d)(\d)$/.exec(video.extended_video_sub_type ?? '')

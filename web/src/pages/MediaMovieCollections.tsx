@@ -27,8 +27,8 @@ export function MediaMovieCollections({ media, isAdmin }: { media: Media; isAdmi
   return (
     <>
       {isAdmin && (
-        <button type="button" className="btn-outline min-h-11 gap-2" onClick={() => setEditing(true)} aria-haspopup="dialog">
-          <Layers size={16} aria-hidden="true" />加入合集
+        <button type="button" className="btn-outline min-h-11 gap-2" onClick={() => setEditing(true)} aria-haspopup="dialog" aria-label="加入合集" title="加入合集">
+          <Layers size={16} aria-hidden="true" /><span>加入合集</span>
         </button>
       )}
       {collections.length > 0 && (

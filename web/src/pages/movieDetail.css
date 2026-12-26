@@ -1,0 +1,52 @@
+.nook-movie-hero {
+  display: grid;
+  grid-template-columns: clamp(184px, 24cqi, 236px) minmax(0, 1fr);
+  grid-template-areas: "poster heading" "poster story" "poster actions";
+  align-items: center;
+  gap: 18px clamp(24px, 4.5cqi, 46px);
+  margin-block: clamp(22px, 3.6cqi, 36px) clamp(20px, 3cqi, 30px);
+}
+.nook-movie-hero .nook-detail-poster { grid-area: poster; width: 100%; }
+.nook-movie-hero:has(.nook-cast-list, .nook-movie-story [aria-expanded=true]) .nook-detail-poster { align-self: start; }
+.nook-movie-hero .nook-detail-poster > div { border-radius: 14px; box-shadow: 0 6px 18px var(--app-shadow); }
+.nook-movie-heading { grid-area: heading; align-self: end; }
+.nook-movie-heading h1 { font-size: clamp(28px, 3.8cqi, 38px); }
+.nook-movie-heading .nook-original-title { font-size: 16px; }
+.nook-movie-meta > span:not(:first-child)::before { content: '·'; margin-right: 8px; color: var(--app-muted); }
+.nook-movie-story { grid-area: story; font-size: 15px; line-height: 1.85; text-wrap: pretty; }
+.nook-movie-hero:not(:has(.nook-movie-story)) { grid-template-areas: "poster heading" "poster actions"; }
+.nook-movie-hero .nook-detail-actions { grid-area: actions; align-self: start; display: flex; gap: 9px; }
+.nook-movie-hero .nook-detail-actions > :is(button, a) { white-space: nowrap; }
+.nook-movie-hero .btn-primary { min-width: 140px; }
+.nook-movie-hero .btn-outline:not([aria-pressed=true]) { background: var(--app-panel-elevated); }
+.nook-movie-hero .btn-outline:not([aria-pressed=true]):hover { background: var(--app-hover); }
+.nook-version-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 30%) 18px; column-gap: 10px; }
+@media (min-width: 40rem) {
+  .nook-version-columns { grid-template-columns: minmax(0, 1.65fr) 1.15fr 1fr 0.9fr 18px; }
+}
+
+@container (width < 48rem) {
+  .nook-movie-hero .nook-detail-actions > button[aria-haspopup] { width: 44px; padding-inline: 0; }
+  .nook-movie-hero .nook-detail-actions > button[aria-haspopup] span { display: none; }
+}
+@container (width < 39rem) {
+  .nook-movie-hero, .nook-movie-hero:not(:has(.nook-movie-story)) {
+    grid-template-columns: clamp(90px, 30cqi, 132px) minmax(0, 1fr);
+    grid-template-areas: "poster heading" "story story" "actions actions";
+    gap: 14px 16px;
+    margin-block: 18px;
+  }
+  .nook-movie-hero:not(:has(.nook-movie-story)) { row-gap: 8px; }
+  .nook-movie-heading { align-self: center; }
+  .nook-movie-heading h1 { font-size: clamp(22px, 6cqi, 28px); }
+  .nook-movie-heading .nook-original-title { font-size: 13px; }
+  .nook-movie-meta, .nook-movie-meta > div, .nook-movie-facts { font-size: 12px; gap: 3px 7px; }
+  .nook-movie-meta { margin-top: 6px; }
+  .nook-movie-meta > span:not(:first-child)::before { content: none; }
+  .nook-movie-facts { flex-direction: column; }
+  .nook-movie-story { font-size: 14px; line-height: 1.75; }
+  .nook-movie-hero .nook-detail-actions { gap: 7px; }
+  .nook-movie-hero .nook-detail-actions > button { width: 44px; padding-inline: 0; }
+  .nook-movie-hero .nook-detail-actions > button span { display: none; }
+  .nook-movie-hero .nook-detail-actions > .btn-primary { flex: 1; min-width: 100px; padding-inline: 8px; }
+}
