@@ -1,6 +1,11 @@
 import type { Media } from '../types'
 import { getSeriesKey, isEpisodeLike, pathLooksEpisodic } from './groupSeries'
 
+/** 首页封面和菜单续播共用同一个播放器返回目标。 */
+export function continueWatchingLink(id: string) {
+  return { to: `/play/${encodeURIComponent(id)}`, state: { from: '/' } }
+}
+
 /** Whether opening the library series detail view is a better target than /media/:id. */
 export function prefersLibrarySeriesView(media: Media): boolean {
   if (isEpisodeLike(media)) return true

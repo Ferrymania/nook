@@ -1,4 +1,5 @@
 import type { Media } from '../types'
+import { episodeNumberValue } from './episodeNumber'
 
 /**
  * 把若干 Episode/Movie 行折叠成"剧集卡片"。
@@ -202,6 +203,24 @@ export function seasonSortOrder(season: number): number {
     case NCED_SEASON: return 1011
     default: return 2000 // 未知季兜底,排最后
   }
+}
+
+// 选集列表和「从第一集开始播放」共用同一份季、集顺序。
+export function groupLibraryEpisodes(eps: Media[]) {
+  const seasons = new Map<number, Media[]>()
+  for (const ep of eps) {
+    const specialSection = specialSectionForMedia(ep)
+    const s = specialSection ??
+      (ep.episode_num > 0 ? (ep.season_num ?? 0) : (ep.season_num || 1))
+    if (!seasons.has(s)) seasons.set(s, [])
+    seasons.get(s)!.push(ep)
+  }
+  for (const [, list] of seasons) {
+    list.sort((a, b) => episodeNumberValue(a) - episodeNumberValue(b))
+  }
+  return Array.from(seasons.entries())
+    .sort(([a], [b]) => seasonSortOrder(a) - seasonSortOrder(b))
+    .map(([season, episodes]) => ({ season, episodes }))
 }
 
 export function seasonLabel(season: number): string {

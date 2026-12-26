@@ -29,11 +29,11 @@ func TestQueueVersionsFollowCommittedWrites(t *testing.T) {
 	}
 	versions := func(want [4]uint64) {
 		t.Helper()
-		s, err := scraper.ScrapeQueueSnapshot(ctx, "", 1, 50)
+		s, err := scraper.ScrapeQueueSnapshot(ctx, "", "", 1, 50)
 		check(err)
-		d, err := strm.DownloadQueueSnapshot(ctx, "", 1, 50)
+		d, err := strm.DownloadQueueSnapshot(ctx, "", "", 1, 50)
 		check(err)
-		u, err := strm.UploadQueueSnapshot(ctx, "", 1, 50)
+		u, err := strm.UploadQueueSnapshot(ctx, "", "", 1, 50)
 		check(err)
 		m, err := r.SegmentTask.List(ctx, "", "", 1, 50)
 		check(err)

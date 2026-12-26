@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import toast from 'react-hot-toast'
 import {
   AlertCircle,
@@ -18,7 +18,6 @@ import {
   X,
 } from 'lucide-react'
 
-import { useQueuePage } from '../hooks/useQueuePage'
 import { ARTWORK, imageURL } from '../api/client'
 import { scraperAPI } from '../api/scraper'
 import type { ScrapeTask, ScrapeTaskStatus } from '../types/scraper'
@@ -26,7 +25,7 @@ import { QueuePagination, QueueSearch, QueueStatusFilters, QueueTableMessage, ty
 import { apiErrorMessage, formatTime, taskStatusMeta } from './StrmManagePage'
 import { ScrapeDetailModal } from './scraper-queue/ScrapeDetailModal'
 import { PROVIDER_LABELS } from './scraper-queue/scrapeLabels'
-import { copyToClipboard, useTaskSelection } from './queue-shared'
+import { copyToClipboard, useTaskQueue } from './queue-shared'
 
 const FILTERS: QueueFilter<'all' | ScrapeTaskStatus>[] = [
   { key: 'all', label: '全部', icon: Sparkles, tone: 'neutral' },
@@ -43,22 +42,15 @@ const TYPE_ICONS: Record<string, ReactNode> = {
   anime: <Layers size={14} className="text-emerald-500" />,
 }
 
-const PAGE_SIZE = 50
-
 export function ScraperQueuePanel() {
   const [filter, setFilter] = useState<'all' | ScrapeTaskStatus>('all')
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
   const [batchBusy, setBatchBusy] = useState(false)
-  const { selectedIds, setSelectedIds, reset: clearSelection, toggleRow: toggleSelectRow, toggleAll: toggleAllIds } = useTaskSelection()
   const [detailTask, setDetailTask] = useState<ScrapeTask | null>(null)
-  const load = useCallback((signal: AbortSignal) =>
-    scraperAPI.queue(filter === 'all' ? undefined : filter, page, PAGE_SIZE, signal), [filter, page])
-  const { snapshot, refresh, loading, failures, live, totalPages } = useQueuePage('scraper', load, page, setPage)
-
-  useEffect(() => {
-    clearSelection()
-  }, [filter, page, clearSelection])
+  const {
+    snapshot, refresh, loading, failures, live, totalPages, counts, search, setSearch, page, setPage,
+    selectedIds, clearSelection, allCurrentChecked, toggleSelectAll, toggleSelectRow,
+  } = useTaskQueue('scraper', filter, scraperAPI.queue)
+  const tasks = snapshot?.tasks ?? []
 
   const copyText = copyToClipboard
 
@@ -107,7 +99,7 @@ export function ScraperQueuePanel() {
     try {
       const res = await scraperAPI.batchAction(action, ids)
       toast.success(`已成功${actionText} ${res.affected} 项`)
-      setSelectedIds(new Set())
+      clearSelection()
       await refresh()
     } catch (err) {
       toast.error(apiErrorMessage(err))
@@ -136,28 +128,6 @@ export function ScraperQueuePanel() {
     }
   }
 
-  // Filter and search
-  const filteredTasks = useMemo(() => {
-    let list = snapshot?.tasks ?? []
-    if (filter !== 'all') {
-      list = list.filter((t) => t.status === filter)
-    }
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      list = list.filter(
-        (t) =>
-          t.media_title.toLowerCase().includes(q) ||
-          t.matched_title.toLowerCase().includes(q) ||
-          (t.manual_match_id && String(t.manual_match_id).includes(q)) ||
-          t.library_name.toLowerCase().includes(q) ||
-          t.media_path.toLowerCase().includes(q) ||
-          (t.error && t.error.toLowerCase().includes(q)),
-      )
-    }
-    return list
-  }, [snapshot?.tasks, filter, search])
-
-  const counts = snapshot?.counts
   const pendingCount = counts?.pending ?? 0
   const runningCount = counts?.running ?? 0
   const activeTaskCount = pendingCount + runningCount
@@ -165,10 +135,6 @@ export function ScraperQueuePanel() {
   const failedCount = counts?.failed ?? 0
   const canceledCount = counts?.canceled ?? 0
   const finishedCount = doneCount + failedCount + canceledCount
-  const allCurrentChecked =
-    filteredTasks.length > 0 && filteredTasks.every((t) => selectedIds.has(t.id))
-
-  const toggleSelectAll = () => toggleAllIds(filteredTasks.map((t) => t.id))
 
   return (
     <section className="space-y-6" aria-label="刮削队列">
@@ -275,13 +241,15 @@ export function ScraperQueuePanel() {
             </button>
             <button
               type="button"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={clearSelection}
               className="p-1 text-(--app-muted) hover:text-(--app-text)"
               title="清空选择"
             >
               <X size={13} />
             </button>
           </div>
+        ) : search.trim() ? (
+          <span className="text-xs text-(--app-muted)">勾选搜索结果后可批量操作</span>
         ) : (
           <div className="library-queue-toolbar-actions">
             {/* 当前状态专属快捷批量按钮 */}
@@ -482,7 +450,7 @@ export function ScraperQueuePanel() {
                   <input
                     type="checkbox"
                     checked={allCurrentChecked}
-                    disabled={filteredTasks.length === 0}
+                    disabled={tasks.length === 0}
                     onChange={toggleSelectAll}
                     className="h-3.5 w-3.5 cursor-pointer accent-(--app-brand-text)"
                     title="全选 / 反选本页"
@@ -498,7 +466,7 @@ export function ScraperQueuePanel() {
               </tr>
             </thead>
             <tbody>
-              {!loading && filteredTasks.map((task) => {
+              {!loading && tasks.map((task) => {
                 const status = taskStatusMeta(task.status)
                 const filterStyle = FILTERS.find((item) => item.key === task.status)
                 const StatusIcon = task.status === 'running' ? Loader2 : filterStyle?.icon
@@ -684,13 +652,15 @@ export function ScraperQueuePanel() {
           </table>
         </div>
         {loading && <QueueTableMessage loading>正在读取刮削任务…</QueueTableMessage>}
-        {!loading && filteredTasks.length === 0 && (
+        {!loading && tasks.length === 0 && (
           <QueueTableMessage>
-            {search
-              ? '没有找到符合搜索条件的刮削任务'
-              : filter === 'all'
-                ? '刮削队列为空，暂无进行或排队中的任务'
-                : `「${FILTERS.find((f) => f.key === filter)?.label}」状态下暂无任务`}
+            {!snapshot
+              ? '任务加载失败，正在重试…'
+              : search.trim()
+                ? '没有找到符合搜索条件的刮削任务'
+                : filter === 'all'
+                  ? '刮削队列为空，暂无进行或排队中的任务'
+                  : `「${FILTERS.find((f) => f.key === filter)?.label}」状态下暂无任务`}
           </QueueTableMessage>
         )}
         {snapshot && (

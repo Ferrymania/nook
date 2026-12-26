@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -244,18 +245,15 @@ func (r *StrmDownloadTaskRepository) FindByID(ctx context.Context, id string) (*
 	return &t, nil
 }
 
-func (r *StrmDownloadTaskRepository) List(ctx context.Context, status string, page, pageSize int) ([]model.StrmDownloadTask, int64, error) {
-	page, pageSize = normalizeTaskPage(page, pageSize)
-	var total int64
-	if err := taskStatusScope(r.db.WithContext(ctx), status).Model(&model.StrmDownloadTask{}).Count(&total).Error; err != nil {
-		return nil, 0, err
+func (r *StrmDownloadTaskRepository) List(ctx context.Context, status, search string, page, pageSize int) ([]model.StrmDownloadTask, int64, error) {
+	q := taskStatusScope(r.db.WithContext(ctx), status).Model(&model.StrmDownloadTask{})
+	if term := strings.TrimSpace(search); term != "" {
+		pattern := "%" + escapeLike(term) + "%"
+		// 下载的远端路径由目录和文件名拼接，与列表展示一致。
+		q = q.Where("file_name ILIKE ? OR local_path ILIKE ? OR (remote_dir || '/' || file_name) ILIKE ? OR error ILIKE ?",
+			pattern, pattern, pattern, pattern)
 	}
-	var rows []model.StrmDownloadTask
-	err := taskStatusScope(r.db.WithContext(ctx), status).
-		Order("created_at desc, id desc").
-		Offset((page - 1) * pageSize).Limit(pageSize).
-		Find(&rows).Error
-	return rows, total, err
+	return listQueueTasks[model.StrmDownloadTask](q, page, pageSize)
 }
 
 func (r *StrmDownloadTaskRepository) CountByStatus(ctx context.Context) (map[string]int64, error) {
@@ -581,37 +579,14 @@ func (r *StrmUploadTaskRepository) FindByID(ctx context.Context, id string) (*mo
 	return &t, nil
 }
 
-func (r *StrmUploadTaskRepository) List(ctx context.Context, status string, page, pageSize int) ([]model.StrmUploadTask, int64, error) {
-	page, pageSize = normalizeTaskPage(page, pageSize)
-	var total int64
-	if err := taskStatusScope(r.db.WithContext(ctx), status).Model(&model.StrmUploadTask{}).Count(&total).Error; err != nil {
-		return nil, 0, err
+func (r *StrmUploadTaskRepository) List(ctx context.Context, status, search string, page, pageSize int) ([]model.StrmUploadTask, int64, error) {
+	q := taskStatusScope(r.db.WithContext(ctx), status).Model(&model.StrmUploadTask{})
+	if term := strings.TrimSpace(search); term != "" {
+		pattern := "%" + escapeLike(term) + "%"
+		q = q.Where("file_name ILIKE ? OR local_path ILIKE ? OR remote_path ILIKE ? OR error ILIKE ?",
+			pattern, pattern, pattern, pattern)
 	}
-	var rows []model.StrmUploadTask
-	err := taskStatusScope(r.db.WithContext(ctx), status).
-		Order("created_at desc, id desc").
-		Offset((page - 1) * pageSize).Limit(pageSize).
-		Find(&rows).Error
-	return rows, total, err
-}
-
-// normalizeTaskPage 钳制分页参数：页码至少 1，单页大小 1..200。
-func normalizeTaskPage(page, pageSize int) (int, int) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 50
-	}
-	return page, pageSize
-}
-
-// taskStatusScope 按状态过滤（空状态表示不过滤）。
-func taskStatusScope(db *gorm.DB, status string) *gorm.DB {
-	if status != "" {
-		return db.Where("status = ?", status)
-	}
-	return db
+	return listQueueTasks[model.StrmUploadTask](q, page, pageSize)
 }
 
 func (r *StrmUploadTaskRepository) CountByStatus(ctx context.Context) (map[string]int64, error) {

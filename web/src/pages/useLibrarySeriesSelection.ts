@@ -5,12 +5,10 @@ import {
   expandSeriesMediaVersions,
   getSeriesKey,
   isTheatricalFeature,
-  seasonSortOrder,
-  specialSectionForMedia,
+  groupLibraryEpisodes,
   type SeriesCard,
 } from '../utils/groupSeries'
 import { resolveSeriesCardByKey } from '../utils/seriesCardResolve'
-import { episodeNumberValue } from '../utils/episodeNumber'
 
 type SeasonEpisodes = {
   season: number
@@ -64,20 +62,7 @@ export function useLibrarySeriesSelection({
     const eps = isSeriesLibrary
       ? sourceItems
       : sourceItems.filter((m) => getSeriesKey(m) === selectedSeries.key)
-    const seasons = new Map<number, Media[]>()
-    for (const ep of eps) {
-      const specialSection = specialSectionForMedia(ep)
-      const s = specialSection ??
-        (ep.episode_num > 0 ? (ep.season_num ?? 0) : (ep.season_num || 1))
-      if (!seasons.has(s)) seasons.set(s, [])
-      seasons.get(s)!.push(ep)
-    }
-    for (const [, list] of seasons) {
-      list.sort((a, b) => episodeNumberValue(a) - episodeNumberValue(b))
-    }
-    return Array.from(seasons.entries())
-      .sort(([a], [b]) => seasonSortOrder(a) - seasonSortOrder(b))
-      .map(([season, episodes]) => ({ season, episodes }))
+    return groupLibraryEpisodes(eps)
   }, [isSeriesLibrary, selectedSeries, items, seriesEpisodeItems])
 
   const visibleEpisodes = useMemo(() => {

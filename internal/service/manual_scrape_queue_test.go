@@ -69,7 +69,7 @@ func TestManualQueueLargeBatchDedupAndCancel(t *testing.T) {
 	default:
 		t.Fatal("queue not woken")
 	}
-	snap, err := s.ScrapeQueueSnapshot(ctx, "", 1, 50)
+	snap, err := s.ScrapeQueueSnapshot(ctx, "", "", 1, 50)
 	if err != nil || snap.Total != 563 || len(snap.ManualBatches) != 1 || snap.ManualBatches[0].Total != 563 || len(snap.Tasks) != 50 {
 		t.Fatalf("snapshot: %v, %v", snap, err)
 	}
@@ -117,7 +117,7 @@ func TestManualQueueRestartAndRetryUsesSelection(t *testing.T) {
 	for i := range tasks {
 		s.processScrapeTask(ctx, &tasks[i])
 	}
-	snap, err := s.ScrapeQueueSnapshot(ctx, "failed", 1, 1)
+	snap, err := s.ScrapeQueueSnapshot(ctx, "failed", "", 1, 1)
 	if err != nil || len(snap.ManualBatches) != 1 || snap.ManualBatches[0].Done != 1 || snap.ManualBatches[0].Failed != 1 {
 		t.Fatalf("expected one success and one failure: %+v %v", snap, err)
 	}

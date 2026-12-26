@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Loader2, Save, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -13,6 +13,7 @@ import { GeneralSettingsPanel } from './GeneralSettingsPanel'
 import { SettingRow, type SettingDef } from './SettingsRow'
 import { TelegramNotifyPanel } from './TelegramNotifyPanel'
 import { ALL_KEYS, GROUPS } from './settingsGroups'
+import { settingsChanges } from './settingsChanges'
 
 export function SettingsPage() {
   const [searchParams] = useSearchParams()
@@ -21,13 +22,13 @@ export function SettingsPage() {
   const [activeGroup, setActiveGroup] = useState(queryGroup ?? GROUPS[0].key)
   const [values, setValues] = useState<Record<string, string>>({})
   const [savedValues, setSavedValues] = useState<Record<string, string>>({})
-  const latestValues = useRef<Record<string, string>>({})
-  const [dirty, setDirty] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [toolsStatusRevision, setToolsStatusRevision] = useState(0)
   const [toolsBusy, setToolsBusy] = useState(false)
-  const visibleDirtyCount = dirty.size - (dirty.has('playback.direct_only') && dirty.has('transcode.enabled') ? 1 : 0)
+  const group = GROUPS.find((g) => g.key === activeGroup)!
+  const changes = Object.fromEntries(GROUPS.map(g => [g.key, settingsChanges(g, values, savedValues)]))
+  const { keys: dirty, count: visibleDirtyCount } = changes[group.key]
   const antiShareEnabled = ['true', '1', 'on'].includes(values[antiShareToggle.key] ?? '')
   const httpsEnabled = ['true', '1', 'on'].includes(values['https.enabled'] ?? '')
 
@@ -44,9 +45,7 @@ export function SettingsPage() {
         if (ALL_KEYS.has(s.key)) idx[s.key] = s.value
       }
       setValues(idx)
-      latestValues.current = idx
       setSavedValues(idx)
-      setDirty(new Set())
     } finally {
       setLoading(false)
     }
@@ -57,26 +56,25 @@ export function SettingsPage() {
   }, [])
 
   const onChange = useCallback((key: string, value: string) => {
-    latestValues.current = { ...latestValues.current, [key]: value }
     setValues((v) => ({ ...v, [key]: value }))
-    setDirty((d) => {
-      const next = new Set(d)
-      if ((key === 'ffmpeg.path' || key === 'ffprobe.path') && value === (savedValues[key] ?? '')) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }, [savedValues])
+  }, [])
 
   const onSave = async (e: FormEvent) => {
     e.preventDefault()
     if (dirty.size === 0 || toolsBusy || saving) return
 
     const wantHTTPS = httpsEnabled
+    const switchProtocol = dirty.has('https.enabled') && wantHTTPS !== (window.location.protocol === 'https:')
+    if (switchProtocol && GROUPS.some(g => g.key !== group.key && changes[g.key].count > 0)) {
+      toast.error('切换访问协议会重新加载页面，请先保存其他标签页的修改')
+      return
+    }
     // 证书/私钥任一来源可用即可：路径优先，其次粘贴的内容。
     const materialOK = (content?: string, path?: string) =>
       Boolean((path ?? '').trim() || (content ?? '').trim())
-    if (wantHTTPS && !(materialOK(values['https.cert'], values['https.cert_path']) &&
-                       materialOK(values['https.key'], values['https.key_path']))) {
+    const hasCertificate = materialOK(values['https.cert'], values['https.cert_path'])
+    const hasKey = materialOK(values['https.key'], values['https.key_path'])
+    if (wantHTTPS && [...dirty].some(key => key.startsWith('https.')) && !(hasCertificate && hasKey)) {
       toast.error('启用 HTTPS 前请先填写 SSL 证书和私钥（内容或路径任选其一）')
       return
     }
@@ -96,15 +94,10 @@ export function SettingsPage() {
       let toolPathSaved = false
       for (const key of orderedKeys) {
         if (failures.length > 0 && key === antiShareToggle.key && antiShareEnabled) continue
+        if (failures.length > 0 && key === 'https.enabled') continue
         try {
           await adminAPI.updateSetting(key, values[key] ?? '')
           setSavedValues((saved) => ({ ...saved, [key]: values[key] ?? '' }))
-          setDirty((current) => {
-            if ((latestValues.current[key] ?? '') !== (values[key] ?? '')) return current
-            const next = new Set(current)
-            next.delete(key)
-            return next
-          })
           if (key === 'ffmpeg.path' || key === 'ffprobe.path') toolPathSaved = true
         } catch (err) {
           failures.push(
@@ -122,9 +115,8 @@ export function SettingsPage() {
       toast.success(`已保存 ${visibleDirtyCount} 项配置`)
 
       // 切换 HTTPS 后（或关闭 HTTPS 后）连接会短暂中断，自动跳转到对应协议地址。
-      const currentIsHTTPS = window.location.protocol === 'https:'
-      const targetProto = wantHTTPS ? 'https:' : 'http:'
-      if (wantHTTPS !== currentIsHTTPS) {
+      if (switchProtocol) {
+        const targetProto = wantHTTPS ? 'https:' : 'http:'
         toast(wantHTTPS ? '正在切换到 HTTPS 访问…' : '正在切换回 HTTP 访问…')
         window.setTimeout(() => {
           const url =
@@ -141,7 +133,6 @@ export function SettingsPage() {
     }
   }
 
-  const group = GROUPS.find((g) => g.key === activeGroup)!
   const renderSetting = (it: SettingDef) => (
     <SettingRow
       key={it.key}
@@ -161,7 +152,7 @@ export function SettingsPage() {
       <button type="submit" disabled={saving || toolsBusy || dirty.size === 0}
         className={group.key === 'general' ? 'btn-primary disabled:opacity-50' : 'neon-button disabled:opacity-50'}>
         {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-        {group.key === 'general' ? '保存更改' : '保存'}
+        保存本页
       </button>
     </div>
   )
@@ -178,6 +169,7 @@ export function SettingsPage() {
         {GROUPS.map((g) => (
           <button
             key={g.key}
+            disabled={saving}
             onClick={() => setActiveGroup(g.key)}
             className={
               'border-b-2 px-4 py-2 text-sm whitespace-nowrap transition ' +
@@ -187,6 +179,11 @@ export function SettingsPage() {
             }
           >
             {g.label}
+            {changes[g.key].count > 0 && (
+              <span className="ml-1 text-xs font-semibold text-(--app-brand-text)">
+                {changes[g.key].count}<span className="sr-only"> 项未保存</span>
+              </span>
+            )}
           </button>
         ))}
       </div>

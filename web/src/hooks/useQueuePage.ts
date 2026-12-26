@@ -7,10 +7,14 @@ export function useQueuePage<T extends QueuePage>(
   page: number,
   setPage: (page: number) => void,
 ) {
-  const [snapshot, setSnapshot] = useState<T | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [failures, setFailures] = useState(0)
-  const [error, setError] = useState<unknown>(null)
+  // A new page or filter must never expose rows from a previous request.
+  // Keep the current rows during background refreshes of the same query.
+  const [result, setResult] = useState<{
+    load: typeof load
+    snapshot: T | null
+    failures: number
+    error: unknown
+  } | null>(null)
   const [live, setLive] = useState(false)
   const current = useRef<ReturnType<typeof watchQueue> | null>(null)
 
@@ -19,20 +23,17 @@ export function useQueuePage<T extends QueuePage>(
       try {
         const data = await load(signal)
         if (signal.aborted) return null
-        setFailures(0)
-        setError(null)
         const last = countPages(data)
         if (page > last) setPage(last)
-        else setSnapshot(data)
+        else setResult({ load, snapshot: data, failures: 0, error: null })
         return data
       } catch (err) {
         if (!signal.aborted) {
-          setError(err)
-          setFailures(n => n + 1)
+          setResult(prev => prev?.load === load
+            ? { ...prev, error: err, failures: prev.failures + 1 }
+            : { load, snapshot: null, error: err, failures: 1 })
         }
         return null
-      } finally {
-        if (!signal.aborted) setLoading(false)
       }
     }, setLive)
     current.current = watcher
@@ -43,7 +44,13 @@ export function useQueuePage<T extends QueuePage>(
   }, [kind, load, page, setPage])
 
   const refresh = useCallback(() => current.current?.refresh() ?? Promise.resolve(), [])
-  return { snapshot, refresh, loading, failures, error, live, totalPages: countPages(snapshot) }
+  const active = result?.load === load ? result : null
+  const snapshot = active?.snapshot ?? null
+  return {
+    snapshot, refresh, loading: !active, failures: active?.failures ?? 0,
+    error: active?.error, live, totalPages: countPages(snapshot),
+    counts: result?.snapshot?.counts as T['counts'] | undefined,
+  }
 }
 
 function countPages(data: QueuePage | null) {

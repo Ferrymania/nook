@@ -87,27 +87,15 @@ func (r *ScrapeTaskRepository) ResetRunningToPending(ctx context.Context) (int64
 	return res.RowsAffected, r.afterWrite(res)
 }
 
-func (r *ScrapeTaskRepository) List(ctx context.Context, status string, page, pageSize int) ([]model.ScrapeTask, int64, error) {
-	if page < 1 {
-		page = 1
+func (r *ScrapeTaskRepository) List(ctx context.Context, status, search string, page, pageSize int) ([]model.ScrapeTask, int64, error) {
+	q := taskStatusScope(r.db.WithContext(ctx), status).Model(&model.ScrapeTask{})
+	if term := strings.TrimSpace(search); term != "" {
+		pattern := "%" + escapeLike(term) + "%"
+		q = q.Where(`media_title ILIKE ? OR matched_title ILIKE ? OR library_name ILIKE ?
+			OR media_path ILIKE ? OR error ILIKE ? OR NULLIF(manual_match_id, 0)::text LIKE ?`,
+			pattern, pattern, pattern, pattern, pattern, pattern)
 	}
-	if pageSize < 1 || pageSize > 200 {
-		pageSize = 50
-	}
-	q := r.db.WithContext(ctx).Model(&model.ScrapeTask{})
-	if strings.TrimSpace(status) != "" && status != "all" {
-		q = q.Where("status = ?", strings.TrimSpace(status))
-	}
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var rows []model.ScrapeTask
-	err := q.Order("created_at desc, id desc").
-		Offset((page - 1) * pageSize).
-		Limit(pageSize).
-		Find(&rows).Error
-	return rows, total, err
+	return listQueueTasks[model.ScrapeTask](q, page, pageSize)
 }
 
 func (r *ScrapeTaskRepository) CountByStatus(ctx context.Context) (map[string]int64, error) {
