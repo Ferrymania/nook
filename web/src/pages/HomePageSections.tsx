@@ -28,6 +28,7 @@ import type { SeriesCard } from '../utils/groupSeries'
 import { seriesCardLink } from '../utils/groupSeries'
 import { getLibraryArtworks } from './librariesPageModel'
 import { formatEpisodeNumber } from '../utils/episodeNumber'
+import { continueWatchingLink } from '../utils/mediaNavigation'
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   movie: <Film size={18} />,
@@ -594,7 +595,7 @@ function ContinueCard({ media, progress, actions }: { media: Media; progress: nu
 
   return (
     <div className="nook-continue-card group relative">
-      <Link to={`/play/${media.id}`} aria-label={`继续播放：${media.title}`}
+      <Link {...continueWatchingLink(media.id)} aria-label={`继续播放：${media.title}`}
         className="absolute inset-0 z-1 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2" />
       <div className="nook-continue-artwork">
         {visual ? (

@@ -9,7 +9,6 @@ import { MediaManagementPanel } from '../components/MediaManagementPanel'
 import { MediaRating } from '../components/MediaRating'
 import type { Media } from '../types'
 import { expandSeriesMediaVersions, isTheatricalFeature, seriesTitle, type SeriesCard } from '../utils/groupSeries'
-import { episodeNumberValue } from '../utils/episodeNumber'
 import { MediaDetailTaxonomy } from './MediaDetailMetadata'
 
 type LibrarySeriesDetailHeaderProps = {
@@ -52,7 +51,8 @@ export function LibrarySeriesDetailHeader({
   const tvEpisodes = allEpisodes.filter((media) => !isTheatricalFeature(media))
   const queryEpisodes = expandSeriesMediaVersions(tvEpisodes)
   const theatricalCount = allEpisodes.length - tvEpisodes.length
-  const firstEpisode = firstPlayableEpisode(tvEpisodes)
+  // 沿用选集列表的顺序，正片优先，只有特别篇时仍能播放。
+  const firstEpisode = tvEpisodes[0]
 
   return (
     <>
@@ -127,13 +127,4 @@ export function LibrarySeriesDetailHeader({
       </div>
     </>
   )
-}
-
-function firstPlayableEpisode(episodes: Media[]): Media | null {
-  const sorted = [...episodes]
-  sorted.sort((a, b) =>
-    (a.season_num || 0) - (b.season_num || 0)
-    || episodeNumberValue(a) - episodeNumberValue(b),
-  )
-  return sorted[0] ?? null
 }

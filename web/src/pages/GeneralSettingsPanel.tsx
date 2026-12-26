@@ -27,7 +27,7 @@ export function GeneralSettingsPanel(props: Props) {
   const { values, saving, onChange } = props
   return (
     <>
-      <PlaybackSettingsPanel values={values} saving={saving} onChange={onChange} />
+      <PlaybackSettingsPanel values={values} savedValues={props.savedValues} saving={saving} onChange={onChange} />
       <FFToolsPanel {...props}>
         <SettingRow def={concurrency} value={values[concurrency.key] ?? concurrency.defaultValue ?? ''}
           onChange={(value) => onChange(concurrency.key, value)} disabled={saving}

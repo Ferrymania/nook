@@ -169,11 +169,11 @@ export const strmAPI = {
     api.post<{ path: string }>('/admin/strm/local-dirs', { path, name }).then((r) => r.data),
 
   // ── 下载/上传队列 ───────────────────────────────────────
-  downloads: (status?: string, page = 1, pageSize = 50, signal?: AbortSignal) =>
+  downloads: (status?: string, q?: string, page = 1, pageSize = 50, signal?: AbortSignal) =>
     api
       .get<StrmQueueSnapshot>('/admin/strm/downloads', {
         signal,
-        params: { status, page, page_size: pageSize },
+        params: { status, q, page, page_size: pageSize },
       })
       .then((r) => r.data),
 
@@ -207,11 +207,11 @@ export const strmAPI = {
   cancelPendingDownloads: () =>
     api.post<{ canceled: number }>('/admin/strm/downloads/cancel-pending').then((r) => r.data),
 
-  uploads: (status?: string, page = 1, pageSize = 50, signal?: AbortSignal) =>
+  uploads: (status?: string, q?: string, page = 1, pageSize = 50, signal?: AbortSignal) =>
     api
       .get<StrmQueueSnapshot>('/admin/strm/uploads', {
         signal,
-        params: { status, page, page_size: pageSize },
+        params: { status, q, page, page_size: pageSize },
       })
       .then((r) => r.data),
 

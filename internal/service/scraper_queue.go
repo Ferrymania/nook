@@ -12,6 +12,7 @@ import (
 
 	"github.com/Ferrymania/nook/internal/helper"
 	"github.com/Ferrymania/nook/internal/model"
+	"github.com/Ferrymania/nook/internal/repository"
 )
 
 type ScrapeQueueCounts struct {
@@ -391,9 +392,10 @@ func (s *ScraperService) EnqueueAll(ctx context.Context, options ScrapeOptions) 
 	return total, nil
 }
 
-func (s *ScraperService) ScrapeQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*ScrapeQueueSnapshot, error) {
+func (s *ScraperService) ScrapeQueueSnapshot(ctx context.Context, status, search string, page, pageSize int) (*ScrapeQueueSnapshot, error) {
+	page, pageSize = repository.NormalizeQueuePage(page, pageSize)
 	version := s.repo.ScrapeTask.Version()
-	tasks, total, err := s.repo.ScrapeTask.List(ctx, status, page, pageSize)
+	tasks, total, err := s.repo.ScrapeTask.List(ctx, status, search, page, pageSize)
 	if err != nil {
 		return nil, err
 	}

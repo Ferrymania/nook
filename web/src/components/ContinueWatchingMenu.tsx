@@ -8,6 +8,7 @@ import { historyAPI } from '../api/history'
 import { playbackAPI } from '../api/playback'
 import { confirmAction } from './confirmAction'
 import type { Media } from '../types'
+import { continueWatchingLink } from '../utils/mediaNavigation'
 
 type Action = 'favourite' | 'watched' | 'unwatched' | 'remove'
 
@@ -133,7 +134,7 @@ export function ContinueWatchingMenu({ history, media, onHistoryChanged }: {
       <div ref={menuRef} id={menuID} role="menu" aria-label={`${media.title}的观看操作`} aria-busy={busy} onKeyDown={onKeyDown}
         className="fixed z-90 w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-(--app-border) bg-(--app-panel) p-1.5 shadow-xl"
         style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)' }}>
-        <Link role="menuitem" to={`/play/${media.id}`} state={{ from: '/' }} onClick={close} className={optionClass}><Play size={16} />继续播放</Link>
+        <Link role="menuitem" {...continueWatchingLink(media.id)} onClick={close} className={optionClass}><Play size={16} />继续播放</Link>
         <button type="button" role="menuitem" disabled={busy || (!favouriteError && favourite === null)} className={optionClass}
           onClick={() => favouriteError ? setRetryKey((key) => key + 1) : void perform('favourite')}>
           <Heart size={16} fill={favourite ? 'currentColor' : 'none'} />{favouriteError ? '重试加载收藏状态' : favourite === null ? '加载收藏状态…' : favourite ? '取消收藏' : '加入收藏'}

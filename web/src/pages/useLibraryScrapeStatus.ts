@@ -36,7 +36,7 @@ export function useLibraryScrapeStatus({ libraryID = '', allLibraries = false, i
     controller.current = request
     try {
       const counts = allLibraries
-        ? (await scraperAPI.queue(undefined, 1, 1, request.signal)).counts
+        ? (await scraperAPI.queue(undefined, undefined, 1, 1, request.signal)).counts
         : await libraryAPI.scrapeStatus(libraryID, request.signal)
       if (!request.signal.aborted && version === generation.current) apply(counts.pending + counts.running > 0)
     } catch {

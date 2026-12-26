@@ -4,8 +4,8 @@ import { MonitorPlay } from 'lucide-react'
 import { SettingsSection, SettingsSwitch } from '../components/SettingsSection'
 import { SettingRow } from './SettingsRow'
 import { generalSettingsGroup } from './settingsGroupGeneral'
+import { directOnlyMode, playbackModeValues } from './settingsChanges'
 
-const directOnlySetting = generalSettingsGroup.items.find((item) => item.key === 'playback.direct_only')!
 const proxyRemoteSetting = generalSettingsGroup.items.find((item) => item.key === 'playback.proxy_remote')!
 const parameterKeys = [
   'transcode.hw_enabled', 'transcode.hw_accel', 'transcode.max_jobs',
@@ -14,20 +14,18 @@ const parameterKeys = [
 
 type Props = {
   values: Record<string, string>
+  savedValues: Record<string, string>
   saving?: boolean
   onChange: (key: string, value: string) => void
 }
 
-export function PlaybackSettingsPanel({ values, saving = false, onChange }: Props) {
+export function PlaybackSettingsPanel({ values, savedValues, saving = false, onChange }: Props) {
   const proxyDescriptionID = useId()
   const valueOf = (key: string) => values[key] ?? generalSettingsGroup.items.find((item) => item.key === key)?.defaultValue ?? ''
   const isOn = (key: string) => ['true', '1', 'on'].includes(valueOf(key))
-  // Preserve the legacy restriction and synchronize both keys with the selected mode.
-  const transcodeEnabled = ['true', '1', 'on'].includes(values['transcode.enabled'] ?? 'true')
-  const directOnly = isOn(directOnlySetting.key) || !transcodeEnabled
+  const directOnly = directOnlyMode(values)
   const setDirectOnly = (enabled: boolean) => {
-    onChange(directOnlySetting.key, enabled ? 'true' : 'false')
-    onChange('transcode.enabled', enabled ? 'false' : 'true')
+    for (const [key, value] of Object.entries(playbackModeValues(enabled, savedValues))) onChange(key, value)
   }
 
   return (

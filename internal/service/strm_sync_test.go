@@ -574,7 +574,7 @@ func TestScanLocalMetaForUpload(t *testing.T) {
 	}
 
 	// fanart.jpg（网盘缺失）与 tvshow.nfo（网盘版本不同）入队，poster.jpg 跳过
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestScanLocalMetaForUpload(t *testing.T) {
 	if err := st.scanLocalMetaForUpload(); err != nil {
 		t.Fatalf("second scanLocalMetaForUpload failed: %v", err)
 	}
-	tasks, _, err = svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err = svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestScanLocalMetaForUpload115CarriesRemoteRef(t *testing.T) {
 		t.Fatalf("scanLocalMetaForUpload failed: %v", err)
 	}
 
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +793,7 @@ func TestHandleMetaKeepsLocalWhenUploadEnabled(t *testing.T) {
 	st.handleMeta(missing, "absent.nfo", ".nfo")
 	st.flushPendingDownloads()
 
-	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -861,7 +861,7 @@ func TestScanLocalMetaForUploadSha1Identity(t *testing.T) {
 		t.Fatalf("scanLocalMetaForUpload failed: %v", err)
 	}
 
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,7 +922,7 @@ func TestHandleMetaSha1Identity(t *testing.T) {
 	st.handleMeta(cloud.FileEntry{ID: "r3", Name: "nohash.nfo", Size: int64(len("nohash-content")), PickCode: "pc3"}, "nohash.nfo", ".nfo")
 	st.flushPendingDownloads()
 
-	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,7 +1149,7 @@ func TestStrmDuplicateFileConflictResolution(t *testing.T) {
 	st.flushPendingDownloads()
 
 	// 验证仲裁结果：最终只产生 1 个下载任务，且使用的是首个匹配项 (Size 100/p1)
-	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmDownload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1480,7 +1480,7 @@ func TestScanLocalMetaForUploadMultipleCopiesBestEffortMatch(t *testing.T) {
 	}
 
 	// 择优匹配：命中 correct-id，不产生上传任务
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1538,7 +1538,7 @@ func TestScanLocalMetaForUploadMultipleCopiesAllStale(t *testing.T) {
 		t.Fatalf("scanLocalMetaForUpload failed: %v", err)
 	}
 
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", 1, 10)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), "", "", 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1786,7 +1786,7 @@ func TestScanLocalMetaForUploadRequeuesWhenRecentDoneSizeChanged(t *testing.T) {
 	if st.rec.Uploaded != 1 {
 		t.Fatalf("size changed should re-enqueue, uploaded=%d", st.rec.Uploaded)
 	}
-	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), model.StrmTaskPending, 1, 20)
+	tasks, _, err := svc.repo.StrmUpload.List(context.Background(), model.StrmTaskPending, "", 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Ferrymania/nook/internal/helper"
 	"github.com/Ferrymania/nook/internal/model"
+	"github.com/Ferrymania/nook/internal/repository"
 	"github.com/Ferrymania/nook/internal/service/cloud"
 	"github.com/Ferrymania/nook/internal/service/cloud115"
 )
@@ -613,10 +614,10 @@ type strmTaskView struct {
 }
 
 // DownloadQueueSnapshot 下载队列快照（分页）。
-func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*StrmQueueSnapshot, error) {
-	page, pageSize = normalizeStrmTaskPage(page, pageSize)
+func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status, search string, page, pageSize int) (*StrmQueueSnapshot, error) {
+	page, pageSize = repository.NormalizeQueuePage(page, pageSize)
 	version := s.repo.StrmDownload.Version()
-	tasks, total, err := s.repo.StrmDownload.List(ctx, status, page, pageSize)
+	tasks, total, err := s.repo.StrmDownload.List(ctx, status, search, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -649,10 +650,10 @@ func (s *StrmService) DownloadQueueSnapshot(ctx context.Context, status string, 
 }
 
 // UploadQueueSnapshot 上传队列快照（分页）。
-func (s *StrmService) UploadQueueSnapshot(ctx context.Context, status string, page, pageSize int) (*StrmQueueSnapshot, error) {
-	page, pageSize = normalizeStrmTaskPage(page, pageSize)
+func (s *StrmService) UploadQueueSnapshot(ctx context.Context, status, search string, page, pageSize int) (*StrmQueueSnapshot, error) {
+	page, pageSize = repository.NormalizeQueuePage(page, pageSize)
 	version := s.repo.StrmUpload.Version()
-	tasks, total, err := s.repo.StrmUpload.List(ctx, status, page, pageSize)
+	tasks, total, err := s.repo.StrmUpload.List(ctx, status, search, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -692,17 +693,6 @@ func strmTaskCountsFrom(m map[string]int64) StrmQueueCounts {
 		Failed:   m[model.StrmTaskFailed],
 		Canceled: m[model.StrmTaskCanceled],
 	}
-}
-
-// normalizeStrmTaskPage 钳制队列分页参数（与 repository 一致，保证回显正确）。
-func normalizeStrmTaskPage(page, pageSize int) (int, int) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 50
-	}
-	return page, pageSize
 }
 
 func timePtrString(t *time.Time) *string {

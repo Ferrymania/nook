@@ -400,11 +400,6 @@ function LayoutHeaderSearch() {
                   <button
                     key={headerResultKey(result)}
                     type="button"
-                    onPointerDown={(e) => {
-                      if (e.button !== 0) return
-                      e.preventDefault()
-                      handleSelect(result)
-                    }}
                     onClick={() => handleSelect(result)}
                     className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-(--app-hover) group"
                   >

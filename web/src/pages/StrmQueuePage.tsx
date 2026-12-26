@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import toast from 'react-hot-toast'
 import {
   AlertCircle,
@@ -17,14 +17,13 @@ import {
   X,
 } from 'lucide-react'
 
-import { useQueuePage } from '../hooks/useQueuePage'
 import { strmAPI } from '../api/strm'
 import type { StrmTask, StrmTaskStatus } from '../types/strm'
 import { STRM_PROVIDER_LABELS } from '../types/strm'
 import { apiErrorMessage, formatBytes, formatTime, taskStatusMeta } from './StrmManagePage'
 import { TaskDetailModal } from './strm-queue/TaskDetailModal'
 import { getFileIcon } from './strm-queue/taskFileIcon'
-import { copyToClipboard, useTaskSelection } from './queue-shared'
+import { copyToClipboard, useTaskQueue } from './queue-shared'
 
 const FILTERS: { key: 'all' | StrmTaskStatus; label: string; icon: typeof Clock; color: string }[] = [
   { key: 'all', label: '全部', icon: Clock, color: 'text-ink-600' },
@@ -35,26 +34,17 @@ const FILTERS: { key: 'all' | StrmTaskStatus; label: string; icon: typeof Clock;
   { key: 'canceled', label: '已取消', icon: Ban, color: 'text-amber-500' },
 ]
 
-const PAGE_SIZE = 50
-
 function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
   const [filter, setFilter] = useState<'all' | StrmTaskStatus>('all')
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
   const [batchBusy, setBatchBusy] = useState(false)
-  const { selectedIds, setSelectedIds, reset: clearSelection, toggleRow: toggleSelectRow, toggleAll: toggleAllIds } = useTaskSelection()
   const [detailTask, setDetailTask] = useState<StrmTask | null>(null)
   const isDownload = kind === 'download'
   const Icon = isDownload ? Download : Upload
-  const load = useCallback((signal: AbortSignal) => {
-    const list = isDownload ? strmAPI.downloads : strmAPI.uploads
-    return list(filter === 'all' ? undefined : filter, page, PAGE_SIZE, signal)
-  }, [isDownload, filter, page])
-  const { snapshot, refresh, loading, failures, live, totalPages } = useQueuePage(kind, load, page, setPage)
-
-  useEffect(() => {
-    clearSelection()
-  }, [filter, page, clearSelection])
+  const {
+    snapshot, refresh, loading, failures, live, totalPages, counts, search, setSearch, page, setPage,
+    selectedIds, clearSelection, allCurrentChecked, toggleSelectAll, toggleSelectRow,
+  } = useTaskQueue(kind, filter, isDownload ? strmAPI.downloads : strmAPI.uploads)
+  const tasks = snapshot?.tasks ?? []
 
   const copyText = copyToClipboard
 
@@ -108,7 +98,7 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
         ? await strmAPI.batchActionDownloads(action, ids)
         : await strmAPI.batchActionUploads(action, ids)
       toast.success(`已成功${actionText} ${res.affected} 项`)
-      setSelectedIds(new Set())
+      clearSelection()
       await refresh()
     } catch (err) {
       toast.error(apiErrorMessage(err))
@@ -137,26 +127,6 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
     }
   }
 
-  // Filter and search tasks in memory
-  const filteredTasks = useMemo(() => {
-    let list = snapshot?.tasks ?? []
-    if (filter !== 'all') {
-      list = list.filter((t) => t.status === filter)
-    }
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      list = list.filter(
-        (t) =>
-          t.file_name.toLowerCase().includes(q) ||
-          t.local_path.toLowerCase().includes(q) ||
-          t.remote_path.toLowerCase().includes(q) ||
-          (t.error && t.error.toLowerCase().includes(q)),
-      )
-    }
-    return list
-  }, [snapshot?.tasks, filter, search])
-
-  const counts = snapshot?.counts
   const pendingCount = counts?.pending ?? 0
   const runningCount = counts?.running ?? 0
   const activeTaskCount = pendingCount + runningCount
@@ -164,10 +134,6 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
   const failedCount = counts?.failed ?? 0
   const canceledCount = counts?.canceled ?? 0
   const finishedCount = doneCount + failedCount + canceledCount
-  const allCurrentChecked =
-    filteredTasks.length > 0 && filteredTasks.every((t) => selectedIds.has(t.id))
-
-  const toggleSelectAll = () => toggleAllIds(filteredTasks.map((t) => t.id))
 
   return (
     <div className="space-y-6">
@@ -248,6 +214,7 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             type="text"
+            aria-label={isDownload ? '搜索下载任务' : '搜索上传任务'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索文件名、本地/远端路径或错误信息…"
@@ -256,6 +223,7 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
           {search && (
             <button
               type="button"
+              aria-label="清空搜索"
               onClick={() => setSearch('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-gray-400 hover:text-ink-600"
             >
@@ -298,13 +266,15 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
             </button>
             <button
               type="button"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={clearSelection}
               className="p-1 text-gray-400 hover:text-ink-600"
               title="清空选择"
             >
               <X size={13} />
             </button>
           </div>
+        ) : search.trim() ? (
+          <span className="text-xs text-(--app-muted)">勾选搜索结果后可批量操作</span>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             {/* 当前状态专属快捷批量按钮 */}
@@ -559,15 +529,17 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
           <div className="flex justify-center py-16 text-ink-50">
             <Loader2 className="animate-spin text-brand-500" size={28} />
           </div>
-        ) : filteredTasks.length === 0 ? (
+        ) : tasks.length === 0 ? (
           <div className="py-16 text-center text-xs text-sand-500">
-            {search
-              ? '没有找到符合搜索条件的任务'
-              : filter === 'all'
-                ? isDownload
-                  ? '暂无元数据下载任务'
-                  : '暂无元数据上传任务'
-                : `「${FILTERS.find((f) => f.key === filter)?.label}」状态下暂无任务`}
+            {!snapshot
+              ? '任务加载失败，正在重试…'
+              : search.trim()
+                ? '没有找到符合搜索条件的任务'
+                : filter === 'all'
+                  ? isDownload
+                    ? '暂无元数据下载任务'
+                    : '暂无元数据上传任务'
+                  : `「${FILTERS.find((f) => f.key === filter)?.label}」状态下暂无任务`}
           </div>
         ) : (
           <div className="table-scroll">
@@ -593,7 +565,7 @@ function StrmQueuePanel({ kind }: { kind: 'download' | 'upload' }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredTasks.map((task) => {
+                {tasks.map((task) => {
                   const status = taskStatusMeta(task.status)
                   const isSelected = selectedIds.has(task.id)
 
