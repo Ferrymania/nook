@@ -4,9 +4,10 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Film,
   FolderOpen,
+  Heart,
+  History,
   Library as LibraryIcon,
   Music,
   Pin,
@@ -17,18 +18,19 @@ import {
 } from 'lucide-react'
 
 import { ARTWORK, imageURL } from '../api/client'
+import { useFavourites } from '../hooks/useFavourites'
 import { useInViewOnce } from '../hooks/useInViewOnce'
 import { useLazyPreviewBatch } from '../hooks/useLazyPreviewBatch'
 import { useRememberedListPosition } from '../hooks/useListPositionMemory'
 import { MediaCard } from '../components/MediaCard'
 import { ContinueWatchingMenu } from '../components/ContinueWatchingMenu'
-import type { HistoryItem } from '../api/playback'
 import type { Library, Media } from '../types'
 import type { SeriesCard } from '../utils/groupSeries'
 import { seriesCardLink } from '../utils/groupSeries'
 import { getLibraryArtworks } from './librariesPageModel'
-import { formatEpisodeNumber } from '../utils/episodeNumber'
-import { continueWatchingLink } from '../utils/mediaNavigation'
+import { ArtworkImage } from '../components/ArtworkImage'
+import { continueWatchingCard, type ResumeItem } from '../utils/continueWatching'
+import { continueWatchingLink, favouriteMediaLink } from '../utils/mediaNavigation'
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   movie: <Film size={18} />,
@@ -88,11 +90,11 @@ export function HomeEmptyState() {
 // 播放记录请求独立渐进加载时，避免区块突然弹入造成的布局跳动。
 export function ContinueWatchingSkeleton() {
   return (
-    <section className="nook-shelf space-y-4" aria-label="继续观看加载中" aria-busy="true">
+    <section className="nook-continue-shelf" aria-label="继续观看加载中" aria-busy="true">
       <div className="nook-shelf-heading flex items-center gap-3">
         <h2>继续观看</h2>
       </div>
-      <div className="flex gap-4 overflow-hidden pb-3 pt-1">
+      <div className="nook-continue-strip overflow-hidden">
         {[0, 1, 2].map((i) => (
           <div key={i} className="nook-continue-item shrink-0" aria-hidden="true">
             <div className="nook-continue-artwork animate-pulse" />
@@ -517,107 +519,94 @@ export function HomeLibraryRowSection({
    4. 继续观看行 (Continue Watching)
    ========================================================================= */
 
-export function ContinueWatchingSection({ history, onHistoryChanged }: { history: HistoryItem[]; onHistoryChanged: (id: string) => void }) {
+export function ContinueWatchingSection({ history, onHistoryChanged }: { history: ResumeItem[]; onHistoryChanged: (id: string) => void }) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const { isFavourite } = useFavourites()
+  const [edges, setEdges] = useState({ prev: false, next: false })
 
-  const scroll = (direction: 'left' | 'right') => {
-    if (scrollRef.current) {
-      const scrollAmount = direction === 'left' ? -400 : 400
-      scrollRef.current.scrollBy({ left: scrollAmount, behavior: 'smooth' })
+  useEffect(() => {
+    const track = scrollRef.current
+    if (!track) return
+    const update = () => {
+      const prev = track.scrollLeft > 1
+      const next = track.scrollLeft + track.clientWidth < track.scrollWidth - 1
+      setEdges(old => old.prev === prev && old.next === next ? old : { prev, next })
     }
+    update()
+    const resize = new ResizeObserver(update)
+    resize.observe(track)
+    track.addEventListener('scroll', update, { passive: true })
+    return () => {
+      resize.disconnect()
+      track.removeEventListener('scroll', update)
+    }
+  }, [history.length])
+
+  const scroll = (direction: number) => {
+    const track = scrollRef.current
+    if (!track || track.children.length < 2) return
+    const step = track.children[1].getBoundingClientRect().left - track.children[0].getBoundingClientRect().left
+    track.scrollBy({ left: direction * step, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
 
   return (
-    <section className="nook-shelf space-y-4">
-      <div className="nook-shelf-heading flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="nook-section-icon">
-            <Clock size={18} />
-          </span>
-          <div>
-            <h2 className="font-display text-xl font-extrabold tracking-tight text-(--app-text)">
-              继续观看
-            </h2>
-            <span className="text-xs text-(--app-muted)">
-              {history.length} 条播放记录
-            </span>
+    <section className="nook-continue-shelf" aria-label="继续观看">
+      <div className="nook-shelf-heading flex items-center gap-3">
+        <h2>继续观看</h2>
+        <Link to="/history" className="ml-auto flex items-center gap-1.5 py-2 text-(--app-muted) hover:text-(--app-text)">
+          <History size={15} />观看历史
+        </Link>
+        {(edges.prev || edges.next) && (
+          <div className="hidden items-center gap-1 sm:flex">
+            <button type="button" className="nook-icon-button disabled:opacity-30" disabled={!edges.prev}
+              aria-label="向左滚动继续观看" onClick={() => scroll(-1)}><ChevronLeft size={18} /></button>
+            <button type="button" className="nook-icon-button disabled:opacity-30" disabled={!edges.next}
+              aria-label="向右滚动继续观看" onClick={() => scroll(1)}><ChevronRight size={18} /></button>
           </div>
-        </div>
-
-        <div className="hidden sm:flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => scroll('left')}
-            className="rounded-xl border border-(--app-border) p-1.5 text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text) transition-colors"
-            title="向左滚动"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            onClick={() => scroll('right')}
-            className="rounded-xl border border-(--app-border) p-1.5 text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text) transition-colors"
-            title="向右滚动"
-          >
-            <ChevronRight size={16} />
-          </button>
-        </div>
+        )}
       </div>
-
-      <div
-        ref={scrollRef}
-        className="flex gap-4 overflow-x-auto pb-3 pt-1 no-scrollbar scroll-smooth"
-        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-      >
-        {history.slice(0, 12).map((h) => {
-          const media: Media = h.media ?? ({
-            id: h.media_id,
-            title: '媒体',
-            poster_url: '',
-            updated_at: h.watched_at,
-          } as Media)
-          const progress = h.duration_ms > 0 ? h.position_ms / h.duration_ms : 0
-          return (
-            <div key={h.id} className="nook-continue-item shrink-0">
-              <ContinueCard media={media} progress={progress}
-                actions={<ContinueWatchingMenu history={h} media={media} onHistoryChanged={onHistoryChanged} />} />
-            </div>
-          )
-        })}
+      <div ref={scrollRef} className="nook-continue-strip scrollbar-hide snap-x snap-mandatory overflow-x-auto overscroll-x-contain">
+        {history.map(item => (
+          <ContinueCard key={item.id} item={item} saved={isFavourite(item.media.id)} onHistoryChanged={onHistoryChanged} />
+        ))}
       </div>
     </section>
   )
 }
 
-function ContinueCard({ media, progress, actions }: { media: Media; progress: number; actions: ReactNode }) {
-  const visual = media.backdrop_url || media.poster_url
-  const episodeNumber = formatEpisodeNumber(media)
-
+function ContinueCard({ item, saved, onHistoryChanged }: {
+  item: ResumeItem
+  saved: boolean
+  onHistoryChanged: (id: string) => void
+}) {
+  const { media } = item
+  const { badge, subtitle, remaining, percent, artwork, episodic } = continueWatchingCard(item)
+  // 菜单查询和操作返回的单条状态优先于首页批量加载的收藏列表。
+  const [latestFavourite, setFavourite] = useState<boolean>()
+  const favourite = latestFavourite ?? saved
   return (
-    <div className="nook-continue-card group relative">
-      <Link {...continueWatchingLink(media.id)} aria-label={`继续播放：${media.title}`}
-        className="absolute inset-0 z-1 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2" />
-      <div className="nook-continue-artwork">
-        {visual ? (
-          <img src={imageURL(visual, media.updated_at, ARTWORK.backdropStrip)} alt=""
-            loading="lazy" decoding="async" referrerPolicy="no-referrer" />
-        ) : <div className="nook-artwork-fallback"><Film size={28} /></div>}
-        <span className="nook-resume-play"><Play size={16} fill="currentColor" /></span>
-        {progress > 0 && progress < 1 && (
-          <div className="nook-progress-track"><span style={{ width: `${Math.round(progress * 100)}%` }} /></div>
-        )}
-        {actions}
+    <article className="nook-continue-item min-w-0 shrink-0 snap-start">
+      <div className="relative">
+        <Link {...continueWatchingLink(media.id)} className="nook-continue-artwork focus-visible:-outline-offset-3"
+          aria-label={['继续播放：' + media.title, badge, remaining].filter(Boolean).join('，')}>
+          <ArtworkImage sources={artwork.map(url => imageURL(url, media.updated_at, ARTWORK.backdropStrip))}
+            alt="" fallbackClassName="h-full" />
+          {badge && <span className="nook-resume-badge">{badge}</span>}
+          <span className="nook-resume-play"><Play size={15} fill="currentColor" className="translate-x-px" /></span>
+          {remaining && <span className="nook-resume-time">{remaining}</span>}
+          {percent > 0 && <span className="nook-progress-track"><span style={{ width: percent + '%' }} /></span>}
+        </Link>
+        <ContinueWatchingMenu history={item} episodic={episodic} onHistoryChanged={onHistoryChanged} onFavouriteChanged={setFavourite} />
       </div>
-      <div className="nook-continue-info">
-        <p title={media.title}>{media.title}</p>
-        <div className="nook-continue-meta">
-          {media.year > 0 && <span>{media.year}</span>}
-          {media.season_num >= 0 && episodeNumber !== '' && (
-            <span>S{media.season_num}E{episodeNumber}</span>
-          )}
-          {progress > 0 && progress < 1 && <span className="ml-auto">已观看 {Math.round(progress * 100)}%</span>}
-        </div>
-      </div>
-    </div>
+      <Link to={favouriteMediaLink(media)} state={{ fromHomeResume: true }}
+        className="block rounded pt-2.5 text-(--app-text) hover:text-(--app-brand-text) focus-visible:-outline-offset-1"
+        aria-label={'查看' + media.title + '详情' + (favourite ? '，已收藏' : '')}>
+        <h3 className="flex items-center gap-1.5 text-[15px] leading-snug font-semibold" title={media.title}>
+          <span className="truncate">{media.title}</span>
+          {favourite && <Heart size={13} className="shrink-0 text-(--app-brand-text)" fill="currentColor" aria-label="已收藏" />}
+        </h3>
+        {subtitle && <p className="mt-0.5 truncate text-xs leading-4.5 text-(--app-muted)" title={subtitle}>{subtitle}</p>}
+      </Link>
+    </article>
   )
 }

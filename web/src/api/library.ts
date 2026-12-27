@@ -355,7 +355,7 @@ export const mediaAPI = {
       })
       .then((r) => r.data),
 
-  searchPage: (q: string, page = 1, pageSize = 50, options?: { groupVersions?: boolean; groupSeries?: boolean; includePeople?: boolean }) =>
+  searchPage: (q: string, page = 1, pageSize = 50, options?: { groupVersions?: boolean; groupSeries?: boolean; includePeople?: boolean; signal?: AbortSignal }) =>
     api
       .get<MediaSearchPage>('/media', {
         params: {
@@ -366,6 +366,7 @@ export const mediaAPI = {
           ...(options?.groupSeries ? { group_series: 1 } : {}),
           ...(options?.includePeople ? { include_people: 1 } : {}),
         },
+        signal: options?.signal,
         timeout: LONG_REQUEST_TIMEOUT,
       })
       .then((r) => r.data),

@@ -356,7 +356,7 @@ export function LibraryPage() {
           void handleToggleFavourite(selectedSeries.rep.id)
         }}
         seriesToolBusy={seriesToolBusy || (seriesManualScrape.loadingMediaID ? 'match' : '')}
-        onBack={clearSelectedSeries}
+        onBack={location.state?.fromHeaderSearch || location.state?.fromHomeResume ? () => navigate(-1) : clearSelectedSeries}
         onSmartScrape={handleSeriesSmartScrape}
         onManualScrape={() => { if (selectedSeries) void seriesManualScrape.open(selectedSeries) }}
         onMetadataEdit={() => setSeriesMetadataEditOpen(true)}

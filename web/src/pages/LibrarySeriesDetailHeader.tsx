@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ArrowLeft, Play } from 'lucide-react'
 
 import { ARTWORK, imageURL } from '../api/client'
@@ -48,6 +48,7 @@ export function LibrarySeriesDetailHeader({
   onNFO,
   onDelete,
 }: LibrarySeriesDetailHeaderProps) {
+  const { state } = useLocation()
   const tvEpisodes = allEpisodes.filter((media) => !isTheatricalFeature(media))
   const queryEpisodes = expandSeriesMediaVersions(tvEpisodes)
   const theatricalCount = allEpisodes.length - tvEpisodes.length
@@ -59,7 +60,7 @@ export function LibrarySeriesDetailHeader({
       <div className="flex items-center gap-4">
         <button onClick={onBack} className="btn-ghost gap-2">
           <ArrowLeft size={16} />
-          返回列表
+          {state?.fromHeaderSearch ? '返回搜索' : state?.fromHomeResume ? '返回首页' : '返回列表'}
         </button>
         <h1 className="min-w-0 font-display text-2xl font-semibold text-ink-600">
           {seriesTitle(series.rep)}
