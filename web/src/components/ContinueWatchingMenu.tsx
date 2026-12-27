@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Circle, Heart, Loader2, MoreHorizontal, Play, Trash2 } from 'lucide-react'
+import { CheckCircle2, Circle, Heart, Info, ListVideo, Loader2, MoreHorizontal, Play, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { historyAPI } from '../api/history'
 import { playbackAPI } from '../api/playback'
 import { confirmAction } from './confirmAction'
-import type { Media } from '../types'
-import { continueWatchingLink } from '../utils/mediaNavigation'
+import { ContinueEpisodeDialog } from './ContinueEpisodeDialog'
+import type { ResumeItem } from '../utils/continueWatching'
+import { continueWatchingLink, favouriteMediaLink } from '../utils/mediaNavigation'
 
 type Action = 'favourite' | 'watched' | 'unwatched' | 'remove'
 
-export function ContinueWatchingMenu({ history, media, onHistoryChanged }: {
-  history: { id: string }
-  media: Media
+export function ContinueWatchingMenu({ history, episodic, onHistoryChanged, onFavouriteChanged }: {
+  history: ResumeItem
+  episodic: boolean
+  onFavouriteChanged: (value: boolean) => void
   onHistoryChanged: (id: string) => void
 }) {
+  const { media } = history
+  const [choosingEpisode, setChoosingEpisode] = useState(false)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -40,10 +44,14 @@ export function ContinueWatchingMenu({ history, media, onHistoryChanged }: {
     setFavourite(null)
     setFavouriteError(false)
     playbackAPI.favouriteStatus(media.id)
-      .then((value) => { if (!cancelled) setFavourite(value) })
+      .then((value) => {
+        if (cancelled) return
+        setFavourite(value)
+        onFavouriteChanged(value)
+      })
       .catch(() => { if (!cancelled) setFavouriteError(true) })
     return () => { cancelled = true }
-  }, [open, media.id, retryKey])
+  }, [open, media.id, retryKey, onFavouriteChanged])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -98,6 +106,7 @@ export function ContinueWatchingMenu({ history, media, onHistoryChanged }: {
       if (action === 'favourite') {
         const next = await playbackAPI.setFavourite(media.id, !favourite)
         setFavourite(next)
+        onFavouriteChanged(next)
         toast.success(next ? '已加入我的收藏' : '已取消收藏')
         close()
         return
@@ -126,15 +135,23 @@ export function ContinueWatchingMenu({ history, media, onHistoryChanged }: {
     <button ref={triggerRef} type="button" disabled={busy} aria-label={`操作：${media.title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuID : undefined}
       onClick={() => { setPosition(null); setOpen((value) => !value) }}
       onKeyDown={(event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}
-      className="absolute bottom-1.5 right-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/85 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60">
-      {busy ? <Loader2 size={18} className="animate-spin" /> : <MoreHorizontal size={20} />}
+      className="group absolute top-px right-[3px] z-10 grid h-11 w-11 place-items-center rounded-full text-white focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-60">
+      <span className="grid size-7.5 place-items-center rounded-full bg-black/60 transition-colors group-hover:bg-black/85 group-aria-expanded:bg-black/85">
+        {busy ? <Loader2 size={16} className="animate-spin" /> : <MoreHorizontal size={18} strokeWidth={2.5} />}
+      </span>
     </button>
+    {choosingEpisode && <ContinueEpisodeDialog history={history} onClose={() => setChoosingEpisode(false)} />}
     {open && createPortal(<>
-      <div className="fixed inset-0 z-80" aria-hidden="true" onPointerDown={close} />
+      <div className="fixed inset-0 z-80" aria-hidden="true" onClick={close} />
       <div ref={menuRef} id={menuID} role="menu" aria-label={`${media.title}的观看操作`} aria-busy={busy} onKeyDown={onKeyDown}
         className="fixed z-90 w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-(--app-border) bg-(--app-panel) p-1.5 shadow-xl"
         style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)' }}>
         <Link role="menuitem" {...continueWatchingLink(media.id)} onClick={close} className={optionClass}><Play size={16} />继续播放</Link>
+        <Link role="menuitem" to={favouriteMediaLink(media)} state={{ fromHomeResume: true }} onClick={close} className={optionClass}><Info size={16} />查看详情</Link>
+        {episodic && (
+          <button type="button" role="menuitem" className={optionClass} aria-haspopup="dialog"
+            onClick={() => { close(); setChoosingEpisode(true) }}><ListVideo size={16} />选择剧集</button>
+        )}
         <button type="button" role="menuitem" disabled={busy || (!favouriteError && favourite === null)} className={optionClass}
           onClick={() => favouriteError ? setRetryKey((key) => key + 1) : void perform('favourite')}>
           <Heart size={16} fill={favourite ? 'currentColor' : 'none'} />{favouriteError ? '重试加载收藏状态' : favourite === null ? '加载收藏状态…' : favourite ? '取消收藏' : '加入收藏'}

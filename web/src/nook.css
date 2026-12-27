@@ -77,14 +77,18 @@
 /* Six cards and five 16px gutters fill the shelf: 6 × ((W − 80) / 6) + 80 = W.
    The continue row uses the same arithmetic with three cards and two gutters. */
 .nook-shelf-item { width: calc((100% - 80px) / 6); }
+.nook-continue-shelf:not(:last-child) { padding-bottom: 24px; border-bottom: 1px solid var(--app-border); }
+.nook-continue-strip { display: flex; gap: 16px; margin-top: 12px; }
 .nook-continue-item { width: calc((100% - 32px) / 3); }
-.nook-continue-card { display: block; min-width: 0; }
-.nook-continue-artwork { position: relative; aspect-ratio: 2.4; overflow: hidden; border-radius: 8px; background: var(--app-panel-soft); }
+.nook-continue-artwork { display: block; position: relative; isolation: isolate; aspect-ratio: 2.06; overflow: hidden; border-radius: 10px; color: white; background: var(--app-panel-soft); }
 .nook-continue-artwork > img { width: 100%; height: 100%; object-fit: cover; }
-.nook-resume-play { position: absolute; bottom: 12px; left: 12px; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; color: #111; background: #f5f5f5; }
-.nook-continue-info { padding-top: 10px; }
-.nook-continue-info > p { overflow: hidden; font-size: 14px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; color: var(--app-text); }
-.nook-continue-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 3px; font-size: 12px; color: var(--app-muted); }
+.nook-continue-artwork::before { content: ''; position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, #080a111f, transparent 30%, transparent 45%, #08090d9c); }
+.nook-continue-artwork > span { position: absolute; z-index: 2; }
+.nook-resume-badge { top: 10px; left: 10px; padding: 3px 7px; border-radius: 5px; background: #0f1014a3; font-size: 12px; font-weight: 500; }
+.nook-resume-play { bottom: 14px; left: 12px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: #151719; background: #fffffff2; }
+.nook-resume-time { bottom: 18px; right: 12px; font-size: 12px; font-weight: 550; text-shadow: 0 1px 4px #000b; line-height: 22px; }
+.nook-continue-artwork .nook-progress-track { height: 4px; background: #ffffff4f; }
+.nook-continue-artwork .nook-progress-track > span { background: #efac48; }
 .nook-progress-track { position: absolute; bottom: 0; left: 0; right: 0; height: 3px; background: var(--app-hover); }
 .nook-progress-track > span { display: block; height: 100%; background: var(--app-brand-text); }
 
@@ -194,7 +198,7 @@
   .nook-icon-button:hover { background: var(--app-hover); color: var(--app-text); }
   .nook-media-navigation a:hover { color: var(--app-text); }
   .nook-continue-artwork > img, .nook-media-card-image { transition: transform .3s; }
-  .nook-continue-card:hover .nook-continue-artwork > img,
+  .nook-continue-artwork:hover > img,
   .group:hover .nook-media-card-image { transform: scale(1.025); }
   .group:hover .nook-media-card-hover { opacity: 1; }
   .nook-media-card-actions { opacity: 0; pointer-events: none; transition: opacity .15s; }
@@ -253,9 +257,9 @@
   .nook-slide-count { margin-inline: 5px; }
   .nook-shelf-heading h2 { font-size: 18px; }
   .nook-shelf-heading a { font-size: 12px; }
-  .nook-continue-item { width: 78%; }
-  .nook-continue-artwork { aspect-ratio: 2; }
-  .nook-continue-meta { font-size: 13px; }
+  .nook-continue-strip { gap: 12px; margin-right: -18px; padding-right: 18px; }
+  .nook-continue-item { width: 82%; }
+  .nook-continue-artwork { aspect-ratio: 1.88; }
   .nook-shelf-item { width: 44%; }
   .nook-library-grid { gap: 12px; }
   .nook-library-link { min-height: 86px; grid-template-columns: minmax(0, 1fr) 42px; gap: 8px; padding: 12px; }

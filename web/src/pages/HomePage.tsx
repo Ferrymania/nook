@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { libraryAPI } from '../api/library'
 import { historyAPI } from '../api/history'
-import type { HistoryItem } from '../api/playback'
 import type { Library, Media } from '../types'
+import type { ResumeItem } from '../utils/continueWatching'
 import type { SeriesCard } from '../utils/groupSeries'
 import { fetchLibraries, peekLibraries } from '../utils/libraryCache'
 import { usePinnedLibraries } from '../hooks/usePinnedLibraries'
@@ -22,11 +22,13 @@ import {
 export function HomePage() {
   const [libraries, setLibraries] = useState<Library[]>([])
   const [libraryData, setLibraryData] = useState<Record<string, { cards: SeriesCard[]; items: Media[]; total: number }>>({})
-  const [history, setHistory] = useState<HistoryItem[]>([])
+  const [history, setHistory] = useState<ResumeItem[]>([])
   // 两个请求独立渐进加载：库列表控制整页首屏，播放记录区块自行渲染，
   // 避免整页被 Promise.all 里最慢的那个请求拖住。
   const [librariesLoading, setLibrariesLoading] = useState(true)
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyFailed, setHistoryFailed] = useState(false)
+  const [historyAttempt, setHistoryAttempt] = useState(0)
   const removeHistoryItem = useCallback((id: string) => {
     setHistory((current) => current.filter((item) => item.id !== id))
   }, [])
@@ -63,29 +65,18 @@ export function HomePage() {
   useEffect(() => {
     let cancelled = false
 
-    historyAPI
-      .continueWatching(12)
-      .then((rows) =>
-        rows.map(
-          (row): HistoryItem => ({
-            ...row.history,
-            created_at: '',
-            updated_at: '',
-            media: row.media,
-          }),
-        ),
-      )
-      .catch(() => [] as HistoryItem[])
+    historyAPI.continueWatching(12)
       .then((rows) => {
         if (cancelled) return
-        setHistory(rows.filter((h) => h && !h.completed))
-        setHistoryLoading(false)
+        setHistory((rows ?? [])
+          .filter(({ history, media }) => !history.completed && media?.id)
+          .map(({ history, media }) => ({ ...history, media })))
       })
+      .catch(() => { if (!cancelled) setHistoryFailed(true) })
+      .finally(() => { if (!cancelled) setHistoryLoading(false) })
 
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    return () => { cancelled = true }
+  }, [historyAttempt])
 
   // 与 /libraries 共用同一份排序偏好（默认库名倒序）：置顶库始终在前，
   // 组内按偏好排序字段排。这样在媒体库页改过排序后，首页顺序也一致。
@@ -189,7 +180,7 @@ export function HomePage() {
     libraries.length === 0 &&
     history.length === 0
 
-  if (empty) {
+  if (empty && !historyFailed) {
     return <HomeEmptyState />
   }
 
@@ -203,6 +194,16 @@ export function HomePage() {
 
       {/* 2. 继续观看（独立加载，未回来前展示同构骨架） */}
       {historyLoading && <ContinueWatchingSkeleton />}
+      {historyFailed && (
+        <div role="alert" className="flex items-center gap-3 text-sm text-(--app-muted)">
+          继续观看加载失败
+          <button type="button" className="btn-outline" onClick={() => {
+            setHistoryFailed(false)
+            setHistoryLoading(true)
+            setHistoryAttempt(attempt => attempt + 1)
+          }}>重试</button>
+        </div>
+      )}
       {!historyLoading && history.length > 0 && <ContinueWatchingSection history={history} onHistoryChanged={removeHistoryItem} />}
 
       {sortedLibraries.length > 0 && (

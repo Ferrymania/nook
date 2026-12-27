@@ -13,6 +13,7 @@ export function PersonWorksPage() {
   const { id = '' } = useParams()
   const { pathname, search, state } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
+  const backTo = typeof state?.from === 'string' ? state.from : '/libraries'
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   const [result, setResult] = useState<PersonWorks>()
@@ -41,13 +42,13 @@ export function PersonWorksPage() {
     const updated = new URLSearchParams(searchParams)
     if (next === 1) updated.delete('page')
     else updated.set('page', String(next))
-    setSearchParams(updated, { state })
+    setSearchParams(updated, { state, replace: Boolean(state?.fromHeaderSearch) })
     document.getElementById('app-main-scroll')?.scrollTo({ top: 0 })
   }
 
   return (
     <div className="space-y-5">
-      <PageBackButton to={typeof state?.from === 'string' ? state.from : '/libraries'} />
+      <PageBackButton to={state?.fromHeaderSearch ? undefined : backTo} label={state?.fromHeaderSearch ? '返回搜索' : '返回'} />
       <header className="flex items-center gap-4">
         {person && <PersonAvatar name={person.name} src={person.image_url} className="h-20 w-16 rounded-xl sm:h-24 sm:w-20" />}
         <div className="min-w-0">
