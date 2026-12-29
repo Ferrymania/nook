@@ -86,6 +86,11 @@ type mediaPlaybackPolicy struct {
 	DurationSec int64
 }
 
+const playbackSettingsJoin = "LEFT JOIN libraries l ON l.id = media.library_id AND l.deleted_at IS NULL"
+const playbackSettingsColumns = `COALESCE(l.played_threshold_pct, 90) AS played_threshold_pct,
+			COALESCE(l.min_resume_pct, 5) AS min_resume_pct,
+			COALESCE(l.min_resume_duration_seconds, 180) AS min_resume_duration_seconds`
+
 // Load policies once per page, including the metadata duration fallback.
 func mediaPlaybackPolicies(ctx context.Context, repo *repository.Container, ids []string) (map[string]mediaPlaybackPolicy, error) {
 	policies := make(map[string]mediaPlaybackPolicy, len(ids))
@@ -97,11 +102,8 @@ func mediaPlaybackPolicies(ctx context.Context, repo *repository.Container, ids 
 	}
 	var rows []mediaPlaybackPolicy
 	err := repo.DB.WithContext(ctx).Model(&model.Media{}).
-		Select(`media.id AS media_id, media.duration_sec,
-			COALESCE(l.played_threshold_pct, 90) AS played_threshold_pct,
-			COALESCE(l.min_resume_pct, 5) AS min_resume_pct,
-			COALESCE(l.min_resume_duration_seconds, 180) AS min_resume_duration_seconds`).
-		Joins("LEFT JOIN libraries l ON l.id = media.library_id AND l.deleted_at IS NULL").
+		Select("media.id AS media_id, media.duration_sec, "+playbackSettingsColumns).
+		Joins(playbackSettingsJoin).
 		Where("media.id IN ?", ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err

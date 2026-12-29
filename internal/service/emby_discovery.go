@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/Ferrymania/nook/internal/model"
 )
 
 // Emby 发现类接口：NextUp / Similar / Genres。
@@ -36,63 +38,20 @@ func (e *EmbyService) NextUp(ctx context.Context, userID, seriesID string, limit
 		return emptyItemsEnvelope(0), nil
 	}
 
+	query := resumeQuery{userID: userID, seriesID: seriesID, limit: limit, visibility: e.mediaVisibility(ctx, userID)}
 	if seriesID != "" {
-		out, err := e.nextUpForSeries(ctx, userID, seriesID, limit)
-		if err != nil {
-			return nil, err
-		}
-		return e.withUserDataEnvelope(ctx, userID, out)
+		query.matches = func(m *model.Media) bool { return e.seriesIDForMedia(ctx, m) == seriesID }
 	}
-
-	rows, err := discovery.NextUpCandidates(ctx, userID, limit, e.mediaVisibility(ctx, userID))
+	page, err := discovery.resumePage(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	// Bug 3 fix: use payloadsForMedia which attaches the request-scoped payload
-	// cache (withPayloadCache + prefetchPayloadCache) to avoid N+1 DB queries.
-	items, err := e.payloadsForMedia(ctx, rows, userID)
+	page.rows = e.collapseMediaVersionRows(ctx, page.rows)
+	items, err := e.resumePayloads(ctx, query, page)
 	if err != nil {
 		return nil, err
 	}
-	return e.withUserDataEnvelope(ctx, userID, map[string]any{
-		"Items":            items,
-		"TotalRecordCount": int64(len(items)),
-	})
-}
-
-// nextUpForSeries returns the next episode for the requested series.
-func (e *EmbyService) nextUpForSeries(ctx context.Context, userID, seriesID string, limit int) (map[string]any, error) {
-	discovery := e.discoveryService()
-	if discovery == nil {
-		return emptyItemsEnvelope(0), nil
-	}
-	// 多取候选再按 SeriesId 精确过滤，避免「全站 TopN」把目标剧挤掉。
-	scanLimit := embyNextUpMaxLimit
-	if limit > scanLimit {
-		scanLimit = limit
-	}
-	rows, err := discovery.NextUpCandidates(ctx, userID, scanLimit, e.mediaVisibility(ctx, userID))
-	if err != nil {
-		return nil, err
-	}
-	items, err := e.payloadsForMedia(ctx, rows, userID)
-	if err != nil {
-		return nil, err
-	}
-	filtered := make([]map[string]any, 0, 1)
-	for _, item := range items {
-		itemSeries, _ := item["SeriesId"].(string)
-		if itemSeries == seriesID {
-			filtered = append(filtered, item)
-			if len(filtered) >= limit {
-				break
-			}
-		}
-	}
-	return map[string]any{
-		"Items":            filtered,
-		"TotalRecordCount": int64(len(filtered)),
-	}, nil
+	return map[string]any{"Items": items, "TotalRecordCount": int64(len(items))}, nil
 }
 
 // SimilarItems 返回与指定条目相似的本地媒体。
