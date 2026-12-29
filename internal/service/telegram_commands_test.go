@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/Ferrymania/nook/internal/model"
@@ -252,25 +254,53 @@ func TestTelegramDirectoryButtonsPaginateAndRecheckDisabledPaths(t *testing.T) {
 	t.Parallel()
 
 	f := newTelegramControlFixture(t)
-	var last *model.StrmSyncPath
-	for i := 0; i < 10; i++ {
-		last = telegramLocalSyncPath(t, f, fmt.Sprintf("目录%d", i))
+	paths := make(map[string]*model.StrmSyncPath)
+	addPath := func() {
+		p := telegramLocalSyncPath(t, f, fmt.Sprintf("目录%d", len(paths)))
+		paths["nook:sync:"+p.ID] = p
 	}
-	f.bot.handleUpdate(t.Context(), "test-token", telegramAdminMessage("/sync"))
-	calls := f.snapshot()
-	rows := calls[0].Payload["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
-	if len(rows) != 10 {
-		t.Fatalf("want 8 directories, next page and all button: %+v", rows)
+	menu := func(update telegramUpdate) [][]string {
+		f.bot.handleUpdate(t.Context(), "test-token", update)
+		calls := f.snapshot()
+		rows := calls[len(calls)-1].Payload["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+		data := make([][]string, len(rows))
+		for i, row := range rows {
+			for _, button := range row.([]any) {
+				data[i] = append(data[i], button.(map[string]any)["callback_data"].(string))
+			}
+		}
+		return data
 	}
-	f.bot.handleUpdate(t.Context(), "test-token", telegramAdminCallback("nook:page:sync:1"))
-	if f.snapshot()[1].Method != "answerCallbackQuery" {
-		t.Fatal("callback was not acknowledged before responding")
+	for range 20 {
+		addPath()
 	}
+	rows := menu(telegramAdminMessage("/sync"))
+	require.Len(t, rows, 11)
+	for _, row := range rows[:10] {
+		require.Len(t, row, 2)
+	}
+	require.Equal(t, []string{"nook:sync:all"}, rows[10])
+
+	addPath()
+	first := menu(telegramAdminMessage("/sync"))
+	require.Len(t, first, 12)
+	require.Equal(t, [][]string{{"nook:page:sync:1"}, {"nook:sync:all"}}, first[10:])
+	second := menu(telegramAdminCallback(first[10][0]))
+	require.Equal(t, "answerCallbackQuery", f.snapshot()[2].Method)
+	require.Len(t, second, 3)
+	require.Len(t, second[0], 1)
+	require.Equal(t, [][]string{{"nook:page:sync:0"}, {"nook:sync:all"}}, second[1:])
+	for _, row := range first[:10] {
+		require.Len(t, row, 2)
+	}
+	buttons := append(slices.Concat(first[:10]...), second[0][0])
+	require.ElementsMatch(t, slices.Collect(maps.Keys(paths)), buttons)
+	last := paths[second[0][0]]
 	last.Enabled = false
 	if err := f.strm.repo.StrmSyncPath.Update(t.Context(), last); err != nil {
 		t.Fatal(err)
 	}
-	f.bot.handleUpdate(t.Context(), "test-token", telegramAdminCallback("nook:sync:"+last.ID))
+	f.bot.handleUpdate(t.Context(), "test-token", telegramAdminCallback(second[0][0]))
 	f.waitMessage(t, "目录不存在或已禁用")
 	records, _ := f.strm.ListSyncRecords(t.Context(), last.ID, 10)
 	if len(records) != 0 {

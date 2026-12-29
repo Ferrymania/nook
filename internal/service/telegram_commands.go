@@ -4,13 +4,17 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
 )
 
-const telegramPathPageSize = 8
+const (
+	telegramPathPageSize = 8
+	telegramSyncPageSize = 20
+)
 
 type telegramButton struct {
 	Text string `json:"text"`
@@ -202,13 +206,21 @@ func (s *TelegramService) sendPathMenu(ctx context.Context, token, chatID, mode 
 		s.controlReply(ctx, token, chatID, text, nil)
 		return
 	}
-	pages := (len(selected) + telegramPathPageSize - 1) / telegramPathPageSize
+	pageSize, columns := telegramPathPageSize, 1
+	if mode == "sync" {
+		pageSize, columns = telegramSyncPageSize, 2
+	}
+	pages := (len(selected) + pageSize - 1) / pageSize
 	if page >= pages {
 		page = 0
 	}
-	for i := page * telegramPathPageSize; i < min(len(selected), (page+1)*telegramPathPageSize); i++ {
-		p := selected[i]
-		rows = append(rows, []telegramButton{{Text: telegramPathName(p), Data: "nook:" + mode + ":" + p.ID}})
+	start, end := page*pageSize, min(len(selected), (page+1)*pageSize)
+	for group := range slices.Chunk(selected[start:end], columns) {
+		row := make([]telegramButton, len(group))
+		for i, p := range group {
+			row[i] = telegramButton{Text: telegramPathName(p), Data: "nook:" + mode + ":" + p.ID}
+		}
+		rows = append(rows, row)
 	}
 	var navigation []telegramButton
 	if page > 0 {

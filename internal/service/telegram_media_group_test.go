@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"strings"
 	"testing"
@@ -45,12 +46,11 @@ func TestTelegramMediaGroupIdentityBoundaries(t *testing.T) {
 
 	lib := model.Library{Type: "tv"}
 	m := telegramEpisodeFixture("a", 1, 11, time.Now())
-	key := telegramMediaSeriesKey(m, lib)
 	same := m
 	same.Title = "别名"
 	same.EpisodeNum = 12
 	same.SeasonNum = 2
-	if telegramMediaSeriesKey(same, lib) != key {
+	if !telegramSameSeries(&m, &same, &lib) {
 		t.Fatal("provider identity did not group aliases/seasons")
 	}
 	for _, tc := range []struct {
@@ -59,13 +59,12 @@ func TestTelegramMediaGroupIdentityBoundaries(t *testing.T) {
 	}{
 		{"library", func(m *model.Media) { m.LibraryID = "other" }},
 		{"provider", func(m *model.Media) { m.TMDbID = 456 }},
-		{"series-id", func(m *model.Media) { m.SeriesID = "another-series" }},
 		{"unknown-episode", func(m *model.Media) { m.EpisodeNum = 0 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			other := m
 			tc.change(&other)
-			if telegramMediaSeriesKey(other, lib) == key {
+			if telegramSameSeries(&m, &other, &lib) {
 				t.Fatal("different media merged")
 			}
 		})
@@ -73,13 +72,42 @@ func TestTelegramMediaGroupIdentityBoundaries(t *testing.T) {
 	m.TMDbID = 0
 	same = m
 	same.Year = 2025
-	if telegramMediaSeriesKey(m, lib) == telegramMediaSeriesKey(same, lib) {
+	if telegramSameSeries(&m, &same, &lib) {
 		t.Fatal("same title from different years merged without provider identity")
 	}
 	m.EpisodeNum = 0
 	m.SeasonNum = 0
-	if telegramMediaSeriesKey(m, model.Library{Type: "movie"}) != "" {
+	if telegramSameSeries(&same, &m, &model.Library{Type: "movie"}) {
 		t.Fatal("film classified as series group")
+	}
+}
+
+func TestTelegramSeriesDirectoryAndEpisodeIDs(t *testing.T) {
+	t.Parallel()
+
+	lib := model.Library{Type: "tv", Path: "/custom", Roots: []model.LibraryRoot{{Path: "/secondary"}}}
+	a := telegramEpisodeFixture("a", 1, 1, time.Now())
+	b := telegramEpisodeFixture("b", 2, 1, a.CreatedAt)
+	a.Path = "/custom/作品 (2025) [全集]/Season 1/S01E01.strm"
+	b.Path = "/custom/作品 (2025) [全集]/第2季/S02E01.strm"
+	b.TMDbID, b.Title = 456, "别名"
+	if !telegramSameSeries(&a, &b, &lib) {
+		t.Fatal("different episode IDs split the same show directory")
+	}
+	a.SeriesID, b.SeriesID = "series", "another-series"
+	if telegramSameSeries(&a, &b, &lib) {
+		t.Fatal("merged different explicit series links")
+	}
+	b.SeriesID = a.SeriesID
+	if !telegramSameSeries(&a, &b, &lib) {
+		t.Fatal("provider episode IDs overrode a shared series link")
+	}
+	a.SeriesID, b.SeriesID, b.TMDbID = "", "", 0
+	for _, dir := range []string{"/custom", "/secondary", "/custom/电视剧", "/custom/合集"} {
+		a.Path, b.Path = dir+"/A.S01E01.mkv", dir+"/B.S02E01.mkv"
+		if telegramSameSeries(&a, &b, &lib) {
+			t.Fatalf("shared directory %q merged unrelated shows", dir)
+		}
 	}
 }
 
@@ -92,23 +120,35 @@ func TestTelegramMediaGroupWaitsForQuietWindowAndMetadata(t *testing.T) {
 	movie := model.Media{Base: model.Base{ID: "b", CreatedAt: start.Add(10 * time.Second)}, LibraryID: "library", Title: "电影", ScrapeStatus: "matched"}
 	rows := []model.Media{first, movie, second}
 	lib := model.Library{Type: "movie"}
-	if _, ready := telegramMediaGroup(rows, telegramMediaCursor{}, lib, start.Add(40*time.Second)); ready {
+	collect := func(now time.Time) ([]model.Media, bool) {
+		batch := newTelegramSeriesBatch(rows[0], telegramMediaCursor{})
+		batch.collect(rows[1:], &lib)
+		return batch.episodes, batch.ready(now)
+	}
+	if _, ready := collect(start.Add(40 * time.Second)); ready {
 		t.Fatal("did not wait for burst to finish")
 	}
-	group, ready := telegramMediaGroup(rows, telegramMediaCursor{}, lib, start.Add(51*time.Second))
+	group, ready := collect(start.Add(51 * time.Second))
 	if !ready || len(group) != 2 || group[0].ID != "a" || group[1].ID != "c" {
 		t.Fatalf("interleaved group=%+v ready=%v", group, ready)
 	}
 	rows[2].ScrapeStatus = "pending"
-	if _, ready := telegramMediaGroup(rows, telegramMediaCursor{}, lib, start.Add(time.Minute)); ready {
+	if _, ready := collect(start.Add(time.Minute)); ready {
 		t.Fatal("included an episode still waiting for metadata")
 	}
-	if group, ready := telegramMediaGroup(rows, telegramMediaCursor{}, lib, start.Add(6*time.Minute)); !ready || len(group) != 2 {
+	if group, ready := collect(start.Add(6 * time.Minute)); !ready || len(group) != 2 {
 		t.Fatal("pending metadata blocked group forever")
 	}
-	rows[2] = telegramEpisodeFixture("c", 1, 12, start.Add(110*time.Second))
-	if group, ready := telegramMediaGroup(rows, telegramMediaCursor{}, lib, start.Add(121*time.Second)); !ready || len(group) != 2 {
-		t.Fatal("continuous arrivals extended collection beyond bound")
+	rows = rows[:1]
+	for i := 1; i <= 7; i++ {
+		rows = append(rows, telegramEpisodeFixture(fmt.Sprint(i), 1, 11+i, start.Add(time.Duration(i)*20*time.Second)))
+	}
+	if _, ready := collect(start.Add(151 * time.Second)); ready {
+		t.Fatal("split an ongoing import at the old two-minute limit")
+	}
+	rows = append(rows, telegramEpisodeFixture("later", 1, 19, start.Add(180*time.Second)))
+	if group, ready := collect(start.Add(200 * time.Second)); !ready || len(group) != 8 {
+		t.Fatal("a later batch extended the first batch across a quiet gap")
 	}
 }
 
@@ -168,12 +208,12 @@ func TestTelegramGroupedCaptionHonorsLimit(t *testing.T) {
 	first := telegramEpisodeFixture("first", 1, 1, time.Now())
 	first.Title, first.Overview, first.Genres = strings.Repeat("长剧名", 80), strings.Repeat("剧情😀<&>", 500), strings.Repeat("类型", 100)
 	var episodes []model.Media
-	for i := 1; i <= telegramMediaBatchLimit; i++ {
+	for i := 1; i <= 563; i++ {
 		episodes = append(episodes, telegramEpisodeFixture("episode", i, i, first.CreatedAt))
 	}
 	caption := formatTelegramMediaNotification(first, model.Library{Name: strings.Repeat("媒体库", 100), Type: "tv"}, []map[string]any{{"Type": "Actor", "Name": strings.Repeat("演员", 100)}}, episodes...)
 	plain := html.UnescapeString(strings.ReplaceAll(strings.ReplaceAll(caption, "<b>", ""), "</b>", ""))
-	if telegramTextLength(plain) > telegramMediaCaptionLimit || !strings.Contains(plain, "新增 200 集") {
+	if telegramTextLength(plain) > telegramMediaCaptionLimit || !strings.Contains(plain, "新增 563 集") {
 		t.Fatalf("caption length=%d: %s", telegramTextLength(plain), caption)
 	}
 }
