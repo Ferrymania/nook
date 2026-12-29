@@ -16,7 +16,7 @@ import (
 
 func (e *EmbyService) seriesIDForMedia(ctx context.Context, m *model.Media) string {
 	if strings.TrimSpace(m.SeriesID) != "" {
-		return m.SeriesID
+		return scrapedSeriesPublicID(m, m.Title)
 	}
 	return stableEmbyID(embyVirtualSeriesPrefix, m.LibraryID, e.seriesNameForMedia(ctx, m))
 }
@@ -26,16 +26,14 @@ func (e *EmbyService) seasonIDForMedia(ctx context.Context, m *model.Media) stri
 }
 
 func (e *EmbyService) seriesNameForMedia(ctx context.Context, m *model.Media) string {
-	if strings.TrimSpace(m.SeriesID) != "" {
+	if strings.TrimSpace(m.SeriesID) != "" && !hasDerivedSeriesLink(m) {
 		// 走请求级缓存；无缓存 ctx 时退化为单次查询。
 		if title, ok, err := e.payloadSeriesTitle(ctx, m.SeriesID); err == nil && ok && strings.TrimSpace(title) != "" {
 			return title
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(m.ScrapeStatus), "matched") && strings.TrimSpace(m.Title) != "" {
-		name := strings.TrimSpace(m.Title)
-		name = embyEpisodeTitleRE.ReplaceAllString(name, "")
-		name = embyYearSuffixRE.ReplaceAllString(name, "")
+		name := seriesTitleKey(m.Title)
 		if name != "" {
 			return name
 		}
@@ -43,9 +41,7 @@ func (e *EmbyService) seriesNameForMedia(ctx context.Context, m *model.Media) st
 	if name := inferSeriesNameFromPath(m.Path); name != "" {
 		return name
 	}
-	name := strings.TrimSpace(m.Title)
-	name = embyEpisodeTitleRE.ReplaceAllString(name, "")
-	name = embyYearSuffixRE.ReplaceAllString(name, "")
+	name := seriesTitleKey(m.Title)
 	if name == "" {
 		name = strings.TrimSpace(m.OriginalName)
 	}

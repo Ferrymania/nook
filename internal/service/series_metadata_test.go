@@ -46,8 +46,8 @@ func TestSeriesMetadataSeparatesEpisodeArtworkAndPreservesIdentity(t *testing.T)
 	if len(groups) != 1 || groups[0].ID != publicID || groups[0].Overview != "测试简介" || groups[0].BackdropURL != got.BackdropURL {
 		t.Fatalf("series metadata/identity not preserved: %+v", groups)
 	}
-	if got.SeriesID != "" {
-		t.Fatalf("legacy public identity was relinked: %q", got.SeriesID)
+	if got.SeriesID != seriesMetadataStorageID(publicID) {
+		t.Fatalf("missing series link: %q", got.SeriesID)
 	}
 	if image, _ := emby.ImageURL(t.Context(), got.ID, "Primary"); image != got.EpisodeStillURL {
 		t.Fatalf("episode Primary=%q", image)
@@ -84,7 +84,7 @@ func TestSeriesMetadataSeparatesEpisodeArtworkAndPreservesIdentity(t *testing.T)
 	}
 }
 
-func TestSeriesMetadataBackfillFetchesEachShowOnceWithoutTouchingEpisodes(t *testing.T) {
+func TestSeriesMetadataBackfillFetchesEachShowOnceAndLinksEpisodes(t *testing.T) {
 	t.Parallel()
 
 	requests := []string{}
@@ -124,7 +124,7 @@ func TestSeriesMetadataBackfillFetchesEachShowOnceWithoutTouchingEpisodes(t *tes
 		t.Fatal(err)
 	}
 	for i := range rows {
-		if rows[i].ID != after[i].ID || rows[i].Path != after[i].Path || rows[i].SeriesID != after[i].SeriesID || rows[i].EpisodeStillURL != after[i].EpisodeStillURL || rows[i].Overview != after[i].Overview || rows[i].DurationSec != after[i].DurationSec {
+		if rows[i].ID != after[i].ID || rows[i].Path != after[i].Path || after[i].SeriesID != seriesMetadataStorageID(titleSeriesID(lib.ID, "Show")) || rows[i].EpisodeStillURL != after[i].EpisodeStillURL || rows[i].Overview != after[i].Overview || rows[i].DurationSec != after[i].DurationSec {
 			t.Fatal("backfill modified episode records")
 		}
 	}

@@ -679,7 +679,7 @@ func TestApplyManualTVMatchRebuildsEpisodeIdentityFromPath(t *testing.T) {
 	if got.SeasonNum != 0 || got.EpisodeNum != 1 || got.EpisodeTitle != "爱与青春的杀必死回" {
 		t.Fatalf("rebuilt episode identity = S%02dE%02d %q", got.SeasonNum, got.EpisodeNum, got.EpisodeTitle)
 	}
-	if got.SeriesID != "" || got.TMDbID != 69367 || got.BangumiID != 0 {
+	if got.SeriesID != seriesMetadataStorageID(titleSeriesID(lib.ID, got.Title)) || got.TMDbID != 69367 || got.BangumiID != 0 {
 		t.Fatalf("stale scrape identity survived manual rematch: %#v", got)
 	}
 }

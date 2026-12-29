@@ -122,10 +122,10 @@ func (e *EmbyService) countVisibleSeries(ctx context.Context, visibility MediaVi
 			continue
 		}
 		if name := inferSeriesNameFromPath(m.Path); name != "" {
-			seen[stableEmbyID(embyVirtualSeriesPrefix, m.LibraryID, name)] = struct{}{}
+			seen[seriesMetadataStorageID(stableEmbyID(embyVirtualSeriesPrefix, m.LibraryID, name))] = struct{}{}
 			grouped[f] = true
 		} else {
-			seen[e.seriesIDForMedia(ctx, &m)] = struct{}{}
+			seen[seriesMetadataStorageID(e.seriesIDForMedia(ctx, &m))] = struct{}{}
 		}
 	}
 	return int64(len(seen)), rows.Err()

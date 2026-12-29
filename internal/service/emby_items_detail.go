@@ -279,7 +279,7 @@ func (e *EmbyService) latestSeriesItemsForLibrary(ctx context.Context, userID, l
 	}
 	items := make([]map[string]any, 0, len(groups))
 	for _, group := range groups {
-		items = append(items, e.seriesPayload(group))
+		items = append(items, e.seriesCardPayload(group))
 	}
 	return items, e.artworkRefsForSeriesGroups(groups), nil
 }
@@ -393,7 +393,7 @@ func (e *EmbyService) favoriteItems(ctx context.Context, p ItemsParams) (map[str
 }
 
 func favoriteMatchesParent(parentID, libraryID, seriesID string) bool {
-	return parentID == "" || (libraryID != "" && (libraryID == parentID || seriesID == parentID))
+	return parentID == "" || (libraryID != "" && (libraryID == parentID || seriesID == seriesMetadataStorageID(parentID)))
 }
 
 // resumeMatchesParent 判断续播条目是否属于 ParentId / SeriesId 作用域。

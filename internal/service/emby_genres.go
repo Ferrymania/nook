@@ -106,9 +106,7 @@ func (e *EmbyService) withMediaGenres(ctx context.Context, userID string, items 
 	}
 	ids := make([]string, 0, len(wanted))
 	for id := range wanted {
-		if !strings.HasPrefix(id, embyVirtualSeriesPrefix) {
-			ids = append(ids, id)
-		}
+		ids = append(ids, seriesMetadataStorageID(id))
 	}
 	scope := e.repo.DB.Where("series_id IN ?", ids)
 	if virtual {
@@ -124,10 +122,7 @@ func (e *EmbyService) withMediaGenres(ctx context.Context, userID string, items 
 	}
 	bySeries := map[string][]string{}
 	for _, row := range rows {
-		seriesID := row.SeriesID
-		if seriesID == "" {
-			seriesID = e.seriesIDForMedia(ctx, &row)
-		}
+		seriesID := e.seriesIDForMedia(ctx, &row)
 		if wanted[seriesID] {
 			bySeries[seriesID] = append(bySeries[seriesID], row.Genres)
 		}

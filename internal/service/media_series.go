@@ -360,7 +360,7 @@ func (s *MediaService) ListMediaEpisodes(ctx context.Context, mediaID string, vi
 		!mediaLooksEpisodicForGrouping(*target) {
 		return []model.Media{*target}, nil
 	}
-	if seriesID := strings.TrimSpace(target.SeriesID); seriesID != "" {
+	if seriesID := strings.TrimSpace(target.SeriesID); seriesID != "" && !hasDerivedSeriesLink(target) {
 		rows, queryErr := s.repo.Media.ListByLibrariesFilteredNoCount(ctx, []string{target.LibraryID}, 0, maxMediaSearchLimit, repository.MediaQueryFilter{
 			AllowedLibraryIDs:   visibility.AllowedLibraryIDs,
 			ContentRatingPolicy: visibility.ContentRatingPolicy,

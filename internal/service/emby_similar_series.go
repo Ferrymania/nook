@@ -13,10 +13,11 @@ func (e *EmbyService) similarSeriesItems(ctx context.Context, candidates []model
 	ctx = e.withPayloadCache(ctx)
 	e.prefetchPayloadCache(ctx, candidates)
 	seriesIDs, virtualLibraries := make([]string, 0, len(candidates)), make([]string, 0)
-	for _, m := range candidates {
-		if id := strings.TrimSpace(m.SeriesID); id != "" {
-			seriesIDs = append(seriesIDs, id)
-		} else {
+	for i := range candidates {
+		m := &candidates[i]
+		id := e.seriesIDForMedia(ctx, m)
+		seriesIDs = append(seriesIDs, seriesMetadataStorageID(id))
+		if strings.HasPrefix(id, embyVirtualSeriesPrefix) {
 			virtualLibraries = append(virtualLibraries, m.LibraryID)
 		}
 	}

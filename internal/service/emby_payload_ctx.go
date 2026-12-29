@@ -179,12 +179,13 @@ func (e *EmbyService) payloadSeriesTitle(ctx context.Context, seriesID string) (
 // payloadSeriesEntry resolves a series entry through the request cache,
 // falling back to a direct lookup when no cache is attached.
 func (e *EmbyService) payloadSeriesEntry(ctx context.Context, seriesID string) (embyPayloadSeriesEntry, bool, error) {
+	seriesID = seriesMetadataStorageID(seriesID)
 	if cache, ok := ctx.Value(embyPayloadCacheKey{}).(*embyPayloadCache); ok {
 		if entry, hit := cache.seriesEntry(seriesID); hit {
 			return entry, entry.found, nil
 		}
 		if e.repo != nil && e.repo.Series != nil {
-			s, err := e.repo.Series.FindByID(ctx, seriesMetadataStorageID(seriesID))
+			s, err := e.repo.Series.FindByID(ctx, seriesID)
 			if err != nil || s == nil {
 				cache.setSeriesEntry(seriesID, embyPayloadSeriesEntry{})
 				return embyPayloadSeriesEntry{}, false, err
@@ -200,7 +201,7 @@ func (e *EmbyService) payloadSeriesEntry(ctx context.Context, seriesID string) (
 		}
 	}
 	if e.repo != nil && e.repo.Series != nil {
-		series, err := e.repo.Series.FindByID(ctx, seriesMetadataStorageID(seriesID))
+		series, err := e.repo.Series.FindByID(ctx, seriesID)
 		if err != nil {
 			return embyPayloadSeriesEntry{}, false, err
 		}

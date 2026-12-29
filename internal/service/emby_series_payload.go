@@ -6,6 +6,12 @@ func (group embySeriesGroup) providerIDs() map[string]string {
 
 func (e *EmbyService) seriesPayload(group embySeriesGroup) map[string]any {
 	e.rememberSeriesGroup(group)
+	return e.seriesCardPayload(group)
+}
+
+// Latest can contain only a slice of a show. Never cache that slice as a
+// complete series or it will hide episodes on the following detail request.
+func (e *EmbyService) seriesCardPayload(group embySeriesGroup) map[string]any {
 	imageTags := map[string]string{}
 	backdropTags := []string{}
 	if group.PosterURL != "" {
