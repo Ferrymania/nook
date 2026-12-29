@@ -54,6 +54,15 @@ func (b *localMediaWriteBatch) AddWithAfter(path string, media *model.Media, aft
 	}
 }
 
+func (s *ScannerService) linkScannedEpisodes(ctx context.Context, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if err := linkLocalSeries(ctx, s.repo, ids); err != nil {
+		s.log.Warn("link scanned episodes failed", zap.Error(err))
+	}
+}
+
 func (b *localMediaWriteBatch) Flush() {
 	if b == nil || len(b.items) == 0 || b.scanner == nil || b.scanner.repo == nil || b.scanner.repo.DB == nil {
 		return
@@ -64,9 +73,15 @@ func (b *localMediaWriteBatch) Flush() {
 	existingPaths, lookupOK := b.existingPathOrAliasSet(items)
 	upsertItems := make([]localMediaWriteItem, 0, len(items))
 	createItems := make([]localMediaWriteItem, 0, len(items))
+	// Upserts replace the input with the old record. Capture matched NFO
+	// candidates before writing and collect their final IDs after the batch.
+	var episodes []*model.Media
 	for _, item := range items {
 		if item.media == nil {
 			continue
+		}
+		if mediaIsEpisode(item.media) && item.media.ScrapeStatus == "matched" {
+			episodes = append(episodes, item.media)
 		}
 		// If the alias lookup failed, route through UpsertWithAliases instead of
 		// direct-create. That is slower but cannot create a duplicate row.
@@ -77,6 +92,17 @@ func (b *localMediaWriteBatch) Flush() {
 		createItems = append(createItems, item)
 	}
 
+	if len(episodes) > 0 {
+		defer func() {
+			ids := make([]string, 0, len(episodes))
+			for _, m := range episodes {
+				if m.ID != "" {
+					ids = append(ids, m.ID)
+				}
+			}
+			b.scanner.linkScannedEpisodes(b.ctx, ids)
+		}()
+	}
 	b.flushUpserts(upsertItems)
 	if len(createItems) == 0 {
 		b.publish()
@@ -99,6 +125,7 @@ func (b *localMediaWriteBatch) Flush() {
 			b.scanner.onCatalogueChange(ids, false)
 		}
 		for i, item := range createItems {
+			item.media.ID = createMedia[i].ID
 			if item.after != nil {
 				item.after(createMedia[i].ID)
 			}

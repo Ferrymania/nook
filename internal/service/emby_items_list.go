@@ -22,7 +22,7 @@ func (e *EmbyService) mediaItems(ctx context.Context, p ItemsParams) (map[string
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	q = p.applyMedia(providerIDs.applyToMedia(q))
 	if p.ParentID != "" {
-		q = q.Where("library_id = ? OR series_id = ?", p.ParentID, p.ParentID)
+		q = q.Where("library_id = ? OR series_id = ?", p.ParentID, seriesMetadataStorageID(p.ParentID))
 	}
 	if p.SearchTerm != "" {
 		// Match search terms without case sensitivity.

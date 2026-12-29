@@ -260,6 +260,11 @@ func (s *ScraperService) applyLocalMetadataMatch(ctx context.Context, m *model.M
 		Where("id = ?", m.ID).Updates(updates).Error; err != nil {
 		return err
 	}
+	if status == "matched" && (next.SeasonNum > 0 || next.EpisodeNum > 0) {
+		if err := linkLocalSeries(ctx, s.repo, []string{m.ID}); err != nil {
+			return err
+		}
+	}
 	var lib *model.Library
 	if m != nil && s.repo != nil && s.repo.Library != nil {
 		lib, _ = s.repo.Library.FindByID(ctx, m.LibraryID)

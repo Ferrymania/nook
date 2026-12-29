@@ -260,10 +260,14 @@ func (s *ScannerService) writeLocalScanMedia(in localScanWriteInput) {
 		in.writeBatch.AddWithAfter(in.path, in.media, in.after)
 		return
 	}
+	linkEpisode := mediaIsEpisode(in.media) && in.media.ScrapeStatus == "matched"
 	if err := s.repo.Media.UpsertWithAliases(in.ctx, in.media, missingSTRMPathAliases(in.path)); err != nil {
 		addScanError(in.res, in.path, err)
 		s.log.Warn("upsert media failed", zap.String("path", in.path), zap.Error(err))
 		return
+	}
+	if linkEpisode {
+		s.linkScannedEpisodes(in.ctx, []string{in.media.ID})
 	}
 	if s.onCatalogueChange != nil {
 		s.onCatalogueChange([]string{in.media.ID}, false)

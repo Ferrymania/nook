@@ -239,7 +239,7 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 		updates["languages"] = strings.Join(match.Languages, ",")
 	}
 	applyScrapeMediaTypeResets(updates, match)
-	if mediaIsEpisodic(m, lib) && s.determineMediaTypeForMedia(lib, m, match) == "tv" {
+	if mediaIsEpisodic(m, lib) && s.determineMediaTypeForMedia(lib, m, match) == "tv" && seriesTitleKey(match.Title) != "" {
 		seriesMedia := *m
 		if options.RebuildIdentity {
 			seriesMedia.SeriesID = ""
@@ -247,6 +247,11 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 		if err := s.saveScrapedSeriesMetadata(ctx, &seriesMedia, match, posterURL, backdropURL); err != nil {
 			return err
 		}
+		if mediaIsEpisode(m) {
+			updates["series_id"] = seriesMetadataStorageID(scrapedSeriesPublicID(&seriesMedia, match.Title))
+		}
+	} else if hasDerivedSeriesLink(m) {
+		updates["series_id"] = ""
 	}
 
 	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", m.ID).

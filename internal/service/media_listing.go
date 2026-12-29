@@ -223,7 +223,11 @@ func (s *MediaService) listVersionSiblings(ctx context.Context, media *model.Med
 	}
 	libraryIDs := []string{media.LibraryID}
 	filter := repository.MediaQueryFilter{}
-	candidates, narrowed, err := s.repo.Media.ListVersionCandidates(ctx, libraryIDs, *media, 5000)
+	identity := *media
+	if hasDerivedSeriesLink(media) {
+		identity.SeriesID = "" // Keep versions that have not yet been linked.
+	}
+	candidates, narrowed, err := s.repo.Media.ListVersionCandidates(ctx, libraryIDs, identity, 5000)
 	if err != nil {
 		return nil, err
 	}

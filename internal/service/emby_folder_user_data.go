@@ -54,7 +54,7 @@ func (e *EmbyService) withFolderUserData(ctx context.Context, userID string, ite
 			continue
 		}
 		wanted[seriesID] = true
-		seriesIDs = append(seriesIDs, seriesID)
+		seriesIDs = append(seriesIDs, seriesMetadataStorageID(seriesID))
 		if strings.HasPrefix(seriesID, embyVirtualSeriesPrefix) {
 			if libraryID == "" {
 				allVirtualLibraries = true

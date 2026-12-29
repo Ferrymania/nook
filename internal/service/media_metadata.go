@@ -93,10 +93,15 @@ func (s *MediaService) UpdateMetadata(ctx context.Context, id string, req MediaM
 		updates["rating_source"] = gorm.Expr("CASE WHEN rating = ? THEN rating_source ELSE '' END", rating)
 	}
 	if req.SeasonNum != nil {
-		updates["season_num"] = clampNonNegativeInt(*req.SeasonNum)
+		existing.SeasonNum = clampNonNegativeInt(*req.SeasonNum)
+		updates["season_num"] = existing.SeasonNum
 	}
 	if req.EpisodeNum != nil {
-		updates["episode_num"] = clampNonNegativeInt(*req.EpisodeNum)
+		existing.EpisodeNum = clampNonNegativeInt(*req.EpisodeNum)
+		updates["episode_num"] = existing.EpisodeNum
+	}
+	if !mediaIsEpisode(existing) && hasDerivedSeriesLink(existing) {
+		updates["series_id"] = ""
 	}
 	if req.EpisodeFraction != nil {
 		updates["episode_fraction"] = clampEpisodeFraction(*req.EpisodeFraction)
@@ -132,6 +137,11 @@ func (s *MediaService) UpdateMetadata(ctx context.Context, id string, req MediaM
 
 	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return nil, err
+	}
+	if mediaIsEpisode(existing) && (req.Title != nil || req.SeasonNum != nil || req.EpisodeNum != nil) {
+		if err := linkLocalSeries(ctx, s.repo, []string{id}); err != nil {
+			return nil, err
+		}
 	}
 	s.invalidateMediaCache(ctx)
 	return s.repo.Media.FindByID(ctx, id)

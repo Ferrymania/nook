@@ -125,13 +125,13 @@ func mediaIsEpisode(m *model.Media) bool {
 	return m != nil && (m.SeasonNum > 0 || m.EpisodeNum > 0)
 }
 
-// seriesGroupKey 是「同一部剧」的归并键。SeriesID 优先；缺省时退回
-// (库, 标题)，这样未刮削的剧集也能归到一组而不是每条历史各算一部剧。
+// 自动关联期间同一部剧可能只有部分分集带有 ID。续播仍按原来的库和标题
+// 分组，避免跳过未关联的下一集。显式指定的整剧 ID 保持优先。
 func seriesGroupKey(m *model.Media) string {
 	if m == nil {
 		return ""
 	}
-	if key := strings.TrimSpace(m.SeriesID); key != "" {
+	if key := strings.TrimSpace(m.SeriesID); key != "" && !hasDerivedSeriesLink(m) {
 		return "sid:" + key
 	}
 	if !mediaIsEpisode(m) {
@@ -235,7 +235,7 @@ func (s *MediaDiscoveryService) nextUpFromHistories(ctx context.Context, userID 
 	byLibSeries := make(map[string][]string) // libID -> []seriesID
 	var fallback []seriesState
 	for _, st := range states {
-		if id := strings.TrimSpace(st.current.SeriesID); id != "" {
+		if id := strings.TrimSpace(st.current.SeriesID); id != "" && !hasDerivedSeriesLink(st.current) {
 			byLibSeries[st.current.LibraryID] = append(byLibSeries[st.current.LibraryID], id)
 		} else {
 			fallback = append(fallback, st)
