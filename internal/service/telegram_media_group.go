@@ -10,9 +10,8 @@ import (
 )
 
 const (
-	telegramMediaBatchLimit   = 200
-	telegramSeriesQuietTime   = 30 * time.Second
-	telegramSeriesBatchWindow = 2 * time.Minute
+	telegramMediaPageSize   = 200
+	telegramSeriesQuietTime = 30 * time.Second
 )
 
 type telegramMediaPosition struct {
@@ -20,32 +19,63 @@ type telegramMediaPosition struct {
 	MediaID   string    `json:"media_id"`
 }
 
-func telegramMediaSeriesKey(m model.Media, lib model.Library) string {
-	if m.EpisodeNum <= 0 || !mediaIsEpisodic(&m, &lib) {
+// An episode's title and IDs can change during scraping. A dedicated show
+// directory stays the same across seasons and independently scraped files.
+func telegramShowDir(m *model.Media, lib *model.Library) string {
+	dir := cleanSlashPath(showDirFromEpisodePath(m.Path))
+	name := pathBaseSlash(dir)
+	if dir == "." || isGenericMediaCategoryFolder(name) || isTechnicalMediaFolder(name) ||
+		sameSlashPath(dir, lib.Path) {
 		return ""
 	}
-	prefix := m.LibraryID + "|"
-	if id := strings.TrimSpace(m.SeriesID); id != "" {
-		return prefix + "series:" + id
+	// A release folder like "Show (2025) [全集]" still identifies one show.
+	switch strings.ToLower(name) {
+	case "合集", "全集", "collection", "collections", "complete series":
+		return ""
 	}
-	if m.TMDbID > 0 {
-		return fmt.Sprintf("%stmdb:%d", prefix, m.TMDbID)
+	for _, root := range lib.Roots {
+		if sameSlashPath(dir, root.Path) {
+			return ""
+		}
 	}
-	if m.BangumiID > 0 {
-		return fmt.Sprintf("%sbangumi:%d", prefix, m.BangumiID)
+	return dir
+}
+
+func telegramSameSeries(a, b *model.Media, lib *model.Library) bool {
+	if a.LibraryID != b.LibraryID || b.EpisodeNum <= 0 || !mediaIsEpisodic(b, lib) {
+		return false
 	}
-	if id := strings.TrimSpace(m.TheTVDBID); id != "" {
-		return prefix + "tvdb:" + id
+	// Preserve explicit series links. A title-derived link may change when
+	// the scraper replaces a release name with the localized title.
+	if a.SeriesID != "" && b.SeriesID != "" {
+		if a.SeriesID == b.SeriesID {
+			return true
+		}
+		if !hasDerivedSeriesLink(a) && !hasDerivedSeriesLink(b) {
+			return false
+		}
 	}
-	if id := strings.TrimSpace(m.DoubanID); id != "" {
-		return prefix + "douban:" + id
+	// A provider ID can belong to an individual episode, not the show.
+	dirA, dirB := telegramShowDir(a, lib), telegramShowDir(b, lib)
+	if dirA != "" || dirB != "" {
+		return dirA == dirB
 	}
-	title := strings.TrimSpace(embyEpisodeTitleRE.ReplaceAllString(m.Title, ""))
-	title = strings.TrimSpace(embyYearSuffixRE.ReplaceAllString(title, ""))
-	if title == "" {
-		return prefix + "media:" + m.ID
+	// Flat libraries have no reliable directory to group by.
+	switch {
+	case a.TMDbID > 0 && b.TMDbID > 0:
+		return a.TMDbID == b.TMDbID
+	case a.BangumiID > 0 && b.BangumiID > 0:
+		return a.BangumiID == b.BangumiID
+	case a.TheTVDBID != "" && b.TheTVDBID != "":
+		return a.TheTVDBID == b.TheTVDBID
+	case a.DoubanID != "" && b.DoubanID != "":
+		return a.DoubanID == b.DoubanID
 	}
-	return fmt.Sprintf("%stitle:%s|year:%d", prefix, strings.ToLower(strings.Join(strings.Fields(title), " ")), m.Year)
+	title := func(m *model.Media) string {
+		return strings.Join(strings.Fields(seriesTitleKey(m.Title)), " ")
+	}
+	name := title(a)
+	return name != "" && a.Year == b.Year && strings.EqualFold(name, title(b))
 }
 
 func telegramEpisodeSummary(media []model.Media) (string, int) {
@@ -99,54 +129,63 @@ func telegramEpisodeSummary(media []model.Media) (string, int) {
 	return strings.Join(seasons, "；"), len(episodes)
 }
 
-func telegramMediaReady(m model.Media, now time.Time) bool {
-	return !now.Before(m.CreatedAt.Add(telegramMediaSettleTime)) &&
-		((m.ScrapeStatus != "pending" && m.ScrapeStatus != "") || !now.Before(m.CreatedAt.Add(telegramMediaMetadataWait)))
+func telegramMediaReadyAt(m *model.Media) time.Time {
+	if m.ScrapeStatus == "pending" || m.ScrapeStatus == "" {
+		return m.CreatedAt.Add(telegramMediaMetadataWait)
+	}
+	return m.CreatedAt.Add(telegramMediaSettleTime)
 }
 
-// Bounded lookahead can combine episodes even when other films or series are
-// interleaved. SentAhead protects those other rows from being skipped by the
-// main cursor when a later episode is included in an earlier notification.
-func telegramMediaGroup(rows []model.Media, cursor telegramMediaCursor, lib model.Library, now time.Time) ([]model.Media, bool) {
-	if len(rows) == 0 {
-		return nil, false
-	}
-	first := rows[0]
-	if !telegramMediaReady(first, now) {
-		return nil, false
-	}
-	key := telegramMediaSeriesKey(first, lib)
-	if key == "" {
-		return []model.Media{first}, true
-	}
-	sent := map[string]bool{}
+type telegramSeriesBatch struct {
+	episodes       []model.Media
+	sent           map[string]bool
+	representative int
+	readyAt        time.Time
+}
+
+func newTelegramSeriesBatch(first model.Media, cursor telegramMediaCursor) *telegramSeriesBatch {
+	b := &telegramSeriesBatch{sent: make(map[string]bool, len(cursor.SentAhead))}
 	for _, p := range cursor.SentAhead {
-		sent[p.MediaID] = true
+		b.sent[p.MediaID] = true
 	}
-	end := first.CreatedAt.Add(telegramSeriesBatchWindow)
-	latest := first.CreatedAt
-	group := make([]model.Media, 0)
-	for _, m := range rows {
-		if m.CreatedAt.After(end) {
-			break
+	b.add(&first)
+	return b
+}
+
+func (b *telegramSeriesBatch) add(m *model.Media) {
+	if m.ScrapeStatus == "matched" && len(b.episodes) > 0 && b.episodes[b.representative].ScrapeStatus != "matched" {
+		b.representative = len(b.episodes)
+	}
+	b.episodes = append(b.episodes, *m)
+	// Each scrape's deadline runs from ingestion, concurrently with the quiet period.
+	if deadline := telegramMediaReadyAt(m); deadline.After(b.readyAt) {
+		b.readyAt = deadline
+	}
+}
+
+func (b *telegramSeriesBatch) quietAt() time.Time {
+	return b.episodes[len(b.episodes)-1].CreatedAt.Add(telegramSeriesQuietTime)
+}
+
+func (b *telegramSeriesBatch) ready(now time.Time) bool {
+	return !now.Before(b.quietAt()) && !now.Before(b.readyAt)
+}
+
+// Read in (created_at, id) order. Only this show's arrivals extend the batch.
+// Stop at a quiet gap even if the worker is catching up after a restart.
+func (b *telegramSeriesBatch) collect(rows []model.Media, lib *model.Library) bool {
+	for i := range rows {
+		m := &rows[i]
+		if m.CreatedAt.After(b.quietAt()) {
+			return false
 		}
-		if sent[m.ID] || m.LibraryID != first.LibraryID || telegramMediaSeriesKey(m, lib) != key {
+		rep := &b.episodes[b.representative]
+		if b.sent[m.ID] || !telegramSameSeries(rep, m, lib) {
 			continue
 		}
-		if !telegramMediaReady(m, now) {
-			return nil, false
-		}
-		group = append(group, m)
-		if m.CreatedAt.After(latest) {
-			latest = m.CreatedAt
-		}
+		b.add(m)
 	}
-	// Let consecutive watcher/batch inserts settle, but do not keep extending
-	// a notification forever if episodes continue arriving.
-	if now.Before(latest.Add(telegramSeriesQuietTime)) && now.Before(end) {
-		return nil, false
-	}
-	return group, len(group) > 0
+	return true
 }
 
 func advanceTelegramMediaCursor(cursor telegramMediaCursor, rows, delivered []model.Media) telegramMediaCursor {

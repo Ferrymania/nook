@@ -172,6 +172,26 @@ func (s *TelegramService) mediaNotificationCursor(ctx context.Context, cfg teleg
 	return next, nil
 }
 
+// Keep interleaved rows in order for the delivery cursor. Only fetch another
+// page if this batch could be sent now and no quiet gap has been reached.
+func (s *TelegramService) collectTelegramSeries(ctx context.Context, lib *model.Library, batch *telegramSeriesBatch, rows []model.Media, limit int, now time.Time) ([]model.Media, error) {
+	page, more := rows[1:], len(rows) == limit
+	for batch.collect(page, lib) && more && batch.ready(now) {
+		last := &rows[len(rows)-1]
+		page = nil
+		err := s.repo.DB.WithContext(ctx).
+			Select("id, created_at, library_id, path, title, year, series_id, tm_db_id, bangumi_id, thetvdb_id, douban_id, season_num, episode_num, episode_fraction, scrape_status").
+			Where("(created_at, id) > (?, ?)", last.CreatedAt, last.ID).
+			Order("created_at ASC, id ASC").Limit(telegramMediaPageSize).Find(&page).Error
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, page...)
+		more = len(page) == telegramMediaPageSize
+	}
+	return rows, nil
+}
+
 func (s *TelegramService) processMediaNotification(ctx context.Context, now time.Time) (telegramMediaStep, error) {
 	ctx, cancel := context.WithTimeout(ctx, telegramMediaPassTimeout)
 	defer cancel()
@@ -193,21 +213,12 @@ func (s *TelegramService) processMediaNotification(ctx context.Context, now time
 		}
 		return mediaAdvanced, s.saveMediaNotificationCursor(ctx, next)
 	}
-	loadRows := func(limit int) ([]model.Media, error) {
-		var rows []model.Media
-		err := s.repo.DB.WithContext(ctx).Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.MediaID).
-			Order("created_at ASC, id ASC").Limit(limit).Find(&rows).Error
-		return rows, err
-	}
-	rows, err := loadRows(1)
+	limit := min(len(cursor.SentAhead)+1, telegramMediaPageSize)
+	var rows []model.Media
+	err = s.repo.DB.WithContext(ctx).Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.MediaID).
+		Order("created_at ASC, id ASC").Limit(limit).Find(&rows).Error
 	if err != nil {
 		return mediaIdle, err
-	}
-	if len(rows) > 0 && (rows[0].EpisodeNum > 0 || len(cursor.SentAhead) > 0) {
-		rows, err = loadRows(telegramMediaBatchLimit)
-		if err != nil {
-			return mediaIdle, err
-		}
 	}
 	if len(rows) == 0 {
 		return mediaIdle, nil
@@ -222,7 +233,7 @@ func (s *TelegramService) processMediaNotification(ctx context.Context, now time
 	// Let the short insert transaction and its metadata work settle. Pending
 	// scrapes get up to five minutes; failed/disabled scraping still notifies
 	// using the available metadata rather than blocking the queue forever.
-	if !telegramMediaReady(m, now) {
+	if now.Before(telegramMediaReadyAt(&m)) {
 		return mediaPending, nil
 	}
 	lib, err := s.repo.Library.FindByID(ctx, m.LibraryID)
@@ -231,14 +242,26 @@ func (s *TelegramService) processMediaNotification(ctx context.Context, now time
 	}
 	group := []model.Media{m}
 	if lib != nil {
-		var ready bool
-		group, ready = telegramMediaGroup(rows, cursor, *lib, now)
-		if !ready {
-			return mediaPending, nil
-		}
-		// Use series-level artwork/overview when available, while preserving
-		// the new episodes' own import time and IDs for notification progress.
-		if telegramMediaSeriesKey(m, *lib) != "" {
+		if m.EpisodeNum > 0 && mediaIsEpisodic(&m, lib) {
+			batch := newTelegramSeriesBatch(m, cursor)
+			rows, err = s.collectTelegramSeries(ctx, lib, batch, rows, limit, now)
+			if err != nil {
+				return mediaIdle, err
+			}
+			if !batch.ready(now) {
+				return mediaPending, nil
+			}
+			group = batch.episodes
+			// Prefer a matched episode even if the first file failed to scrape.
+			if batch.representative != 0 {
+				rep, err := s.repo.Media.FindByID(ctx, group[batch.representative].ID)
+				if err != nil {
+					return mediaIdle, err
+				}
+				if rep != nil {
+					m = *rep
+				}
+			}
 			series, err := s.repo.Series.FindByID(ctx, seriesMetadataStorageID(scrapedSeriesPublicID(&m, m.Title)))
 			if err != nil {
 				return mediaIdle, err
