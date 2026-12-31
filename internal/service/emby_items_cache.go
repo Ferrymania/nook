@@ -53,7 +53,18 @@ func (e *EmbyService) embyItemsCacheKey(ctx context.Context, kind string, p Item
 		strconv.Itoa(p.Limit),
 		formatSeasonIndexCacheKeyPart(p.SeasonIndex),
 	}, "|")))
-	return "media:emby:" + hex.EncodeToString(sum[:])
+	// Generic items can also be scoped by series rather than library.
+	// The request already resolved the parent during routing.
+	libraryID := p.ParentID
+	if kind == "items" && libraryID != "" {
+		cache, _ := ctx.Value(embyPayloadCacheKey{}).(*embyPayloadCache)
+		if cache == nil {
+			libraryID = ""
+		} else if entry, _ := cache.libraryType(libraryID); !entry.found {
+			libraryID = ""
+		}
+	}
+	return e.cache.mediaKeyPrefix(embyLibraryPrefix, libraryID) + hex.EncodeToString(sum[:])
 }
 
 // formatSeasonIndexCacheKeyPart keeps "no season filter" distinct from "season 0"
@@ -68,7 +79,7 @@ func formatSeasonIndexCacheKeyPart(seasonIndex *int) string {
 func (e *EmbyService) embyLatestCacheKey(ctx context.Context, userID, parentID string, limit int) string {
 	// v3: series metadata and source-dependent artwork tags replace episode stills.
 	sum := sha256.Sum256([]byte(strings.Join([]string{"latest-v3", e.contentRatingCachePart(ctx, userID), userID, parentID, strconv.Itoa(limit)}, "|")))
-	return "media:emby:" + hex.EncodeToString(sum[:])
+	return e.cache.mediaKeyPrefix(embyLibraryPrefix, parentID) + hex.EncodeToString(sum[:])
 }
 
 // embySimilarCacheKey 是「相似推荐」结果的缓存键。
@@ -78,7 +89,7 @@ func (e *EmbyService) embyLatestCacheKey(ctx context.Context, userID, parentID s
 func (e *EmbyService) embySimilarCacheKey(ctx context.Context, mediaID, userID string, limit int) string {
 	// v2 returns whole Series cards and keeps their artwork with the cached DTO.
 	sum := sha256.Sum256([]byte(strings.Join([]string{"similar-v2", e.contentRatingCachePart(ctx, userID), mediaID, userID, strconv.Itoa(limit)}, "|")))
-	return "media:emby:" + hex.EncodeToString(sum[:])
+	return e.cache.mediaKeyPrefix(embyLibraryPrefix, "") + hex.EncodeToString(sum[:])
 }
 
 // defaultEmbyLatestCacheTTLSeconds 是 Emby「最新添加」缓存的兜底时长。

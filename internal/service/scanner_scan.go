@@ -224,7 +224,7 @@ func (s *ScannerService) finishLocalLibraryScan(ctx context.Context, lib *model.
 		"error_count": res.ErrorCount,
 		"errors":      res.Errors,
 	})
-	s.invalidateMediaCache(ctx)
+	s.cache.invalidateLibraryMedia(lib.ID)
 
 	if autoScrape && s.scraper != nil && s.autoScrapeEnabled(lib) && (res.Added > 0 || res.Updated > 0 || res.Removed > 0 || autoFillMissing(lib)) && s.scraper.AnyEnabled() {
 		s.startAutoScrape(ctx, lib.ID)
@@ -269,7 +269,7 @@ func (s *ScannerService) IngestPath(ctx context.Context, libraryID, path string)
 	res := &ScanResult{LibraryID: lib.ID}
 	s.ingestFile(ctx, lib, root, path, fi.Size(), make(map[string]string), nil, nil, res)
 	if res.Added+res.Updated > 0 {
-		s.invalidateMediaCache(ctx)
+		s.cache.invalidateLibraryMedia(lib.ID)
 		if s.scraper != nil && s.autoScrapeEnabled(lib) {
 			var media model.Media
 			if err := s.repo.DB.WithContext(ctx).Select("id").Where("library_id = ? AND path = ?", lib.ID, path).First(&media).Error; err == nil {

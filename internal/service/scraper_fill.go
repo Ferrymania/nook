@@ -128,7 +128,7 @@ func (s *ScraperService) fillMatchedMetadata(ctx context.Context, m *model.Media
 	if result.RowsAffected == 0 {
 		return errors.New("资料已变更，请重新补全")
 	}
-	s.invalidateMediaCache(ctx)
+	s.cache.invalidateLibraryMedia(m.LibraryID)
 	if s.onCatalogueChange != nil {
 		s.onCatalogueChange([]string{m.ID}, false)
 	}

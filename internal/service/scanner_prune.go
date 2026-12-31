@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,15 +27,15 @@ func (s *ScannerService) RemovePath(ctx context.Context, path string) (int64, er
 	// 改名后旧子树记录全部失联，只有全量扫描才能修复。
 	prefix := filepath.Clean(path) + string(filepath.Separator)
 	var rows []struct {
-		ID   string
-		Path string
+		ID, Path, LibraryID string
 	}
 	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).
-		Select("id, path").
+		Select("id, path, library_id").
 		Where("path = ? OR path LIKE ?", path, prefix+"%").
 		Find(&rows).Error; err != nil {
 		return 0, err
 	}
+	changed := make(map[string]struct{})
 	softIDs := make([]string, 0, len(rows))
 	hardIDs := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -43,6 +44,7 @@ func (s *ScannerService) RemovePath(ctx context.Context, path string) (int64, er
 		if row.Path != path && !strings.HasPrefix(filepath.Clean(row.Path), prefix) {
 			continue
 		}
+		changed[row.LibraryID] = struct{}{}
 		// A vanished STRM with a live sibling (foo.strm <-> foo.mkv.strm)
 		// is a rename. Keep a soft-deleted tombstone so the later ingest can
 		// adopt its ID and scraped metadata even if fsnotify delivers the
@@ -71,7 +73,7 @@ func (s *ScannerService) RemovePath(ctx context.Context, path string) (int64, er
 		}
 	}
 	if removed > 0 {
-		s.invalidateMediaCache(ctx)
+		s.cache.invalidateLibraryMedia(slices.Collect(maps.Keys(changed))...)
 	}
 	if len(softIDs) > 0 {
 		s.purgeExpiredSTRMTombstones(ctx)

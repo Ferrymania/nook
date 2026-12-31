@@ -20,27 +20,43 @@ func (s *MediaService) ListLibraries(ctx context.Context) ([]model.Library, erro
 	return s.repo.Library.List(ctx)
 }
 
-// CountLibrariesCached returns per-library media totals. The homepage metadata
-// request asks for every library, and the underlying COUNT is repeated on each
-// refresh. Writes already drop the media: prefix, so a longer TTL is safe.
+// CountLibrariesCached keeps warm totals for unaffected libraries. Query all
+// misses together, including zero counts which PostgreSQL omits from GROUP BY.
 func (s *MediaService) CountLibrariesCached(ctx context.Context, libraryIDs []string, filter repository.MediaQueryFilter) (map[string]int64, error) {
 	if len(libraryIDs) == 0 {
 		return map[string]int64{}, nil
 	}
-	cacheKey := s.libraryCountCacheKey(libraryIDs, filter)
-	var cached map[string]int64
-	if s.cache != nil && s.cache.GetJSON(ctx, cacheKey, &cached) && cached != nil {
-		return cached, nil
+	if s.cache == nil {
+		return s.repo.Media.CountByLibraries(ctx, libraryIDs, filter)
 	}
-	counts, err := s.repo.Media.CountByLibraries(ctx, libraryIDs, filter)
+	counts := make(map[string]int64, len(libraryIDs))
+	missing := make([]string, 0, len(libraryIDs))
+	keys := make(map[string]string)
+	suffix := libraryCountSuffix(filter)
+	for _, id := range libraryIDs {
+		key := s.cache.mediaKeyPrefix(mediaLibraryPrefix, id) + suffix
+		value, _ := s.cache.GetObject(key)
+		if count, ok := value.(int64); ok {
+			if count > 0 {
+				counts[id] = count
+			}
+			continue
+		}
+		missing = append(missing, id)
+		keys[id] = key
+	}
+	if len(missing) == 0 {
+		return counts, nil
+	}
+	fresh, err := s.repo.Media.CountByLibraries(ctx, missing, filter)
 	if err != nil {
 		return nil, err
 	}
-	if counts == nil {
-		counts = map[string]int64{}
-	}
-	if s.cache != nil {
-		s.cache.SetJSON(ctx, cacheKey, counts, s.derivedReadCacheTTL())
+	for id, key := range keys {
+		s.cache.SetObject(key, fresh[id], s.derivedReadCacheTTL())
+		if fresh[id] > 0 {
+			counts[id] = fresh[id]
+		}
 	}
 	return counts, nil
 }
@@ -70,7 +86,7 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 		ContentRatingPolicy: visibility.ContentRatingPolicy,
 	}
 	pending := make([]model.Library, 0, len(libraries))
-	pendingSet := make(map[string]struct{}, len(libraries))
+	pendingKeys := make(map[string]string, len(libraries))
 	for i, lib := range libraries {
 		out[i] = LibraryPreviewItem{
 			Library: lib,
@@ -79,10 +95,11 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 		}
 		itemKey := s.libraryPreviewCacheKey([]model.Library{lib}, cardLimit, filter, includeCounts)
 		if s.cache != nil && s.cache.GetJSON(ctx, itemKey, &out[i]) {
+			out[i].Library = lib
 			continue
 		}
 		pending = append(pending, lib)
-		pendingSet[lib.ID] = struct{}{}
+		pendingKeys[lib.ID] = itemKey
 	}
 	if len(pending) == 0 {
 		return out, nil
@@ -94,12 +111,12 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 	}
 
 	if includeCounts {
-		counts, err := s.repo.Media.CountByLibraries(ctx, libIDs, filter)
+		counts, err := s.CountLibrariesCached(ctx, libIDs, filter)
 		if err != nil {
 			return nil, err
 		}
 		for i := range out {
-			if _, pendingItem := pendingSet[out[i].ID]; !pendingItem {
+			if _, pendingItem := pendingKeys[out[i].ID]; !pendingItem {
 				continue
 			}
 			out[i].Total = counts[out[i].ID]
@@ -110,7 +127,7 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 	// lightweight rows. Only the selected cards need complete media records;
 	// previews must not populate the full episode cache used by details.
 	for i := range out {
-		if _, pendingItem := pendingSet[out[i].ID]; !pendingItem || !isSeriesLibraryType(out[i].Type) {
+		if _, pendingItem := pendingKeys[out[i].ID]; !pendingItem || !isSeriesLibraryType(out[i].Type) {
 			continue
 		}
 		cards, err := s.listLibrarySeriesPreviewCards(ctx, out[i].ID, visibility, cardLimit)
@@ -119,14 +136,13 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 		}
 		out[i].Cards = cards
 		if s.cache != nil {
-			itemKey := s.libraryPreviewCacheKey([]model.Library{out[i].Library}, cardLimit, filter, includeCounts)
-			s.cache.SetJSON(ctx, itemKey, out[i], s.derivedReadCacheTTL())
+			s.cache.SetJSON(ctx, pendingKeys[out[i].ID], out[i], s.derivedReadCacheTTL())
 		}
-		delete(pendingSet, out[i].ID)
+		delete(pendingKeys, out[i].ID)
 	}
 	libIDs = libIDs[:0]
 	for _, lib := range pending {
-		if _, pendingItem := pendingSet[lib.ID]; pendingItem {
+		if _, pendingItem := pendingKeys[lib.ID]; pendingItem {
 			libIDs = append(libIDs, lib.ID)
 		}
 	}
@@ -158,7 +174,7 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 
 	allPreviewItems := make([]model.Media, 0, len(libIDs)*fetchCount)
 	for i := range out {
-		if _, pendingItem := pendingSet[out[i].ID]; !pendingItem {
+		if _, pendingItem := pendingKeys[out[i].ID]; !pendingItem {
 			continue
 		}
 		items := recentByLibrary[out[i].ID]
@@ -170,21 +186,15 @@ func (s *MediaService) listLibrariesWithPreview(ctx context.Context, libraries [
 	s.attachLibraryMetadata(ctx, allPreviewItems)
 
 	for i := range out {
-		if _, pendingItem := pendingSet[out[i].ID]; !pendingItem {
+		if _, pendingItem := pendingKeys[out[i].ID]; !pendingItem {
 			continue
 		}
 		items := recentByLibrary[out[i].ID]
-		if len(items) == 0 {
-			if s.cache != nil {
-				itemKey := s.libraryPreviewCacheKey([]model.Library{out[i].Library}, cardLimit, filter, includeCounts)
-				s.cache.SetJSON(ctx, itemKey, out[i], s.derivedReadCacheTTL())
-			}
-			continue
+		if len(items) > 0 {
+			out[i].Cards = latestLibraryCards(groupMediaSeriesCards(items), cardLimit)
 		}
-		out[i].Cards = latestLibraryCards(groupMediaSeriesCards(items), cardLimit)
 		if s.cache != nil {
-			itemKey := s.libraryPreviewCacheKey([]model.Library{out[i].Library}, cardLimit, filter, includeCounts)
-			s.cache.SetJSON(ctx, itemKey, out[i], s.derivedReadCacheTTL())
+			s.cache.SetJSON(ctx, pendingKeys[out[i].ID], out[i], s.derivedReadCacheTTL())
 		}
 	}
 

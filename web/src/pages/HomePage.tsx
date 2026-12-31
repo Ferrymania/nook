@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { libraryAPI } from '../api/library'
 import { historyAPI } from '../api/history'
-import type { Library, Media } from '../types'
+import type { Library } from '../types'
 import type { ResumeItem } from '../utils/continueWatching'
-import type { SeriesCard } from '../utils/groupSeries'
-import { fetchLibraries, peekLibraries } from '../utils/libraryCache'
+import { fetchLibraries, peekLibraries, fetchPreviews, useLibraryPreviews } from '../utils/libraryCache'
 import { usePinnedLibraries } from '../hooks/usePinnedLibraries'
 import { useLibraryListSort } from '../hooks/useLibraryListSort'
 import { sortLibrariesByField } from '../utils/libraryListSort'
@@ -20,12 +18,12 @@ import {
 } from './HomePageSections'
 
 export function HomePage() {
-  const [libraries, setLibraries] = useState<Library[]>([])
-  const [libraryData, setLibraryData] = useState<Record<string, { cards: SeriesCard[]; items: Media[]; total: number }>>({})
+  const [libraries, setLibraries] = useState<Library[]>(() => peekLibraries() ?? [])
+  const libraryData = useLibraryPreviews()
   const [history, setHistory] = useState<ResumeItem[]>([])
   // 两个请求独立渐进加载：库列表控制整页首屏，播放记录区块自行渲染，
   // 避免整页被 Promise.all 里最慢的那个请求拖住。
-  const [librariesLoading, setLibrariesLoading] = useState(true)
+  const [librariesLoading, setLibrariesLoading] = useState(() => peekLibraries() === null)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyFailed, setHistoryFailed] = useState(false)
   const [historyAttempt, setHistoryAttempt] = useState(0)
@@ -35,26 +33,14 @@ export function HomePage() {
   const { pinnedIds } = usePinnedLibraries()
   const { field: sortField, order: sortOrder } = useLibraryListSort()
 
-  // 1. 媒体库元数据极速加载（不带 preview，毫秒级秒开首屏）。
-  //    会话内已有缓存则先用缓存立即渲染，后台仍刷新一次兜底。
+  // 1. 先渲染会话内的库列表，缓存过期时后台刷新。
   useEffect(() => {
     let cancelled = false
 
-    const cached = peekLibraries()
-    if (cached && cached.length > 0) {
-      setLibraries(cached)
-      setLibrariesLoading(false)
-    }
-
     fetchLibraries()
-      .then((rows) => (Array.isArray(rows) ? rows : []))
-      .catch(() => [] as Library[])
-      .then((libs) => {
-        if (cancelled) return
-        // 失败兜底返回空数组时，不要覆盖已先行渲染的缓存数据
-        setLibraries((prev) => (libs.length === 0 && prev.length > 0 ? prev : libs))
-        setLibrariesLoading(false)
-      })
+      .then(libs => { if (!cancelled) setLibraries(libs) })
+      .catch(() => undefined) // 仅请求失败时保留旧列表，合法空列表应清空。
+      .finally(() => { if (!cancelled) setLibrariesLoading(false) })
 
     return () => {
       cancelled = true
@@ -85,68 +71,13 @@ export function HomePage() {
     [libraries, pinnedIds, sortField, sortOrder],
   )
 
-  // 入口卡片按需加载 2 张封面，开启轮播的库预取 10 张；按数量去重。
-  const fetchedPreviewLimitsRef = useRef<Map<string, number>>(new Map())
-  const fetchingPreviewLimitsRef = useRef<Map<string, number>>(new Map())
-
-  const fetchPreviews = useCallback(async (ids: string[], limit = 10) => {
-    const uniqueIDs = Array.from(new Set(ids.filter(Boolean)))
-    const targets = uniqueIDs.filter(
-      (id) =>
-        (fetchedPreviewLimitsRef.current.get(id) ?? 0) < limit &&
-        (fetchingPreviewLimitsRef.current.get(id) ?? 0) < limit,
-    )
-    if (targets.length === 0) return
-    targets.forEach((id) => fetchingPreviewLimitsRef.current.set(id, limit))
-
-    let loaded = false
-    try {
-      const rows = await libraryAPI.listPreviews(targets, limit)
-      loaded = true
-      const accepted = rows.filter(
-        (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
-      )
-      accepted.forEach((row) => {
-        fetchedPreviewLimitsRef.current.set(
-          row.id,
-          Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
-        )
-      })
-      setLibraryData((prev) => {
-        const next = { ...prev }
-        for (const row of accepted) {
-          next[row.id] = {
-            cards: row.cards ?? [],
-            items: [],
-            total: row.total ?? 0,
-          }
-        }
-        return accepted.length > 0 ? next : prev
-      })
-    } catch {
-      // 导航回来时会重试。
-    } finally {
-      targets.forEach((id) => {
-        if (loaded) {
-          fetchedPreviewLimitsRef.current.set(
-            id,
-            Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
-          )
-        }
-        if (fetchingPreviewLimitsRef.current.get(id) === limit) {
-          fetchingPreviewLimitsRef.current.delete(id)
-        }
-      })
-    }
-  }, [])
-
   // 3. 首屏只预取轮播所需的预览；入口卡片进入视口后自行按批加载。
   useEffect(() => {
     const carouselLibIds = sortedLibraries
       .filter((l) => l.carousel_enabled === true)
       .map((l) => l.id)
     void fetchPreviews(carouselLibIds, 10)
-  }, [sortedLibraries, fetchPreviews])
+  }, [sortedLibraries])
 
   // Quick lookup map for libraries
   const libraryMap = useMemo(() => {

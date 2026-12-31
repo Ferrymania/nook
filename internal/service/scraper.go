@@ -122,7 +122,7 @@ func (s *ScraperService) EnrichOneWithOptions(ctx context.Context, m *model.Medi
 			Update("scrape_status", "no_match").Error; err != nil {
 			return err
 		}
-		s.invalidateMediaCache(ctx)
+		s.cache.invalidateLibraryMedia(m.LibraryID)
 		if options.resultFailure != nil {
 			*options.resultFailure = failure.message()
 		}
@@ -281,7 +281,7 @@ func (s *ScraperService) applyProviderMatchWithOptions(ctx context.Context, m *m
 	if !(options.DeferEpisodeDetails && m != nil && m.EpisodeNum > 0) {
 		s.writeScrapedMetadataFiles(ctx, m, lib, options)
 	}
-	s.invalidateMediaCache(ctx)
+	s.cache.invalidateLibraryMedia(m.LibraryID)
 	if s.onCatalogueChange != nil {
 		s.onCatalogueChange([]string{m.ID}, options.ForceRematch || options.IncludeMatched)
 	}

@@ -215,7 +215,7 @@ export function HomeLibrariesSection({
   title = '媒体库',
 }: {
   libraries: Library[]
-  libraryData?: Record<string, { cards: SeriesCard[]; items: Media[]; total: number }>
+  libraryData?: Record<string, { cards: SeriesCard[] }>
   libraryCounts: Record<string, number>
   onNeedPreviews?: (ids: string[], limit?: number) => void
   pinnedIds?: string[]

@@ -273,7 +273,7 @@ func (s *ScraperService) applyLocalMetadataMatch(ctx context.Context, m *model.M
 		return err
 	}
 	s.writeMediaArtworkFilesAfterScrape(ctx, m, lib, options)
-	s.invalidateMediaCache(ctx)
+	s.cache.invalidateLibraryMedia(m.LibraryID)
 	if s.onCatalogueChange != nil {
 		s.onCatalogueChange([]string{m.ID}, options.ForceRematch || options.IncludeMatched)
 	}
@@ -285,11 +285,4 @@ func (s *ScraperService) applyLocalMetadataMatch(ctx context.Context, m *model.M
 		"source":    "local_nfo",
 	})
 	return nil
-}
-
-func (s *ScraperService) invalidateMediaCache(ctx context.Context) {
-	if s != nil && s.cache != nil {
-		s.cache.DeletePrefix(ctx, "media:")
-		s.cache.DeletePrefix(ctx, "stats:")
-	}
 }

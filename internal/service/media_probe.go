@@ -282,10 +282,7 @@ func (s *MediaProbeService) persistProbe(ctx context.Context, m *model.Media, re
 	}); err != nil {
 		return err
 	}
-	if s.cache != nil {
-		s.cache.DeletePrefix(ctx, "media:")
-		s.cache.DeletePrefix(ctx, "stats:")
-	}
+	s.cache.invalidateLibraryMedia(m.LibraryID)
 	return nil
 }
 

@@ -246,7 +246,7 @@ func (s *ScraperService) backfillSeriesMetadata(ctx context.Context) {
 			}
 		}
 		completed++
-		s.invalidateMediaCache(ctx)
+		s.cache.invalidateLibraryMedia(m.LibraryID)
 		select {
 		case <-ctx.Done():
 		case <-time.After(250 * time.Millisecond):

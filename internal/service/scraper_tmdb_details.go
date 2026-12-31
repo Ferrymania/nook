@@ -165,7 +165,7 @@ func (s *ScraperService) enrichDeferredEpisodeDetails(ctx context.Context, rows 
 		}
 		if s.fetchAndSaveTMDbEpisodeDetails(episodeCtx, media, media.TMDbID, media.Year, options) {
 			s.writeScrapedMetadataFiles(ctx, media, lib, options)
-			s.invalidateMediaCache(ctx)
+			s.cache.invalidateLibraryMedia(media.LibraryID)
 		}
 	}
 	return nil

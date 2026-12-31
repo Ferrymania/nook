@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ func (s *MediaService) mediaListCacheKey(libraryID string, libraryIDs []string, 
 		filter.SeriesID,
 		filterFingerprint(filter),
 	}, "|")))
-	return "media:list:" + hex.EncodeToString(sum[:])
+	return s.cache.mediaKeyPrefix(mediaLibraryPrefix, libraryID) + "list:" + hex.EncodeToString(sum[:])
 }
 
 // filterFingerprint 把影响结果的筛选维度序列化成稳定字符串。
@@ -56,6 +57,10 @@ func (s *MediaService) libraryPreviewCacheKey(libraries []model.Library, cardLim
 		libIDs[i] = lib.ID
 	}
 	sort.Strings(libIDs)
+	var libraryID string
+	if len(libIDs) == 1 {
+		libraryID = libIDs[0]
+	}
 	allowed := append([]string(nil), filter.AllowedLibraryIDs...)
 	sort.Strings(allowed)
 	sum := sha1.Sum([]byte(strings.Join([]string{
@@ -66,7 +71,7 @@ func (s *MediaService) libraryPreviewCacheKey(libraries []model.Library, cardLim
 		filter.SeriesID,
 		filterFingerprint(filter),
 	}, "|")))
-	return "media:preview:" + hex.EncodeToString(sum[:])
+	return s.cache.mediaKeyPrefix(mediaLibraryPrefix, libraryID) + "preview:" + hex.EncodeToString(sum[:])
 }
 
 func (s *MediaService) seriesCardsCacheKey(libraryID string, visibility MediaVisibility) string {
@@ -77,22 +82,13 @@ func (s *MediaService) seriesCardsCacheKey(libraryID string, visibility MediaVis
 		strings.Join(allowed, ","),
 		fmt.Sprintf("%d:%t", visibility.MaxContentRatingLevel, visibility.HideUnrated),
 	}, "|")))
-	return "media:series-cards:" + hex.EncodeToString(sum[:])
+	return s.cache.mediaKeyPrefix(mediaLibraryPrefix, libraryID) + "series-cards:" + hex.EncodeToString(sum[:])
 }
 
-func (s *MediaService) libraryCountCacheKey(libraryIDs []string, filter repository.MediaQueryFilter) string {
-	ids := append([]string(nil), libraryIDs...)
+func libraryCountSuffix(filter repository.MediaQueryFilter) string {
 	allowed := append([]string(nil), filter.AllowedLibraryIDs...)
-	sort.Strings(ids)
 	sort.Strings(allowed)
-	sum := sha1.Sum([]byte(strings.Join([]string{
-		"counts",
-		strings.Join(ids, ","),
-		strings.Join(allowed, ","),
-		filter.SeriesID,
-		filterFingerprint(filter),
-	}, "|")))
-	return "media:lib-counts:" + hex.EncodeToString(sum[:])
+	return "count:" + hashObjectCacheKey([]string{strings.Join(allowed, ","), filter.SeriesID, filterFingerprint(filter)})
 }
 
 func (s *MediaService) mediaCacheTTLSeconds() int {
@@ -102,15 +98,13 @@ func (s *MediaService) mediaCacheTTLSeconds() int {
 	return s.cfg.Cache.MediaTTLSeconds
 }
 
-// mediaObjectTTL 对象缓存与字节缓存同 TTL，失效同走 invalidateMediaCache
-// 的 DeletePrefix("media:")（对象存储一并清除）。
+// mediaObjectTTL 对象缓存与字节缓存共用时长和失效范围。
 func (s *MediaService) mediaObjectTTL() time.Duration {
 	return time.Duration(s.mediaCacheTTLSeconds()) * time.Second
 }
 
 // derivedReadCacheTTL 给首页预览、剧集分组、库计数这类派生读缓存一个更长的
-// 下限。扫描/刮削/删改都会走 invalidateMediaCache 清掉 media: 前缀，所以
-// 拉长 TTL 不会在写入后继续吐旧卡片。配置里的 TTL 更长时仍以配置为准。
+// 下限。扫描、刮削和删改会主动刷新受影响的库。
 func (s *MediaService) derivedReadCacheTTL() time.Duration {
 	ttl := s.mediaObjectTTL()
 	const floor = 10 * time.Minute
@@ -135,7 +129,7 @@ func (s *MediaService) groupedItemsCacheKey(libraryID string, libraryIDs []strin
 	sort.Strings(libs)
 	allowed := append([]string(nil), filter.AllowedLibraryIDs...)
 	sort.Strings(allowed)
-	return "media:obj:grouped-items:" + hashObjectCacheKey([]string{
+	return s.cache.mediaKeyPrefix(mediaLibraryPrefix, libraryID) + "grouped-items:" + hashObjectCacheKey([]string{
 		libraryID,
 		strings.Join(libs, ","),
 		strings.Join(allowed, ","),
@@ -149,7 +143,7 @@ func (s *MediaService) groupedItemsCacheKey(libraryID string, libraryIDs []strin
 func (s *MediaService) libraryRowsCacheKey(libraryID string, visibility MediaVisibility) string {
 	allowed := append([]string(nil), visibility.AllowedLibraryIDs...)
 	sort.Strings(allowed)
-	return "media:obj:library-rows:" + hashObjectCacheKey([]string{
+	return s.cache.mediaKeyPrefix(mediaLibraryPrefix, libraryID) + "library-rows:" + hashObjectCacheKey([]string{
 		fmt.Sprintf("%d:%t", visibility.MaxContentRatingLevel, visibility.HideUnrated),
 		libraryID,
 		strings.Join(allowed, ","),
@@ -162,9 +156,86 @@ func (s *MediaService) libraryCardsObjectKey(libraryID string, visibility MediaV
 	return s.seriesCardsCacheKey(libraryID, visibility) + ":obj"
 }
 
+// A media write affects its own library and cross-library queries. Library
+// creation, removal and path changes can affect display mapping in every library.
+const (
+	mediaLibraryPrefix = "media:library:"
+	mediaGlobalPrefix  = "media:global:"
+	mediaDisplayPrefix = "media:obj:library-metadata:"
+	embyLibraryPrefix  = "media:emby:library:"
+	embyGlobalPrefix   = "media:emby:global:"
+)
+
+// Keep the generation in the key used by both singleflight and the cache.
+// A read started before a write can finish, but cannot repopulate the new key.
+// Only writes register library IDs, so arbitrary request IDs cannot grow the map.
+func (c *RuntimeCacheService) mediaKeyPrefix(prefix, libraryID string) string {
+	if libraryID == "" {
+		if prefix == embyLibraryPrefix {
+			prefix = embyGlobalPrefix
+		} else {
+			prefix = mediaGlobalPrefix
+		}
+		return prefix + strconv.FormatUint(c.prefixGeneration(prefix), 10) + ":"
+	}
+	id := hex.EncodeToString([]byte(libraryID))
+	namespace := prefix + id + ":"
+	var generation uint64
+	if c != nil {
+		c.mu.RLock()
+		generation = max(c.generations[prefix], c.libraryGenerations[id])
+		c.mu.RUnlock()
+	}
+	return namespace + strconv.FormatUint(generation, 10) + ":"
+}
+
+func (c *RuntimeCacheService) invalidateLibraryMedia(libraryIDs ...string) {
+	if c == nil {
+		return
+	}
+	all := len(libraryIDs) == 0
+	changed := make(map[string]bool, len(libraryIDs))
+	for _, id := range libraryIDs {
+		if id == "" {
+			all = true
+			break
+		}
+		changed[hex.EncodeToString([]byte(id))] = true
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if all {
+		clear(c.libraryGenerations)
+	} else {
+		for id := range changed {
+			c.libraryGenerations[id] = c.nextSeqLocked()
+		}
+	}
+	c.deleteMatchingLocked(func(key string) bool {
+		if strings.HasPrefix(key, "stats:") {
+			return true
+		}
+		if !strings.HasPrefix(key, "media:") {
+			return false
+		}
+		if all {
+			return true
+		}
+		for _, prefix := range []string{mediaLibraryPrefix, embyLibraryPrefix} {
+			if rest, ok := strings.CutPrefix(key, prefix); ok {
+				id, _, _ := strings.Cut(rest, ":")
+				return changed[id]
+			}
+		}
+		// Any unscoped query (e.g. recommendations or totals) can depend on
+		// the changed library. The display map depends only on library settings.
+		return !strings.HasPrefix(key, mediaDisplayPrefix)
+	})
+}
+
 func (s *MediaService) invalidateMediaCache(ctx context.Context) {
-	if s != nil && s.cache != nil {
-		s.cache.DeletePrefix(ctx, "media:")
-		s.cache.DeletePrefix(ctx, "stats:")
+	if s != nil {
+		s.cache.invalidateLibraryMedia()
 	}
 }

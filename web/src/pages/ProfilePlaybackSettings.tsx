@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 
 import { playbackSettingsAPI, type PlaybackSettings } from '../api/playbackSettings'
 import type { Library } from '../types'
+import { invalidateLibraries } from '../utils/libraryCache'
 import { isPlaybackLibraryHidden, setPlaybackLibraryHidden } from '../utils/playbackLibraryVisibility'
 
 export function ProfilePlaybackSettings({ active }: { active: boolean }) {
@@ -42,6 +43,10 @@ export function ProfilePlaybackSettings({ active }: { active: boolean }) {
     setSaving(true)
     try {
       const result = await playbackSettingsAPI.save(form)
+      if (result.content_rating_limit !== saved.content_rating_limit || result.hide_unrated !== saved.hide_unrated ||
+        JSON.stringify(result.allowed_library_ids) !== JSON.stringify(saved.allowed_library_ids)) {
+        invalidateLibraries()
+      }
       setForm(result)
       setSaved(result)
       toast.success('播放设置已保存')

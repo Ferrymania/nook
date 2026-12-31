@@ -43,9 +43,9 @@ func TestLargerCachedVariantPicksSmallestCoveringVariant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	key := "deadbeef"
+	source := resizeSource{dir: dir, key: "deadbeef"}
 	writeVariant := func(o imageResizeOptions) string {
-		path := proxy.resizeCachePath(key, o)
+		path := source.variantPath(o)
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -56,16 +56,16 @@ func TestLargerCachedVariantPicksSmallestCoveringVariant(t *testing.T) {
 	large := writeVariant(imageResizeOptions{MaxWidth: 1920, MaxHeight: 1080, Quality: 80})
 	card := writeVariant(imageResizeOptions{MaxWidth: 480, MaxHeight: 600, Quality: 80})
 
-	got := proxy.largerCachedVariant(key, imageResizeOptions{MaxWidth: 160, Quality: 60})
+	got := source.largerCachedVariant(imageResizeOptions{MaxWidth: 160, Quality: 60})
 	if got != card {
 		t.Fatalf("largerCachedVariant = %q, want the card variant %q", got, card)
 	}
 
 	// 目标尺寸已与大档位相同（甚至更大）时没有可用来源。
-	if got := proxy.largerCachedVariant(key, imageResizeOptions{MaxWidth: 1920, MaxHeight: 1080, Quality: 80}); got != "" {
+	if got := source.largerCachedVariant(imageResizeOptions{MaxWidth: 1920, MaxHeight: 1080, Quality: 80}); got != "" {
 		t.Fatalf("expected no derivable source when the target equals the only covering variant, got %q", got)
 	}
-	if got := proxy.largerCachedVariant(key, imageResizeOptions{MaxWidth: 2400, Quality: 80}); got != "" {
+	if got := source.largerCachedVariant(imageResizeOptions{MaxWidth: 2400, Quality: 80}); got != "" {
 		t.Fatalf("expected no derivable source for oversize targets, got %q", got)
 	}
 	if large == "" {
@@ -156,11 +156,11 @@ func TestPrefetchCardVariantWarmsResizeCache(t *testing.T) {
 	}
 
 	_, cachePath, _ := proxy.remoteImageCachePathsForValidated(raw)
-	stat, err := os.Stat(cachePath)
+	_, err := os.Stat(cachePath)
 	if err != nil {
 		t.Fatalf("expected the original to be cached: %v", err)
 	}
-	variantPath := proxy.resizeCachePath(prefetchCardResizeOptions.resizeSourceKey(cachePath, stat), prefetchCardResizeOptions)
+	variantPath := proxy.remoteResizeSource(cachePath).variantPath(prefetchCardResizeOptions)
 	if _, err := os.Stat(variantPath); err != nil {
 		t.Fatalf("expected the card variant to be pre-generated at %s: %v", variantPath, err)
 	}

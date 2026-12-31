@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Ferrymania/nook/internal/model"
@@ -33,7 +34,7 @@ func (r mediaDisplayLibraryResolver) attachMetadata(item *model.Media) {
 }
 
 func (s *MediaService) displayLibraries(ctx context.Context) ([]model.Library, error) {
-	const cacheKey = "media:obj:library-metadata"
+	cacheKey := mediaDisplayPrefix + strconv.FormatUint(s.cache.prefixGeneration(mediaDisplayPrefix), 10)
 	if s.cache != nil {
 		if cachedObj, ok := s.cache.GetObject(cacheKey); ok {
 			if cached, ok := cachedObj.([]model.Library); ok {
