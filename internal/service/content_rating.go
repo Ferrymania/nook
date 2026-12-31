@@ -107,7 +107,7 @@ func (s *ScraperService) saveContentRating(ctx context.Context, m *model.Media, 
 			return err
 		}
 	}
-	s.invalidateMediaCache(ctx)
+	s.cache.invalidateLibraryMedia(m.LibraryID)
 	if s.onSeriesMetadataChanged != nil {
 		s.onSeriesMetadataChanged()
 	}

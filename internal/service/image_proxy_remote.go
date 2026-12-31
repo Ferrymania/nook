@@ -48,7 +48,10 @@ func (p *ImageProxy) RemoveCached(raw string) error {
 	if _, err := p.validateURL(raw); err != nil {
 		return nil
 	}
-	var firstErr error
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, originalPath, _ := p.remoteImageCachePathsForValidated(raw)
+	firstErr := os.RemoveAll(p.remoteVariantDir(originalPath))
 	for _, paths := range p.remoteImageCachePathsEveryPool(raw) {
 		cachePath, failPath := paths[1], paths[2]
 		if err := os.Remove(cachePath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -114,7 +117,6 @@ func (p *ImageProxy) serveRemoteImage(ctx context.Context, w http.ResponseWriter
 	host := strings.ToLower(u.Host)
 	key, cachePath, failPath := p.remoteImageCachePathsForValidated(raw)
 	forceRefresh := r.URL.Query().Get("refresh") != ""
-	p.removeUnusableImageCache(cachePath, failPath)
 	if !forceRefresh && p.serveCachedImage(w, r, key, cachePath, opts) {
 		return nil
 	}
@@ -130,10 +132,6 @@ func (p *ImageProxy) serveRemoteImage(ctx context.Context, w http.ResponseWriter
 		} else {
 			serveCachedPlaceholder(w)
 		}
-		return nil
-	}
-	// 上游原图已落盘，缩放结果复用同一条缓存流水线。
-	if opts.active() && p.serveResizedFromFile(w, r, cachePath, opts) {
 		return nil
 	}
 	// 缓存目录不可写时的内存兜底：图片只在本次响应里直出，不落盘。
@@ -152,8 +150,12 @@ func (p *ImageProxy) serveRemoteImage(ctx context.Context, w http.ResponseWriter
 // serveCachedImage 在远程原图已缓存时提供服务。请求带缩放参数时优先命中
 // 缩放缓存，未命中则从已缓存的原图生成一份；缩放不可用时退回原图直出。
 func (p *ImageProxy) serveCachedImage(w http.ResponseWriter, r *http.Request, key, cachePath string, opts imageResizeOptions) bool {
-	if opts.active() && p.serveResizedFromFile(w, r, cachePath, opts) {
-		return true
+	if opts.active() {
+		if p.serveRemoteVariant(w, r, cachePath, opts) {
+			return true
+		}
+	} else {
+		p.removeUnusableImageCache(cachePath, cachePath+".fail")
 	}
 	return serveCachedImageFile(w, r, key, cachePath)
 }
@@ -181,8 +183,7 @@ func (p *ImageProxy) fetchAndCacheRemoteImage(ctx context.Context, raw, host, ca
 	if p.canUseExternalImageFallback() && isDoubanImageHost(host) {
 		data, ctype, _, err := fetchRemoteImageWithCurl(ctx, raw, host)
 		if err == nil {
-			p.writeImageCache(cachePath, failPath, "img-*.tmp", data)
-			return remoteImageFetchResult{data: data, contentType: ctype}, nil
+			return p.cacheBufferedImage(cachePath, failPath, data, ctype), nil
 		}
 		logImageFetchError(p.log, "imageproxy: curl fallback failed", host, "curl", err)
 		lastErr = err
@@ -265,27 +266,10 @@ func (p *ImageProxy) Fetch(ctx context.Context, raw string) ([]byte, string, err
 	return data, detectContentType(data), nil
 }
 
-// writeImageCache atomically writes the fetched original. The global mutex is
-// deliberately not held: os.CreateTemp already yields a unique name and
-// os.Rename is atomic, so the lock only serialized multi-megabyte disk writes
-// and made one poster's write block every other image in flight.
-func (p *ImageProxy) writeImageCache(cachePath, failPath, pattern string, data []byte) {
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o750); err != nil {
-		return
+// 缓冲下载也通过原图提交和缩放路径，只有落盘失败时才用内存数据兜底。
+func (p *ImageProxy) cacheBufferedImage(cachePath, failPath string, data []byte, ctype string) remoteImageFetchResult {
+	if err := p.streamImageToCache(cachePath, failPath, bytes.NewReader(data)); err != nil {
+		return remoteImageFetchResult{data: data, contentType: ctype}
 	}
-	tmp, tmpErr := os.CreateTemp(p.cacheDir, pattern)
-	if tmpErr != nil {
-		return
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return
-	}
-	_ = tmp.Close()
-	if err := os.Rename(tmp.Name(), cachePath); err != nil {
-		_ = os.Remove(tmp.Name())
-		return
-	}
-	_ = os.Remove(failPath)
+	return remoteImageFetchResult{}
 }

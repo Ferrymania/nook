@@ -213,7 +213,11 @@ func (s *ScraperService) SaveLibraryScrapeSettings(ctx context.Context, id strin
 	}); err != nil {
 		return nil, err
 	}
-	s.invalidateMediaCache(ctx)
+	if episodeImages != nil {
+		s.cache.invalidateLibraryMedia() // scrape.episode_images applies to every library.
+	} else {
+		s.cache.invalidateLibraryMedia(id)
+	}
 	return s.GetLibraryScrapeSettings(ctx, id)
 }
 func (s *ScraperService) scrapeProviderConfig(ctx context.Context, p string) Resolved {

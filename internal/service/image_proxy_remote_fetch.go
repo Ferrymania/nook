@@ -102,8 +102,7 @@ func (p *ImageProxy) bufferRemoteImage(resp *http.Response, host, client, cacheP
 		p.log.Warn("imageproxy: upstream returned non-image content", zap.String("host", host), zap.String("client", client), zap.String("content_type", resp.Header.Get("Content-Type")))
 		return remoteImageFetchResult{}, errImageProxyNonImageContent
 	}
-	p.writeImageCache(cachePath, failPath, "img-*.tmp", data)
-	return remoteImageFetchResult{data: data, contentType: ctype}, nil
+	return p.cacheBufferedImage(cachePath, failPath, data, ctype), nil
 }
 
 func logImageFetchError(log *zap.Logger, message, host, client string, err error) {

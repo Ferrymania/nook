@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { libraryAPI } from '../api/library'
 import { openManageLibrariesDialog } from '../components/manageLibrariesDialog'
 import { usePinnedLibraries } from '../hooks/usePinnedLibraries'
 import { useLibraryListSort } from '../hooks/useLibraryListSort'
@@ -13,81 +12,22 @@ import {
 import type { LibraryPreview } from './librariesPageModel'
 import { useLibraryScrapeStatus } from './useLibraryScrapeStatus'
 import type { Library } from '../types'
-import type { SeriesCard } from '../utils/groupSeries'
 import {
   sortLibraryPreviewsByField,
   type LibraryListSortField,
   type LibraryListSortOrder,
 } from '../utils/libraryListSort'
-import { fetchLibraries, invalidateLibraries, peekLibraries } from '../utils/libraryCache'
+import { fetchLibraries, invalidateLibraries, peekLibraries, fetchPreviews, useLibraryPreviews } from '../utils/libraryCache'
 
 export function LibrariesPage() {
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
   // 会话缓存命中时首屏即用缓存渲染（避免先闪一帧占位再被撑高），
   // 这样 useScrollMemory 的布局期恢复才能在返回列表时立刻落到原位置。
   const [libraries, setLibraries] = useState<Library[]>(() => peekLibraries() ?? [])
-  const [libraryData, setLibraryData] = useState<Record<string, { cards: SeriesCard[]; total: number }>>({})
+  const libraryData = useLibraryPreviews()
   const { pinnedIds, togglePin } = usePinnedLibraries()
   const [loading, setLoading] = useState(() => peekLibraries() === null)
   const { field: sortField, order: sortOrder, setSort: setLibrarySort } = useLibraryListSort()
-
-  // 缓存每个库已加载到的预览数量：入口网格只需要 2 张，横向货架需要 10 张。
-  const fetchedPreviewLimitsRef = useRef<Map<string, number>>(new Map())
-  const fetchingPreviewLimitsRef = useRef<Map<string, number>>(new Map())
-  const previewGenerationRef = useRef(0)
-
-  const fetchPreviews = useCallback(async (ids: string[], limit = 10) => {
-    const generation = previewGenerationRef.current
-    const targets = ids.filter(
-      (id) =>
-        (fetchedPreviewLimitsRef.current.get(id) ?? 0) < limit &&
-        (fetchingPreviewLimitsRef.current.get(id) ?? 0) < limit,
-    )
-    if (targets.length === 0) return
-    targets.forEach((id) => fetchingPreviewLimitsRef.current.set(id, limit))
-
-    let loaded = false
-    try {
-      const rows = await libraryAPI.listPreviews(targets, limit)
-      if (generation !== previewGenerationRef.current) return
-      loaded = true
-      const accepted = rows.filter(
-        (row) => (fetchedPreviewLimitsRef.current.get(row.id) ?? 0) < limit,
-      )
-      accepted.forEach((row) => {
-        fetchedPreviewLimitsRef.current.set(
-          row.id,
-          Math.max(fetchedPreviewLimitsRef.current.get(row.id) ?? 0, limit),
-        )
-      })
-      setLibraryData((prev) => {
-        const next = { ...prev }
-        for (const row of accepted) {
-          next[row.id] = {
-            cards: row.cards ?? [],
-            total: row.total ?? 0,
-          }
-        }
-        return accepted.length > 0 ? next : prev
-      })
-    } catch {
-      // 下次进入时会重试。
-    } finally {
-      if (generation === previewGenerationRef.current) {
-        targets.forEach((id) => {
-          if (loaded) {
-            fetchedPreviewLimitsRef.current.set(
-              id,
-              Math.max(fetchedPreviewLimitsRef.current.get(id) ?? 0, limit),
-            )
-          }
-          if (fetchingPreviewLimitsRef.current.get(id) === limit) {
-            fetchingPreviewLimitsRef.current.delete(id)
-          }
-        })
-      }
-    }
-  }, [])
 
   const loadLibraries = useCallback(async (options?: { force?: boolean }) => {
     if (options?.force) invalidateLibraries()
@@ -108,10 +48,6 @@ export function LibrariesPage() {
   }, [])
 
   const refreshAfterScrape = useCallback(() => {
-    previewGenerationRef.current += 1
-    fetchedPreviewLimitsRef.current.clear()
-    fetchingPreviewLimitsRef.current.clear()
-    setLibraryData({})
     void loadLibraries({ force: true }).catch(() => undefined)
   }, [loadLibraries])
 

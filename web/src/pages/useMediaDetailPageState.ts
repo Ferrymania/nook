@@ -9,6 +9,7 @@ import { confirmMediaDelete, deleteConfirmedRemoteMedia } from './confirmMediaDe
 import { useEpisodeArtworkPreference } from '../hooks/useEpisodeArtworkPreference'
 import type { Media } from '../types'
 import { seasonSortOrder } from '../utils/groupSeries'
+import { invalidateLibraries } from '../utils/libraryCache'
 import { episodeNumberValue } from '../utils/episodeNumber'
 import { hasDetailEpisodes, mediaLibraryBackTarget } from './MediaDetailPageModel'
 
@@ -59,12 +60,16 @@ export function useMediaDetailPageState({ id, navigate }: MediaDetailPageStatePa
   })
   const location = useLocation()
   const backFrom = (location.state as MediaDetailLocationState)?.from
+  const refreshAfterEdit = useCallback(() => {
+    if (media) invalidateMediaLibraries(media)
+    return refresh()
+  }, [media, refresh])
   const actions = useMediaDetailActions({
     media,
     scrapeEpisodeArtwork,
     navigate,
     backFrom,
-    refresh,
+    refresh: refreshAfterEdit,
     setFavourite,
   })
 
@@ -102,8 +107,8 @@ export function useMediaDetailPageState({ id, navigate }: MediaDetailPageStatePa
 
   const handleMetadataSaved = useCallback(async (next: Media) => {
     setMedia(next)
-    await refresh()
-  }, [refresh])
+    await refreshAfterEdit()
+  }, [refreshAfterEdit])
 
   return {
     media,
@@ -120,7 +125,7 @@ export function useMediaDetailPageState({ id, navigate }: MediaDetailPageStatePa
     manualScrapeOpen,
     metadataEditOpen,
     scrapeEpisodeArtwork,
-    refresh,
+    refresh: refreshAfterEdit,
     handleMetadataSaved,
     setManualScrapeOpen,
     setMetadataEditOpen,
@@ -164,6 +169,13 @@ function useMediaDetailRefresh({
       setLoadingEpisodes(false)
     }
   }, [id, setFavourite, setLoading, setMedia, setEpisodes, setLoadingEpisodes])
+}
+
+function invalidateMediaLibraries(media: Media) {
+  // 嵌套路径可能让影片同时归属源库和展示库。
+  const ids = [media.library_id]
+  if (media.display_library_id && media.display_library_id !== media.library_id) ids.push(media.display_library_id)
+  invalidateLibraries(...ids)
 }
 
 function useMediaDetailActions({
@@ -300,6 +312,7 @@ async function deleteMediaFromLibrary(
     toast.error(apiErrorMessage(err, '删除媒体失败'))
     return
   }
+  invalidateMediaLibraries(media)
   goBackFromMediaDetail(media, navigate, from, true)
 }
 

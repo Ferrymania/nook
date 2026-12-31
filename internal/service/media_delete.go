@@ -47,7 +47,7 @@ func (s *MediaService) deleteMedia(ctx context.Context, id string, deleteFiles b
 
 	_, err = purgeMedia(ctx, s.repo, "id = ? AND path = ?", id, media.Path)
 	if err == nil {
-		s.invalidateMediaCache(ctx)
+		s.cache.invalidateLibraryMedia(media.LibraryID)
 	}
 	return err
 }

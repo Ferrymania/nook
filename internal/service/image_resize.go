@@ -246,8 +246,16 @@ func (o imageResizeOptions) resizeCacheKey(sourceID string, stat os.FileInfo) st
 	return o.resizeSourceKey(sourceID, stat) + "." + o.resizeVariantSuffix()
 }
 
-func (p *ImageProxy) resizeCachePath(sourceKey string, o imageResizeOptions) string {
-	return filepath.Join(p.cacheDir, imageResizeCacheSubdir, sourceKey+"."+o.resizeVariantSuffix()+".img")
+type resizeSource struct {
+	dir, key string
+}
+
+func (p *ImageProxy) remoteResizeSource(cachePath string) resizeSource {
+	return resizeSource{dir: p.remoteVariantDir(cachePath), key: filepath.Base(cachePath)}
+}
+
+func (s resizeSource) variantPath(o imageResizeOptions) string {
+	return filepath.Join(s.dir, s.key+"."+o.resizeVariantSuffix()+".img")
 }
 
 // resizeVariantSuffix 把目标尺寸与质量写进缩放结果的文件名。这样同一源图的
@@ -288,8 +296,8 @@ func parseResizeVariantSuffix(name, sourceKey string) (width, height int, ok boo
 
 // largerCachedVariant 找出同一源图已缓存的、能覆盖目标尺寸的最小档位（宽高
 // 都不小于目标）。返回空串表示没有可用的档位，调用方回退到解码原图。
-func (p *ImageProxy) largerCachedVariant(key string, o imageResizeOptions) string {
-	pattern := filepath.Join(p.cacheDir, imageResizeCacheSubdir, key+".*.img")
+func (s resizeSource) largerCachedVariant(o imageResizeOptions) string {
+	pattern := filepath.Join(s.dir, s.key+".*.img")
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return ""
@@ -297,7 +305,7 @@ func (p *ImageProxy) largerCachedVariant(key string, o imageResizeOptions) strin
 	best := ""
 	bestPixels := 0
 	for _, path := range matches {
-		width, height, ok := parseResizeVariantSuffix(filepath.Base(path), key)
+		width, height, ok := parseResizeVariantSuffix(filepath.Base(path), s.key)
 		if !ok {
 			continue
 		}
@@ -373,60 +381,67 @@ func (p *ImageProxy) serveResizedFromFile(w http.ResponseWriter, r *http.Request
 	if err != nil || stat.IsDir() || stat.Size() <= 0 {
 		return false
 	}
-	// 缓存命中必须发生在读原图和解码之前。否则电视端每次刷新海报墙都会
-	// 把已经是缩略图缓存的原图重新解码、缩放一遍，造成明显的 CPU 抖动。
-	key := o.resizeCacheKey(srcPath, stat)
-	cachePath := p.resizeCachePath(o.resizeSourceKey(srcPath, stat), o)
-	if serveCachedImageFile(w, r, key, cachePath) {
+	source := resizeSource{dir: filepath.Join(p.cacheDir, imageResizeCacheSubdir), key: o.resizeSourceKey(srcPath, stat)}
+	if serveCachedImageFile(w, r, o.resizeCacheKey(srcPath, stat), source.variantPath(o)) {
 		return true
 	}
-	// 本地海报大多已经是一百多 KB 的 JPEG。先解码再缩放会把 2 核机器的
-	// 并发槽（2）堵成数秒队列。体积已经适合直接下发时，不要排队。
-	if serveCompactOriginal(w, r, srcPath, stat) {
-		return true
-	}
+	return p.serveResizeVariant(w, r, srcPath, source, stat, o)
+}
 
-	release, ok := p.acquireResizeSlotFor(r.Context(), stat.Size())
-	if !ok {
+// 远程图片的成品以 URL 缓存键定位，不依赖原图仍在磁盘上。
+// 若原图已被清理，也可以用已有大图派生小尺寸。
+func (p *ImageProxy) serveRemoteVariant(w http.ResponseWriter, r *http.Request, srcPath string, o imageResizeOptions) bool {
+	source := p.remoteResizeSource(srcPath)
+	if serveCachedImageFile(w, r, source.key+"."+o.resizeVariantSuffix(), source.variantPath(o)) {
+		return true
+	}
+	p.removeUnusableImageCache(srcPath, srcPath+".fail")
+	stat, err := os.Stat(srcPath)
+	if err != nil {
+		srcPath = source.largerCachedVariant(o)
+		if srcPath == "" {
+			return false
+		}
+		stat, err = os.Stat(srcPath)
+	}
+	if err != nil || stat.IsDir() || stat.Size() <= 0 {
 		return false
 	}
-	defer release()
+	return p.serveResizeVariant(w, r, srcPath, source, stat, o)
+}
 
+func (p *ImageProxy) serveResizeVariant(w http.ResponseWriter, r *http.Request, srcPath string, source resizeSource, stat os.FileInfo, o imageResizeOptions) bool {
+	key := source.key + "." + o.resizeVariantSuffix()
+	cachePath := source.variantPath(o)
+	// 小尺寸的原图可直接下发。已缓存的大档位仍需缩放到请求尺寸。
+	derived := filepath.Dir(srcPath) == source.dir
+	if !derived && serveCompactOriginal(w, r, srcPath, stat) {
+		return true
+	}
+	release, ok := p.acquireResizeSlotFor(r.Context(), stat.Size())
+	if !ok {
+		// 原图已经淘汰时直接复用手头的大档位，避免缩放排队引发回源。
+		return derived && serveCachedImageFile(w, r, filepath.Base(srcPath), srcPath)
+	}
+	defer release()
 	// 等待并发槽期间，别的请求可能已经生成了同一张缩略图。
 	if serveCachedImageFile(w, r, key, cachePath) {
 		return true
 	}
-
-	// 优先从同一源图已缓存的大尺寸档位缩小：小图（如 160px 模糊占位图）
-	// 往往能直接由已缓存的卡片图派生，代价从“解码多兆字节原图”降为
-	// “解码几百 KB 的档位文件”。
-	sourcePath := srcPath
-	if derived := p.largerCachedVariant(o.resizeSourceKey(srcPath, stat), o); derived != "" {
-		sourcePath = derived
-	}
-
-	data, err := os.ReadFile(sourcePath) // #nosec G304 -- srcPath comes from an allowed local path or a SHA-derived cache path.
-	if err != nil {
-		return false
-	}
-	out, ctype, unchanged, err := resizeImageData(data, o)
+	out, ctype, unchanged, err := p.makeResizeVariant(srcPath, source, stat, o)
 	if err != nil {
 		return false
 	}
 	if unchanged {
-		// 原图已经在目标尺寸内：直接流式输出，保留 ETag / Range 语义。
 		return serveImageFile(w, r, filepath.Base(srcPath), srcPath, imageBrowserCacheControl)
 	}
-
-	p.writeResizeCache(cachePath, out)
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", imageBrowserCacheControl)
 	http.ServeContent(w, r, key, stat.ModTime(), bytes.NewReader(out))
 	return true
 }
 
-// ensureResizeCache 在请求路径之外预先生成某档缩略图（刮削预取用）。已存在
-// 时直接返回，无需调用方再次解码。
+// ensureResizeCache 在请求路径之外预先生成远程图片缩略图（刮削预取用）。
 func (p *ImageProxy) ensureResizeCache(ctx context.Context, srcPath string, o imageResizeOptions) error {
 	if p == nil || !o.active() {
 		return nil
@@ -435,8 +450,8 @@ func (p *ImageProxy) ensureResizeCache(ctx context.Context, srcPath string, o im
 	if err != nil || stat.IsDir() || stat.Size() <= 0 {
 		return errors.New("image source unavailable")
 	}
-	sourceKey := o.resizeSourceKey(srcPath, stat)
-	cachePath := p.resizeCachePath(sourceKey, o)
+	source := p.remoteResizeSource(srcPath)
+	cachePath := source.variantPath(o)
 	if _, err := os.Stat(cachePath); err == nil {
 		return nil
 	}
@@ -448,23 +463,28 @@ func (p *ImageProxy) ensureResizeCache(ctx context.Context, srcPath string, o im
 	if _, err := os.Stat(cachePath); err == nil {
 		return nil
 	}
+	_, _, _, err = p.makeResizeVariant(srcPath, source, stat, o)
+	return err
+}
+
+// 预取与在线请求使用同一套派生和写入逻辑。尽可能从已有的大尺寸档位缩小，
+// 避免重新解码多兆字节的原图。
+func (p *ImageProxy) makeResizeVariant(srcPath string, source resizeSource, stat os.FileInfo, o imageResizeOptions) ([]byte, string, bool, error) {
 	sourcePath := srcPath
-	if derived := p.largerCachedVariant(sourceKey, o); derived != "" {
-		sourcePath = derived
+	if filepath.Dir(srcPath) != source.dir {
+		if derived := source.largerCachedVariant(o); derived != "" {
+			sourcePath = derived
+		}
 	}
 	data, err := os.ReadFile(sourcePath) // #nosec G304 -- srcPath is an allowed local path or a SHA-derived cache path.
 	if err != nil {
-		return err
+		return nil, "", false, err
 	}
-	out, _, unchanged, err := resizeImageData(data, o)
-	if err != nil {
-		return err
+	out, ctype, unchanged, err := resizeImageData(data, o)
+	if err == nil && !unchanged {
+		p.writeResizeCache(source.variantPath(o), out, srcPath, stat)
 	}
-	if unchanged {
-		return nil // 源图已在目标尺寸内，客户端会直接使用原文件。
-	}
-	p.writeResizeCache(cachePath, out)
-	return nil
+	return out, ctype, unchanged, err
 }
 
 // compactImageSkipBytes 是“直接出原图”的体积上限。超过它的原图（多兆字节
@@ -505,9 +525,7 @@ func isCompactWebImage(header []byte) bool {
 }
 
 // writeResizeCache 原子写入缩放结果；失败只记日志，不影响本次响应。
-// 与 writeImageCache 一样不再持有全局锁：临时文件名唯一、rename 原子，
-// 持锁只会把缩略图的写盘和原图的写盘串成一条队。
-func (p *ImageProxy) writeResizeCache(cachePath string, data []byte) {
+func (p *ImageProxy) writeResizeCache(cachePath string, data []byte, srcPath string, stat os.FileInfo) {
 	dir := filepath.Dir(cachePath)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		p.warn("imageproxy: resize cache mkdir failed", err)
@@ -524,6 +542,16 @@ func (p *ImageProxy) writeResizeCache(cachePath string, data []byte) {
 		return
 	}
 	_ = tmp.Close()
+	// 缩放期间若换图或被显式删除，不能把旧图的成品写回同一来源。
+	if dir != filepath.Join(p.cacheDir, imageResizeCacheSubdir) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		current, err := os.Stat(srcPath)
+		if err != nil || !os.SameFile(stat, current) || stat.Size() != current.Size() || !stat.ModTime().Equal(current.ModTime()) {
+			_ = os.Remove(tmp.Name())
+			return
+		}
+	}
 	if err := os.Rename(tmp.Name(), cachePath); err != nil {
 		_ = os.Remove(tmp.Name())
 	}

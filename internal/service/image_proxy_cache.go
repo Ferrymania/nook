@@ -148,6 +148,23 @@ func cachedImageFileValid(path string) error {
 	return nil
 }
 
+// 远程缩略图按来源单独存放，自动淘汰原图不影响成品。仅在成功换图或
+// 显式删除时清除该来源的所有尺寸，不需要遍历其他影片的缩略图。
+func (p *ImageProxy) remoteVariantDir(cachePath string) string {
+	return filepath.Join(p.cacheDir, imageResizeCacheSubdir, filepath.Base(cachePath))
+}
+
+func (p *ImageProxy) commitOriginal(tmp, cachePath string) error {
+	// 只串行化落盘后的替换和关联失效。下载、解码、写临时文件均在锁外。
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// 新原图可见前移除旧档位，避免并发请求用旧档位为新原图派生缩略图。
+	if err := os.RemoveAll(p.remoteVariantDir(cachePath)); err != nil {
+		return err
+	}
+	return os.Rename(tmp, cachePath)
+}
+
 // streamImageToCache 把上游响应体流式写入临时文件，校验确为图片后原子替换到
 // cachePath。原图常有数兆字节，旧实现每次都要先整张读进内存再写盘，在小内存
 // 主机上几个并发海报请求就能把内存顶满。
@@ -181,7 +198,7 @@ func (p *ImageProxy) streamImageToCache(cachePath, failPath string, body io.Read
 		discard()
 		return err
 	}
-	if err := os.Rename(tmpName, cachePath); err != nil {
+	if err := p.commitOriginal(tmpName, cachePath); err != nil {
 		discard()
 		return fmt.Errorf("%w: %v", errImageCacheCommitFailed, err)
 	}
@@ -223,7 +240,7 @@ func imageFileETag(key string, stat os.FileInfo) string {
 		key = "image"
 	}
 	sum := sha256.Sum256([]byte(key))
-	return `"img-` + hex.EncodeToString(sum[:8]) + "-" + strconv.FormatInt(stat.Size(), 16) + "-" + strconv.FormatInt(stat.ModTime().Unix(), 16) + `"`
+	return `"img-` + hex.EncodeToString(sum[:8]) + "-" + strconv.FormatInt(stat.Size(), 16) + "-" + strconv.FormatInt(stat.ModTime().UnixNano(), 16) + `"`
 }
 
 func (p *ImageProxy) markImageFetchFailed(failPath string) {

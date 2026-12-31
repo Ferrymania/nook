@@ -82,7 +82,11 @@ self.addEventListener('fetch', (event) => {
   }
   if (!isArtworkRequest(url)) return
 
-  event.respondWith(cacheArtwork(request))
+  // 事件派发时就登记后台任务。页面可以立即读取响应流，写缓存和清理仍由
+  // waitUntil 保活，缓存故障不会让已经拿到的图片加载失败。
+  const artwork = loadArtwork(request)
+  event.respondWith(artwork.then(({ response }) => response))
+  event.waitUntil(artwork.then(({ write }) => write).catch(() => undefined))
 })
 
 self.addEventListener('install', (event) => {
@@ -90,23 +94,31 @@ self.addEventListener('install', (event) => {
 })
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(deleteOldArtworkCaches().then(() => self.clients.claim()))
+  event.waitUntil(deleteOldArtworkCaches().catch(() => undefined).then(() => self.clients.claim()))
 })
 
-async function cacheArtwork(request) {
-  const cache = await caches.open(ARTWORK_CACHE)
+async function loadArtwork(request) {
   const cacheKey = normalizedArtworkRequest(request)
-  const cached = await cache.match(cacheKey)
-  if (cached) return cached
+  let cache
+  try {
+    cache = await caches.open(ARTWORK_CACHE)
+    const cached = await cache.match(cacheKey)
+    if (cached) return { response: cached }
+  } catch {
+    return { response: await fetch(request) }
+  }
 
   const response = await fetch(request)
+  // 在页面开始消费响应体前同步克隆，仅读取副本。
+  return { response, write: storeArtwork(cache, cacheKey, response) }
+}
+
+async function storeArtwork(cache, cacheKey, response) {
   const cacheResponse = await cloneCacheableArtworkResponse(response)
-  if (cacheResponse) {
-    await cache.put(cacheKey, cacheResponse)
-    await deleteOldArtworkVariants(cache, cacheKey)
-    await trimArtworkCache(cache)
-  }
-  return response
+  if (!cacheResponse) return
+  await cache.put(cacheKey, cacheResponse)
+  await deleteOldArtworkVariants(cache, cacheKey)
+  await trimArtworkCache(cache)
 }
 
 // trimArtworkCache 把缓存裁剪回容量上限之内，按写入顺序淘汰（最旧的先删）。

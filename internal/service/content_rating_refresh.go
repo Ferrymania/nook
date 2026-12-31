@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -40,6 +41,7 @@ type ratingWork struct {
 type ratingTargets struct {
 	mediaIDs  []string
 	seriesIDs []string
+	libraries map[string]bool
 }
 
 func (s *ScraperService) refreshDueContentRatings(ctx context.Context) error {
@@ -77,7 +79,7 @@ func (s *ScraperService) refreshDueContentRatings(ctx context.Context) error {
 			return err
 		}
 		var shows []model.Series
-		if err := series.Session(&gorm.Session{}).Select("id, tm_db_id").Where("tm_db_id IN ?", ids).Find(&shows).Error; err != nil {
+		if err := series.Session(&gorm.Session{}).Select("id, library_id, tm_db_id").Where("tm_db_id IN ?", ids).Find(&shows).Error; err != nil {
 			return err
 		}
 		works := make(map[ratingWork]ratingTargets)
@@ -89,12 +91,20 @@ func (s *ScraperService) refreshDueContentRatings(ctx context.Context) error {
 			key := ratingWork{m.TMDbID, kind}
 			t := works[key]
 			t.mediaIDs = append(t.mediaIDs, m.ID)
+			if t.libraries == nil {
+				t.libraries = make(map[string]bool)
+			}
+			t.libraries[m.LibraryID] = true
 			works[key] = t
 		}
 		for _, show := range shows {
 			key := ratingWork{show.TMDbID, "tv"}
 			t := works[key]
 			t.seriesIDs = append(t.seriesIDs, show.ID)
+			if t.libraries == nil {
+				t.libraries = make(map[string]bool)
+			}
+			t.libraries[show.LibraryID] = true
 			works[key] = t
 		}
 		for key, targets := range works {
@@ -118,7 +128,7 @@ func (s *ScraperService) refreshDueContentRatings(ctx context.Context) error {
 				return err
 			}
 			if details.OfficialRating != "" {
-				s.invalidateMediaCache(ctx)
+				s.cache.invalidateLibraryMedia(slices.Collect(maps.Keys(targets.libraries))...)
 				if s.onSeriesMetadataChanged != nil {
 					s.onSeriesMetadataChanged()
 				}

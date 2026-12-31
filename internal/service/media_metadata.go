@@ -138,12 +138,12 @@ func (s *MediaService) UpdateMetadata(ctx context.Context, id string, req MediaM
 	if err := s.repo.DB.WithContext(ctx).Model(&model.Media{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return nil, err
 	}
+	defer s.cache.invalidateLibraryMedia(existing.LibraryID)
 	if mediaIsEpisode(existing) && (req.Title != nil || req.SeasonNum != nil || req.EpisodeNum != nil) {
 		if err := linkLocalSeries(ctx, s.repo, []string{id}); err != nil {
 			return nil, err
 		}
 	}
-	s.invalidateMediaCache(ctx)
 	return s.repo.Media.FindByID(ctx, id)
 }
 

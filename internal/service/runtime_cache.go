@@ -32,9 +32,10 @@ type RuntimeCacheService struct {
 	// arbitrary "oldest" entry. seq turns recency into a total order.
 	seq uint64
 
-	// Only fixed namespaces that opt into concurrent cache fills are tracked.
-	// Their generation separates in-flight reads across invalidations.
-	generations map[string]uint64
+	// Separate in-flight reads across invalidations. Only fixed namespaces
+	// and libraries changed by a write are registered, never client inputs.
+	generations        map[string]uint64
+	libraryGenerations map[string]uint64
 }
 
 func (c *RuntimeCacheService) nextSeqLocked() uint64 {
@@ -69,10 +70,12 @@ func NewRuntimeCacheService(cfg *config.Config) *RuntimeCacheService {
 		maxBytes = int64(cfg.Cache.MemoryMaxSizeMB) * 1024 * 1024
 	}
 	c := &RuntimeCacheService{
-		memory:   map[string]runtimeCacheItem{},
-		obj:      map[string]runtimeObjectItem{},
-		limit:    defaultRuntimeCacheEntryLimit,
-		maxBytes: maxBytes,
+		generations:        map[string]uint64{mediaLibraryPrefix: 0, embyLibraryPrefix: 0},
+		libraryGenerations: make(map[string]uint64),
+		memory:             map[string]runtimeCacheItem{},
+		obj:                map[string]runtimeObjectItem{},
+		limit:              defaultRuntimeCacheEntryLimit,
+		maxBytes:           maxBytes,
 	}
 	return c
 }
@@ -402,9 +405,6 @@ func (c *RuntimeCacheService) prefixGeneration(namespace string) uint64 {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.generations == nil {
-		c.generations = make(map[string]uint64)
-	}
 	if _, ok := c.generations[namespace]; !ok {
 		c.generations[namespace] = 0
 	}
@@ -414,18 +414,22 @@ func (c *RuntimeCacheService) prefixGeneration(namespace string) uint64 {
 func (c *RuntimeCacheService) deleteMemoryPrefix(prefix string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.deleteMatchingLocked(func(key string) bool { return strings.HasPrefix(key, prefix) })
+}
+
+func (c *RuntimeCacheService) deleteMatchingLocked(matches func(string) bool) {
 	for namespace := range c.generations {
-		if strings.HasPrefix(namespace, prefix) {
-			c.generations[namespace]++
+		if matches(namespace) {
+			c.generations[namespace] = c.nextSeqLocked()
 		}
 	}
 	for key := range c.memory {
-		if strings.HasPrefix(key, prefix) {
+		if matches(key) {
 			c.removeMemoryLocked(key)
 		}
 	}
 	for key := range c.obj {
-		if strings.HasPrefix(key, prefix) {
+		if matches(key) {
 			c.removeObjectLocked(key)
 		}
 	}

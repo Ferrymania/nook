@@ -114,6 +114,7 @@ jobs:
           node "$frontend_test_dir/playbackLibraryVisibility.test.js"
           node src/pages/adminLibraryPanelModel.test.ts
           node --test src/hooks/queueRefresh.test.ts src/hooks/sharedWebSocket.test.ts src/pages/settingsChanges.test.ts
+          node --test src/utils/libraryCache.test.ts tests/artwork-cache-sw.test.mjs
           npx tsc src/utils/mediaTechnicalSummary.test.ts --module commonjs --target ES2020 --strict --skipLibCheck --outDir "$frontend_test_dir"
           node "$frontend_test_dir/utils/mediaTechnicalSummary.test.js"
 

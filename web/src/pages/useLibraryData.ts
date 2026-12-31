@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 
 import { libraryAPI, mediaAPI } from '../api/library'
 import type { Library, Media } from '../types'
-import { peekLibrary, rememberLibrary, resolveLibrary } from '../utils/libraryCache'
+import { invalidateLibraries, peekLibrary, rememberLibrary, resolveLibrary } from '../utils/libraryCache'
 import { groupSeries, isEpisodeLike, type SeriesCard } from '../utils/groupSeries'
 import {
   EMPTY_LIBRARY_FILTERS,
@@ -144,13 +144,15 @@ export function useLibraryData(
       try {
         const resolved = await resolveLibrary(libraryID)
         if (cancelled || seq !== requestSeqRef.current) return
-        if (!lib) {
+        if (resolved !== lib) {
           lib = resolved
           libraryRef.current = lib
           setLibrary(lib)
         }
       } catch {
         if (!cancelled && seq === requestSeqRef.current) {
+          libraryRef.current = null
+          setLibrary(null)
           setLoading(false)
           toast.error('媒体库不存在或无权限')
         }
@@ -208,6 +210,7 @@ export function useLibraryData(
     void bootstrap()
     return () => {
       cancelled = true
+      libraryRef.current = null
       requestSeqRef.current += 1
     }
   }, [appendNextPage, getListRequest, libraryID, reloadTick])
@@ -238,12 +241,13 @@ export function useLibraryData(
   }, [libraryID, library?.id, isSeriesLibrary, selectedSeries])
 
   const reloadCurrentLibrary = useCallback(() => {
+    invalidateLibraries(libraryID)
     setReloadTick((tick) => tick + 1)
-  }, [])
+  }, [libraryID])
 
   const updateLibrary = useCallback((updated: Library) => {
-    rememberLibrary(updated)
     if (libraryRef.current?.id !== updated.id) return
+    rememberLibrary(updated)
     libraryRef.current = updated
     setLibrary(updated)
   }, [])
