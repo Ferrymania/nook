@@ -188,6 +188,16 @@ func (e *EmbyService) findSeasonGroup(ctx context.Context, id, userID string) (e
 }
 
 func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Media) []embySeriesGroup {
+	groups := e.groupSeriesRows(ctx, rows)
+	metadata, err := seriesMetadataForGroups(ctx, e.repo, groups)
+	if err != nil && e.log != nil {
+		e.log.Warn("load series metadata failed", zap.Error(err))
+	}
+	applySeriesMetadata(groups, metadata)
+	return groups
+}
+
+func (e *EmbyService) groupSeriesRows(ctx context.Context, rows []model.Media) []embySeriesGroup {
 	byID := map[string]*embySeriesGroup{}
 	order := []string{}
 	for _, row := range rows {
@@ -268,10 +278,10 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 		}
 		groups = append(groups, group)
 	}
-	metadata, err := seriesMetadataForGroups(ctx, e.repo, groups)
-	if err != nil && e.log != nil {
-		e.log.Warn("load series metadata failed", zap.Error(err))
-	}
+	return groups
+}
+
+func applySeriesMetadata(groups []embySeriesGroup, metadata map[string]model.Series) {
 	for i := range groups {
 		if row, ok := metadata[seriesMetadataStorageID(groups[i].ID)]; ok {
 			groups[i].PosterURL, groups[i].BackdropURL = row.PosterURL, row.BackdropURL
@@ -289,7 +299,6 @@ func (e *EmbyService) seriesGroupsFromMedia(ctx context.Context, rows []model.Me
 			groups[i].DoubanID = firstText(row.DoubanID, groups[i].DoubanID)
 		}
 	}
-	return groups
 }
 
 func (e *EmbyService) seasonsForSeries(series embySeriesGroup) []embySeasonGroup {
