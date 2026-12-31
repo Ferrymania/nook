@@ -25,11 +25,9 @@ func (e *EmbyService) movieLibraryHasEpisodicContent(ctx context.Context, librar
 	q := e.repo.DB.WithContext(ctx).Model(&model.Media{}).
 		Where("library_id = ?", libraryID).
 		Where("(season_num > 0 OR episode_num > 0) AND ("+clause+")", args...)
-	var count int64
-	if err := q.Limit(1).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	var found int
+	result := q.Select("1").Limit(1).Find(&found)
+	return result.RowsAffected > 0, result.Error
 }
 
 // movieLibraryItems 处理电影类型库的常规浏览,返回「真正的电影(Movie)」与
@@ -48,62 +46,45 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		}, nil
 	}
 
-	apply := func(q *gorm.DB) *gorm.DB {
-		q = e.applyUserMediaVisibility(ctx, q, p.UserID)
-		if p.ParentID != "" {
-			q = q.Where("library_id = ?", p.ParentID)
-		}
-		if p.SearchTerm != "" {
-			// 方言相关的 ILIKE/LIKE：PostgreSQL 的 LIKE 区分大小写，
-			// 直接用 LIKE 会让客户端搜索的大小写与入库标题不一致时搜不到。
-			likeOp := repository.LikeOperator(e.repo.DB)
-			term := "%" + p.SearchTerm + "%"
-			q = q.Where("title "+likeOp+" ? OR original_name "+likeOp+" ?", term, term)
-		}
-		if containsEmbyFilter(p.Filters, "IsFavorite") {
-			if strings.TrimSpace(p.UserID) == "" {
-				return nil
-			}
-			q = q.Joins("JOIN favorites ON favorites.media_id = media.id AND favorites.user_id = ? AND favorites.deleted_at IS NULL", p.UserID)
-		}
-		return q
+	base := e.applyUserMediaVisibility(ctx, e.repo.DB.WithContext(ctx).Model(&model.Media{}), p.UserID)
+	if p.ParentID != "" {
+		base = base.Where("media.library_id = ?", p.ParentID)
 	}
-
-	// 剧集结构内容 -> Series 卡片。
-	clause, args := embyLikelyEpisodicPathSQL()
-	var episodicRows []model.Media
-	if clause != "" {
-		epQ := apply(e.repo.DB.WithContext(ctx).Model(&model.Media{}))
-		if epQ == nil {
-			return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
-		}
-		episodicClause := clause + " OR media.library_id IN (?)"
-		args = append(args, e.episodicLibraryIDs(ctx))
-		epQ = epQ.Where("(season_num > 0 OR episode_num > 0) AND ("+episodicClause+")", args...).
-			Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit)
-		if err := epQ.Find(&episodicRows).Error; err != nil {
-			return nil, err
-		}
+	if p.SearchTerm != "" {
+		likeOp := repository.LikeOperator(e.repo.DB)
+		term := "%" + p.SearchTerm + "%"
+		base = base.Where("media.title "+likeOp+" ? OR media.original_name "+likeOp+" ?", term, term)
 	}
+	if containsEmbyFilter(p.Filters, "IsFavorite") {
+		if strings.TrimSpace(p.UserID) == "" {
+			return emptyItemsEnvelope(p.StartIndex), nil
+		}
+		base = base.Joins("JOIN favorites ON favorites.media_id = media.id AND favorites.user_id = ? AND favorites.deleted_at IS NULL", p.UserID)
+	}
+	base = base.Session(&gorm.Session{})
+	sortKey := primarySupportedEmbySort(p.SortBy, false)
 	providerIDs := parseEmbyProviderIDFilter(p.AnyProviderIDEquals)
 	ctx = e.withPayloadCache(ctx)
-	e.prefetchPayloadCache(ctx, episodicRows)
-	seriesGroups := p.filterSeries(providerIDs.filterSeries(e.seriesGroupsFromMedia(ctx, episodicRows)))
 
-	// 真正的电影 -> Movie 项(剔除剧集结构行)。
-	movieQ := apply(e.repo.DB.WithContext(ctx).Model(&model.Media{}))
-	if movieQ == nil {
-		return map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0, "StartIndex": p.StartIndex}, nil
-	}
-	movieQ = e.filterMovieItems(ctx, p.applyMedia(providerIDs.applyToMedia(movieQ))).
-		Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit)
-	var movieRows []model.Media
-	if err := movieQ.Find(&movieRows).Error; err != nil {
+	paths, args := embyLikelyEpisodicPathSQL()
+	args = append([]any{e.episodicLibraryIDs(ctx)}, args...)
+	episodes := base.Where("(season_num > 0 OR episode_num > 0) AND (media.library_id IN (?) OR "+paths+")", args...).
+		Order(mediaReleaseOrderSQL(true)).Limit(embySeriesGroupingLimit).Session(&gorm.Session{})
+	seriesGroups, err := e.mixedSeriesCandidates(ctx, episodes, p, sortKey)
+	if err != nil {
 		return nil, err
 	}
-	// 先按版本去重，再参与排序。这里不立即构建 payload：大电影库可能有
-	// 数万行，而客户端一页通常只要几十条，提前构建会触发大量 NFO / 数据
-	// 查询并把响应时间浪费在用户根本看不到的条目上。
+	seriesGroups = p.filterSeries(providerIDs.filterSeries(seriesGroups))
+
+	// Keep the same version identity and preference rules as playback. Only
+	// the presence of a STRM URL matters when choosing the primary version.
+	movieQ := e.filterMovieItems(ctx, p.applyMedia(providerIDs.applyToMedia(base))).
+		Session(&gorm.Session{})
+	var movieRows []model.Media
+	if err := movieQ.Select(mixedMovieColumns).Order(mediaReleaseOrderSQL(true)).
+		Limit(embySeriesGroupingLimit).Find(&movieRows).Error; err != nil {
+		return nil, err
+	}
 	movieRows = e.collapseMediaVersionRows(ctx, movieRows)
 
 	// Merge before sorting/paging, so a mixed-type page includes both kinds.
@@ -118,7 +99,7 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 	for i := range seriesGroups {
 		group := &seriesGroups[i]
 		at := embySeriesReleaseSortTime(*group)
-		switch primarySupportedEmbySort(p.SortBy, false) {
+		switch sortKey {
 		case "datecreated":
 			at = group.CreatedAt
 		case "datelastcontentadded", "datelastmediaadded":
@@ -129,13 +110,12 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 	for i := range movieRows {
 		media := &movieRows[i]
 		at := embyMediaReleaseSortTime(*media)
-		switch primarySupportedEmbySort(p.SortBy, false) {
+		switch sortKey {
 		case "datecreated", "datelastcontentadded", "datelastmediaadded":
 			at = media.CreatedAt
 		}
 		entries = append(entries, entry{sortAt: at, name: media.Title, rating: media.Rating, media: media})
 	}
-	sortKey := primarySupportedEmbySort(p.SortBy, false)
 	ascending := strings.EqualFold(firstCSVValue(p.SortOrder), "Ascending") ||
 		(strings.TrimSpace(p.SortOrder) == "" && (sortKey == "sortname" || sortKey == "name"))
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -153,13 +133,22 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 	total := len(entries)
 	paged := pageSlice(entries, p.StartIndex, p.Limit)
 
-	pageMovies := make([]model.Media, 0, len(paged))
+	var movieIDs []string
+	var pageGroups []embySeriesGroup
 	for _, en := range paged {
 		if en.media != nil {
-			pageMovies = append(pageMovies, *en.media)
+			movieIDs = append(movieIDs, en.media.ID)
+		} else {
+			pageGroups = append(pageGroups, *en.group)
 		}
 	}
-	moviePayloads, err := e.payloadsForMedia(ctx, pageMovies, p.UserID)
+	var pageMovies []model.Media
+	if len(movieIDs) > 0 {
+		if err := movieQ.Where("media.id IN ?", movieIDs).Find(&pageMovies).Error; err != nil {
+			return nil, err
+		}
+	}
+	moviePayloads, err := e.payloadsForDistinctMedia(ctx, pageMovies, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,17 +159,29 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 		}
 	}
 
+	seriesByID := make(map[string]map[string]any, len(pageGroups))
+	if len(pageGroups) > 0 {
+		pageGroups, err = e.mixedSeriesPage(ctx, episodes, pageGroups)
+		if err != nil {
+			return nil, err
+		}
+		for _, group := range pageGroups {
+			// List rows must never populate the full episode cache used by playback.
+			seriesByID[group.ID] = e.seriesCardPayload(group)
+		}
+	}
+	artwork := e.artworkRefsForSeriesGroups(pageGroups)
+	e.rememberArtworkRefs(artwork)
 	items := make([]map[string]any, 0, len(paged))
-	pageGroups := make([]embySeriesGroup, 0, len(paged))
 	for _, en := range paged {
-		switch {
-		case en.group != nil:
-			pageGroups = append(pageGroups, *en.group)
-			items = append(items, e.seriesPayload(*en.group))
-		case en.media != nil:
-			if item := payloadByID[en.media.ID]; item != nil {
-				items = append(items, item)
-			}
+		var item map[string]any
+		if en.media != nil {
+			item = payloadByID[en.media.ID]
+		} else {
+			item = seriesByID[en.group.ID]
+		}
+		if item != nil {
+			items = append(items, item)
 		}
 	}
 	out := map[string]any{"Items": items, "TotalRecordCount": total, "StartIndex": p.StartIndex}
@@ -189,7 +190,7 @@ func (e *EmbyService) movieLibraryItems(ctx context.Context, p ItemsParams) (map
 			Items:            items,
 			TotalRecordCount: int64(total),
 			StartIndex:       p.StartIndex,
-			Artwork:          e.artworkRefsForSeriesGroups(pageGroups),
+			Artwork:          artwork,
 		}, time.Duration(e.mediaCacheTTLSeconds())*time.Second)
 	}
 	return out, nil
